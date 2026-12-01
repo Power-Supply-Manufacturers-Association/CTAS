@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Validate CTAS schemas + examples against the PSMA cross-repo registry.
 
-Three gates:
+Four gates:
   1. every CTAS schema meta-validates AND every $ref it contains resolves
      (this catches dangling refs such as the historical PEAS
      controller.json -> datasheetInfoBusiness, which had no definition);
   2. each examples/*.json validates against CTAS.json;
-  3. each example is also a valid PEAS document (the `controller` branch).
+  3. each example is also a valid PEAS document (the `controller` branch);
+  4. fragment cases: the oscillator / gate-driver input / quasiResonant rules accept and refuse
+     what they should.
 """
 import glob
 import json
@@ -109,6 +111,43 @@ def main():
     except Exception as exc:
         errors += 1
         print(f"\nFAIL: citizenship gate cannot run (PEAS not resolvable): {exc}")
+
+    # 4. fragment cases for the simulation fields (Alf 2026-12-01): each must be accepted / refused.
+    #    Numbers are test inputs, not part data.
+    C = "https://psma.com/ctas/controller.json#/$defs/"
+    cases = [
+        ("oscillator", True,  {"programming": "fixed", "fixedFrequency": {"nominal": 100e3}}),
+        ("oscillator", False, {"programming": "fixed"}),
+        ("oscillator", False, {"programming": "fixed", "fixedFrequency": {"nominal": 1e5},
+                               "frequencyCurve": {"xData": [1e4, 1e5], "yData": [5e5, 5e4]}}),
+        ("oscillator", True,  {"programming": "resistor", "programmingPin": "RT",
+                               "frequencyCurve": {"xLabel": "RT [ohm]", "xData": [1e4, 1e5],
+                                                  "yLabel": "fSW [Hz]", "yData": [5e5, 5e4]}}),
+        ("oscillator", False, {"programming": "resistor", "fixedFrequency": {"nominal": 1e5}}),
+        ("oscillator", True,  {"programming": "variable"}),
+        ("oscillator", False, {"programming": "variable", "programmingPin": "RT"}),
+        ("oscillator", False, {"fixedFrequency": {"nominal": 1e5}}),
+        ("oscillator", False, {"programming": "pll"}),
+        ("gateDrive", True,  {"inputThresholdHigh": 2.2, "inputThresholdLow": 1.2, "inputLogic": "ttl"}),
+        ("gateDrive", True,  {"inputThresholdHigh": 8.4, "inputThresholdLow": 3.6, "inputLogic": "vddReferenced",
+                              "inputThresholdSupplyVoltage": 12}),
+        ("gateDrive", False, {"inputThresholdHigh": 8.4, "inputLogic": "vddReferenced"}),
+        ("gateDrive", False, {"inputThresholdHigh": -1}),
+        ("gateDrive", False, {"inputLogic": "lvds"}),
+        ("behavioral", True,  {"controlScheme": "quasiResonant", "currentSenseGain": 1.0,
+                               "maximumFrequency": 130e3, "valleyDetectThreshold": 0.1, "blankingTime": 4e-7}),
+        ("behavioral", False, {"controlScheme": "quasiResonant", "currentSenseGain": 1.0,
+                               "valleyDetectThreshold": 0.1}),
+        ("behavioral", False, {"controlScheme": "quasiResonant", "currentSenseGain": 1.0, "maximumFrequency": 1e5,
+                               "valleyDetectThreshold": 0.1, "switchingFrequency": 1e5}),
+    ]
+    for name, ok, inst in cases:
+        v = Draft202012Validator({"$ref": C + name}, registry=registry)
+        got = v.is_valid(inst)
+        if got != ok:
+            errors += 1
+            print(f"\nFRAGMENT FAIL {name}: expected {'valid' if ok else 'invalid'}: {json.dumps(inst)}")
+    print(f"  fragment cases: {len(cases)} run")
 
     print("\n" + ("PASS" if errors == 0 else f"FAIL ({errors} errors)"))
     sys.exit(1 if errors else 0)

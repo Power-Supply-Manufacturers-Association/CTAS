@@ -35,7 +35,7 @@ CTAS  (https://psma.com/ctas/CTAS.json)   { inputs, controller, outputs }
 │   │       │                maxPhaseCount, phaseShedding, currentSharing, syncRectification, isolation,
 │   │       │                frequencyJitterSupported }
 │   │       ├─ electrical  { supplyVoltage, supplyVoltageAbsoluteMax, quiescentCurrent, startupCurrent,
-│   │       │                switchingFrequencyMin/Max, maxDutyCycle, maxDutyCycleClampType, minOnTime,
+│   │       │                switchingFrequencyMin/Max, oscillator{}, maxDutyCycle, maxDutyCycleClampType, minOnTime,
 │   │       │                minOffTime, referenceVoltage, referenceTolerance, softStartTime,
 │   │       │                leadingEdgeBlanking, slopeCompensation, deadTime, lightLoadMode,
 │   │       │                highVoltageStartup, capacitiveModeProtection, dynamicResponseEnhancer,
@@ -69,6 +69,7 @@ Separate from the datasheet `electrical` capability sub-objects (which describe 
 - **`constantOnTime`** — `onTime`* (s), `minimumOffTime` (s; absent = no blanking), `driveHigh`/`driveLow`.
 - **`frequencyControl`** (LLC/resonant FM) — `centerFrequency`* (Hz), `vcoGain`* (Hz/V), `minimumFrequency`/`maximumFrequency` (clamps), `deadTime` (s), `driveHigh`/`driveLow`.
 - **`pfcAverageCurrentMode`** — `switchingFrequency`* (Hz), `currentSenseGain`* (V/A), `driveHigh`/`driveLow`.
+- **`quasiResonant`** (valley-switching offline flyback: LM5023, NCP1342 class) — `currentSenseGain`* (V/A), `maximumFrequency`* (Hz clamp), `valleyDetectThreshold`* (V, falling crossing on the auxiliary-winding sense triggers turn-on), `blankingTime` (s), `maximumDutyCycle`, `driveHigh`/`driveLow`. No clock, so no `switchingFrequency`.
 
 (`*` = required in that branch.) A document may carry `behavioral` **without** `manufacturerInfo` (an ideal block, not a catalog part). See `examples/ideal-sync-rectifier-behavioral.json` and `examples/ideal-voltage-mode-pwm-behavioral.json`. The mirrors on the atom side are `AAS comparator.behavioral` and the TDAS behavioral blocks.
 
@@ -98,6 +99,8 @@ Separate from the datasheet `electrical` capability sub-objects (which describe 
 
 - **UVLO is not a protection row.** It is an operating boundary carried by `electrical.uvlo[]` (start/stop/side), never as `protections[].kind = "uvlo"` — so it is never double-modelled. `uvlo` is an array because isolated drivers and integrated-half-bridge LLC parts have more than one domain.
 - **Switching frequency is a min/max pair** (`switchingFrequencyMin`/`Max`), not a scalar. Fixed-frequency parts set `min == max`; LLC sets the regulation band (max = soft-start sweep top).
+- **The oscillator relation belongs to the part, the frequency to the design.** `electrical.oscillator.programming` says how f_SW is set (`fixed` / `resistor` / `capacitor` / `resistorCapacitor` / `variable`). A `fixed` part states `fixedFrequency` (a `dimensionWithTolerance`); an R/C-programmed part records the datasheet's own f_SW-vs-R_T (or C_T) table as a PEAS `curve` in `frequencyCurve` (never a fitted constant) plus the `programmingPin`, and a consumer reads f_SW at the circuit's actual R_T, throwing outside the curve; a `variable` part (quasi-resonant, constant on-time) carries neither. The schema enforces these pairings.
+- **Gate-driver input thresholds** are `gateDrive.inputThresholdHigh` / `inputThresholdLow` (V_IH / V_IL, in V) with `inputLogic` (`cmos` / `ttl` fixed thresholds, or `vddReferenced`). For `vddReferenced`, `inputThresholdSupplyVoltage` (the VDD the thresholds were stated at) is required, so a consumer can scale them.
 - **`maxDutyCycle` carries the number; `maxDutyCycleClampType` carries the mechanism** (`toggleFlipFlop` structural 50 % vs `programmable` vs `none`). They are not redundant.
 - **Multi-edge dead times** use `gateDrive.deadTimes[]` (named edges `legAB`/`legCD`/`primaryToSyncRectifier`…); single-edge parts use the scalar `electrical.deadTime`.
 - **Digital-ness is implied** by `digitalInterface.digitalControl`, not by a `modulation = "digital"` value — a digital controller still names its underlying law (e.g. `peakCurrentMode`).

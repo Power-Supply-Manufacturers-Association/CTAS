@@ -253,6 +253,51 @@
                         }
                     },
                     "required": [ "controlScheme", "switchingFrequency", "currentSenseGain" ]
+                },
+                {
+                    "description": "Quasi-resonant (valley-switching, variable-frequency) peak-current mode, the usual offline flyback law (LM5023, NCP1342, UCC28C-QR class): the gate turns ON when the auxiliary-winding sense falls through the valley-detect threshold after demagnetisation (after the blanking time, never above maximumFrequency); it turns OFF when the sensed current reaches the error voltage through currentSenseGain. There is no clock, so no switchingFrequency.",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "controlScheme": {
+                            "type": "string",
+                            "const": "quasiResonant"
+                        },
+                        "currentSenseGain": {
+                            "description": "Sensed-current to comparator-voltage gain Ri, in V/A.",
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                        },
+                        "maximumFrequency": {
+                            "description": "Switching-frequency clamp, in Hz: the next turn-on waits at least 1/maximumFrequency after the previous one.",
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                        },
+                        "valleyDetectThreshold": {
+                            "description": "Auxiliary-winding sense voltage whose falling crossing marks the valley / demagnetisation and triggers turn-on, in V.",
+                            "type": "number"
+                        },
+                        "blankingTime": {
+                            "description": "Time after turn-off during which the valley detector is ignored (ringing at the end of the leakage spike), in s.",
+                            "type": "number",
+                            "minimum": 0
+                        },
+                        "maximumDutyCycle": {
+                            "description": "Duty-cycle clamp, dimensionless fraction. Absent = unclamped.",
+                            "type": "number",
+                            "exclusiveMinimum": 0,
+                            "exclusiveMaximum": 1
+                        },
+                        "driveHigh": {
+                            "description": "Gate-drive high-rail voltage, in V.",
+                            "type": "number"
+                        },
+                        "driveLow": {
+                            "description": "Gate-drive low-rail voltage, in V.",
+                            "type": "number"
+                        }
+                    },
+                    "required": [ "controlScheme", "currentSenseGain", "maximumFrequency", "valleyDetectThreshold" ]
                 }
             ]
         },
@@ -463,6 +508,9 @@
                     "type": "number",
                     "minimum": 0
                 },
+                "oscillator": {
+                    "$ref": "#/$defs/oscillator"
+                },
                 "maxDutyCycle": {
                     "description": "Maximum achievable duty cycle, dimensionless 0..1.",
                     "type": "number",
@@ -662,10 +710,52 @@
                 }
             }
         },
+        "oscillator": {
+            "description": "How the part's switching frequency is set. The frequency of most controllers is programmed by an external resistor and/or capacitor, so the VALUE belongs to the design (the circuit's R_T / C_T) while the RELATION belongs to the part: it is recorded as the datasheet's own f_SW-vs-R_T (or C_T) curve, never as a fitted constant. A consumer reads f_SW off the curve at the circuit's actual component value and throws outside the curve's range.",
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "programming": {
+                    "description": "'fixed' = internal oscillator at one frequency; 'resistor' / 'capacitor' / 'resistorCapacitor' = set by external R_T, C_T or both; 'variable' = no oscillator, the frequency follows the control law (quasi-resonant, constant on-time, hysteretic).",
+                    "type": "string",
+                    "enum": [ "fixed", "resistor", "capacitor", "resistorCapacitor", "variable" ]
+                },
+                "fixedFrequency": {
+                    "description": "Oscillator frequency of a 'fixed' part, in Hz.",
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
+                },
+                "frequencyCurve": {
+                    "description": "The datasheet's f_SW vs programming-component curve or table: xData = R_T in ohm (or C_T in farad), yData = f_SW in Hz. For 'resistorCapacitor' the fixed partner value goes in conditions (e.g. {\"timingCapacitance\": 1e-9}).",
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/curve"
+                },
+                "programmingPin": {
+                    "description": "Datasheet name of the pin the programming component connects to (as in pins[].name, e.g. 'RT', 'RT/CT').",
+                    "type": "string",
+                    "minLength": 1
+                }
+            },
+            "required": [ "programming" ],
+            "allOf": [
+                {
+                    "if": { "properties": { "programming": { "const": "fixed" } } },
+                    "then": { "required": [ "fixedFrequency" ], "not": { "required": [ "frequencyCurve" ] } }
+                },
+                {
+                    "if": { "properties": { "programming": { "const": "variable" } } },
+                    "then": { "not": { "anyOf": [ { "required": [ "fixedFrequency" ] }, { "required": [ "frequencyCurve" ] }, { "required": [ "programmingPin" ] } ] } }
+                },
+                {
+                    "if": { "properties": { "programming": { "enum": [ "resistor", "capacitor", "resistorCapacitor" ] } } },
+                    "then": { "not": { "required": [ "fixedFrequency" ] } }
+                }
+            ]
+        },
         "gateDrive": {
             "description": "Gate-driver output stage (parts with an on-die driver: drivers and switchers with integrated outputs).",
             "type": "object",
             "additionalProperties": false,
+            "if": { "required": [ "inputLogic" ], "properties": { "inputLogic": { "const": "vddReferenced" } } },
+            "then": { "required": [ "inputThresholdSupplyVoltage" ] },
             "properties": {
                 "sourceCurrentPeak": {
                     "description": "Peak source (pull-up) current, in amperes.",
@@ -710,6 +800,26 @@
                     "description": "Minimum input pulse the driver will pass, in seconds.",
                     "type": "number",
                     "minimum": 0
+                },
+                "inputThresholdHigh": {
+                    "description": "Input-side rising threshold V_IH, in volts: the input level above which the output is driven high. For inputLogic 'vddReferenced' this is the value at inputThresholdSupplyVoltage (a consumer scales it with the actual supply).",
+                    "type": "number",
+                    "minimum": 0
+                },
+                "inputThresholdLow": {
+                    "description": "Input-side falling threshold V_IL, in volts: the input level below which the output is driven low. Same supply reference as inputThresholdHigh.",
+                    "type": "number",
+                    "minimum": 0
+                },
+                "inputLogic": {
+                    "description": "How the input thresholds behave: 'cmos' / 'ttl' = fixed thresholds independent of the supply (as the datasheet states them); 'vddReferenced' = thresholds proportional to the driver supply (the datasheet states them as a fraction of VDD, or at one stated VDD).",
+                    "type": "string",
+                    "enum": [ "cmos", "ttl", "vddReferenced" ]
+                },
+                "inputThresholdSupplyVoltage": {
+                    "description": "Supply voltage at which inputThresholdHigh / inputThresholdLow were stated, in volts. Required for inputLogic 'vddReferenced'.",
+                    "type": "number",
+                    "exclusiveMinimum": 0
                 },
                 "channelConfiguration": {
                     "description": "Output topology of the driver.",
