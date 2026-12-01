@@ -1,0 +1,56 @@
+{
+ "controller": {
+  "manufacturerInfo": {
+   "name": "Texas Instruments",
+   "reference": "LM3478",
+   "status": "production",
+   "datasheetUrl": "https://www.ti.com/lit/gpn/LM3478",
+   "datasheetInfo": {
+    "function": {
+     "category": "pwmController",
+     "intendedTopologies": [
+      "boostConverter",
+      "flybackConverter",
+      "sepicConverter"
+     ]
+    },
+    "part": {
+     "deviceType": "controller",
+     "partNumber": "LM3478"
+    },
+    "electrical": {
+     "supplyVoltage": {
+      "minimum": 2.97,
+      "maximum": 40.0
+     },
+     "maxDutyCycle": 1.0
+    },
+    "thermal": {
+     "operatingTemperature": {
+      "minimum": -40.0,
+      "maximum": 125.0
+     }
+    },
+    "provenance": [
+     {
+      "source": "manufacturerParametric",
+      "sourceName": "Texas Instruments parametric search",
+      "sourceUrl": "https://www.ti.com/selectionmodel/api/gpn/result-list?destinationId=399852&destinationType=GPT&mode=parametric&locale=en-US",
+      "retrievedDate": "2026-10-09",
+      "fields": [
+       "datasheetInfo.electrical.maxDutyCycle",
+       "datasheetInfo.electrical.supplyVoltage",
+       "datasheetInfo.function.category",
+       "datasheetInfo.function.intendedTopologies",
+       "datasheetInfo.thermal.operatingTemperature"
+      ],
+      "verification": "valuesReadFromSource",
+      "verificationDate": "2026-11-06",
+      "verificationMethod": "Values read from the generic part entry in TI's parametric result list for its category; compared to the stored fields; no conversions other than percent to fraction."
+     }
+    ]
+   },
+   "description": "2.97~40V Wide Input Range Boost/SEPIC/Flyback DC-DC Controller"
+  }
+ }
+}

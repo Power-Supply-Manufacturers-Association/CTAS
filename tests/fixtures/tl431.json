@@ -1,0 +1,79 @@
+{
+ "controller": {
+  "manufacturerInfo": {
+   "name": "Texas Instruments",
+   "reference": "TL431",
+   "datasheetInfo": {
+    "function": {
+     "category": "shuntRegulator"
+    },
+    "part": {
+     "deviceType": "controller",
+     "partNumber": "TL431"
+    },
+    "provenance": [
+     {
+      "source": "manufacturerParametric",
+      "sourceName": "Texas Instruments parametric search",
+      "sourceUrl": "https://www.ti.com/lit/ds/symlink/tl431.pdf",
+      "retrievedDate": "2026-08-01"
+     },
+     {
+      "source": "manufacturerDatasheet",
+      "sourceName": "Texas Instruments datasheet",
+      "sourceUrl": "https://www.ti.com/lit/ds/symlink/tl431.pdf",
+      "retrievedDate": "2026-08-02",
+      "fields": [
+       "datasheetInfo.pins"
+      ]
+     },
+     {
+      "source": "manufacturerDatasheet",
+      "sourceName": "Manufacturer datasheet",
+      "sourceUrl": "https://www.ti.com/lit/ds/symlink/tl431.pdf",
+      "retrievedDate": "2026-09-05",
+      "verification": "valuesReadFromSource",
+      "verificationDate": "2026-09-05",
+      "fields": [
+       "datasheetInfo.electrical.referenceVoltage",
+       "datasheetInfo.electrical.shuntReference"
+      ]
+     }
+    ],
+    "pins": [
+     {
+      "pin": "3",
+      "name": "CATHODE",
+      "function": "other"
+     },
+     {
+      "pin": "4",
+      "name": "REF",
+      "function": "vref"
+     },
+     {
+      "pin": "5",
+      "name": "ANODE",
+      "function": "other"
+     }
+    ],
+    "electrical": {
+     "referenceVoltage": {
+      "nominal": 2.495
+     },
+     "shuntReference": {
+      "minCathodeCurrent": 0.001,
+      "maxCathodeCurrent": 0.1,
+      "dynamicImpedance": 0.2,
+      "adjustableRange": {
+       "maximum": 36.0
+      }
+     }
+    }
+   },
+   "status": "production",
+   "datasheetUrl": "https://www.ti.com/lit/ds/symlink/tl431.pdf",
+   "description": "Essential for voltage divider feedback networks in all converter types"
+  }
+ }
+}

@@ -1,0 +1,65 @@
+{
+ "controller": {
+  "manufacturerInfo": {
+   "name": "Microchip Technology",
+   "reference": "TC4420",
+   "status": "production",
+   "description": "6 A MOSFET Gate Driver",
+   "datasheetUrl": "https://ww1.microchip.com/downloads/aemDocuments/documents/APID/ProductDocuments/DataSheets/21419D.pdf",
+   "datasheetInfo": {
+    "function": {
+     "category": "gateDriver",
+     "channelCount": 1
+    },
+    "part": {
+     "deviceType": "controller",
+     "partNumber": "TC4420"
+    },
+    "electrical": {
+     "gateDrive": {
+      "channelConfiguration": "singleLow",
+      "sourceCurrentPeak": 6.0,
+      "sinkCurrentPeak": 6.0,
+      "riseTime": 2.5000000000000002e-08,
+      "fallTime": 2.5000000000000002e-08
+     },
+     "supplyVoltage": {
+      "minimum": 4.5,
+      "maximum": 18.0
+     }
+    },
+    "thermal": {
+     "operatingTemperature": {
+      "minimum": -40.0,
+      "maximum": 125.0
+     },
+     "maximumJunctionTemperature": 150.0
+    },
+    "provenance": [
+     {
+      "source": "manufacturerParametric",
+      "sourceName": "Microchip product page",
+      "sourceUrl": "https://www.microchip.com/en-us/product/tc4420",
+      "retrievedDate": "2026-11-08",
+      "fields": [
+       "datasheetInfo.electrical.gateDrive",
+       "datasheetInfo.electrical.supplyVoltage",
+       "datasheetInfo.function.category",
+       "datasheetInfo.function.channelCount",
+       "datasheetInfo.part.deviceType",
+       "datasheetInfo.part.partNumber",
+       "datasheetInfo.thermal.maximumJunctionTemperature",
+       "datasheetInfo.thermal.operatingTemperature",
+       "manufacturerInfo.datasheetUrl",
+       "manufacturerInfo.description",
+       "manufacturerInfo.status"
+      ],
+      "verification": "valuesReadFromSource",
+      "verificationDate": "2026-11-08",
+      "verificationMethod": "Values read from the Parametrics block printed on the part's Microchip product page, as retrieved on the retrieval date, and compared field by field with the stored record; the page names the part."
+     }
+    ]
+   }
+  }
+ }
+}

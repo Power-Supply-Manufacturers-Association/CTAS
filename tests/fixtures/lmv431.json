@@ -1,0 +1,72 @@
+{
+ "controller": {
+  "manufacturerInfo": {
+   "name": "Texas Instruments",
+   "reference": "LMV431",
+   "status": "production",
+   "datasheetUrl": "https://www.ti.com/lit/gpn/LMV431",
+   "datasheetInfo": {
+    "function": {
+     "category": "shuntRegulator"
+    },
+    "part": {
+     "deviceType": "controller",
+     "partNumber": "LMV431"
+    },
+    "electrical": {
+     "shuntReference": {
+      "maxCathodeCurrent": 0.015,
+      "minCathodeCurrent": 8e-05,
+      "adjustableRange": {
+       "minimum": 1.24,
+       "maximum": 30.0
+      }
+     },
+     "referenceVoltage": {
+      "nominal": 1.24
+     },
+     "referenceTolerance": 0.015
+    },
+    "thermal": {
+     "operatingTemperature": {
+      "minimum": -40.0,
+      "maximum": 85.0
+     }
+    },
+    "provenance": [
+     {
+      "source": "manufacturerParametric",
+      "sourceName": "Texas Instruments parametric search",
+      "sourceUrl": "https://www.ti.com/selectionmodel/api/gpn/result-list?destinationId=720&destinationType=GPT&mode=parametric&locale=en-US",
+      "retrievedDate": "2026-10-18",
+      "fields": [
+       "datasheetInfo.electrical.referenceTolerance",
+       "datasheetInfo.electrical.referenceVoltage",
+       "datasheetInfo.electrical.shuntReference.maxCathodeCurrent",
+       "datasheetInfo.function.category",
+       "datasheetInfo.thermal.operatingTemperature",
+       "manufacturerInfo.status"
+      ],
+      "verification": "valuesReadFromSource",
+      "verificationDate": "2026-11-06",
+      "verificationMethod": "Values read from the generic part entry in TI's parametric result list for its category; compared to the stored fields; no conversions other than percent to fraction."
+     },
+     {
+      "source": "manufacturerParametric",
+      "sourceName": "Texas Instruments parametric search",
+      "sourceUrl": "https://www.ti.com/selectionmodel/api/gpn/result-list?destinationId=697&destinationType=GPT&mode=parametric&locale=en-US",
+      "retrievedDate": "2026-10-18",
+      "fields": [
+       "datasheetInfo.electrical.shuntReference.adjustableRange",
+       "datasheetInfo.electrical.shuntReference.minCathodeCurrent"
+      ],
+      "verification": "valuesReadFromSource",
+      "verificationDate": "2026-11-06",
+      "verificationMethod": "Values read from the generic part entry in TI's parametric result list for its category; compared to the stored fields; no conversions other than percent to fraction."
+     }
+    ]
+   },
+   "description": "1.5%, low-voltage (1.24-V) adjustable precision shunt regulator"
+  }
+ }
+}
