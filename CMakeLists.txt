@@ -43,4 +43,27 @@ if (CTAS_BUILD_TESTS AND NOT EMSCRIPTEN)
     # Real catalogue records (TAS/data/controllers.ndjson, exact-MPN copies) used as test inputs.
     target_compile_definitions(ctas_tests PRIVATE
         CTAS_TEST_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
+
+    # In-process ngspice checks of lowered leaves (never the system `ngspice` binary): built only
+    # when CTAS_NGSPICE_RUNNER_DIR names a Kirchhoff checkout's src/ (Kirchhoff's NgspiceRunner,
+    # the one in-process libngspice runner) and libngspice is installed. Run ./ctas_ngspice_tests.
+    set(CTAS_NGSPICE_RUNNER_DIR "" CACHE PATH "Kirchhoff src/ holding NgspiceRunner.{hpp,cpp}")
+    if (CTAS_NGSPICE_RUNNER_DIR)
+        find_library(CTAS_NGSPICE_LIB ngspice)
+        find_path(CTAS_NGSPICE_INCLUDE_DIR ngspice/sharedspice.h)
+        if (NOT EXISTS "${CTAS_NGSPICE_RUNNER_DIR}/NgspiceRunner.cpp" OR NOT CTAS_NGSPICE_LIB
+            OR NOT CTAS_NGSPICE_INCLUDE_DIR)
+            message(FATAL_ERROR "CTAS_NGSPICE_RUNNER_DIR is set but NgspiceRunner.cpp or libngspice is missing")
+        endif()
+        add_executable(ctas_ngspice_tests tests/test_ctas_shunt_ngspice.cpp
+                       "${CTAS_NGSPICE_RUNNER_DIR}/NgspiceRunner.cpp")
+        target_include_directories(ctas_ngspice_tests PRIVATE "${CTAS_NGSPICE_RUNNER_DIR}"
+                                   "${CTAS_NGSPICE_INCLUDE_DIR}")
+        target_compile_definitions(ctas_ngspice_tests PRIVATE ENABLE_NGSPICE
+            CTAS_TEST_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
+        target_link_libraries(ctas_ngspice_tests PRIVATE CTAS CIAS Catch2::Catch2WithMain
+                              "${CTAS_NGSPICE_LIB}")
+    else()
+        message(STATUS "CTAS: CTAS_NGSPICE_RUNNER_DIR not set, ctas_ngspice_tests not built")
+    endif()
 endif()

@@ -82,7 +82,7 @@ json lm3478_with_test_oscillator() {
 
 // ── shunt regulator ───────────────────────────────────────────────────────────────────────────
 
-TEST_CASE("TL431 record lowers to a shunt leaf: I_k = max(0,(V(ref,anode)-Vref)/Zka)",
+TEST_CASE("TL431 record lowers to a shunt leaf: I_k = min(max(0,(V(ref,anode)-Vref)/Zka), cathode compliance)",
           "[ctas][abt2705][shunt]") {
     const json leaf = CTAS::ctas_to_cias(fixture("tl431.json"), ds_fid(), "U4");
     REQUIRE(leaf.at("ports").size() == 3);
@@ -90,7 +90,25 @@ TEST_CASE("TL431 record lowers to a shunt leaf: I_k = max(0,(V(ref,anode)-Vref)/
     CHECK(leaf.at("ports")[1].at("name") == "anode");
     CHECK(leaf.at("ports")[2].at("name") == "ref");
     // V_ref = referenceVoltage.nominal 2.495 V, Z_ka = shuntReference.dynamicImpedance 0.2 ohm.
-    CHECK_THAT(emit(leaf), ContainsSubstring("BIka cathode anode I=max(0,(V(ref,anode)-(2.495))/(0.2))"));
+    // The record's adjustableRange states only a 36 V maximum, so the compliance floor is 0 V.
+    CHECK_THAT(emit(leaf), ContainsSubstring("BIka cathode anode I=min(max(0,(V(ref,anode)-(2.495))/(0.2)),"
+                                             "max(0,(V(cathode,anode)-(0))/(0.2)))"));
+}
+
+TEST_CASE("a stated adjustableRange.minimum is the shunt's cathode compliance floor",
+          "[ctas][abt2705][shunt]") {
+    json d = fixture("tl431.json");
+    electrical(d)["shuntReference"]["adjustableRange"]["minimum"] = 2.495;   // test input
+    const json leaf = CTAS::ctas_to_cias(d, ds_fid(), "U4");
+    CHECK_THAT(emit(leaf), ContainsSubstring("max(0,(V(cathode,anode)-(2.495))/(0.2))"));
+}
+
+TEST_CASE("a shunt record whose programmable range starts at or below 0 V refuses, typed",
+          "[ctas][abt2705][shunt]") {
+    json d = fixture("tl431.json");
+    electrical(d)["shuntReference"]["adjustableRange"]["minimum"] = 0.0;   // test input
+    const auto e = typed_error([&] { CTAS::ctas_to_cias(d, ds_fid(), "U4"); });
+    CHECK(e.reason() == CtasConversionReason::InvalidDatasheetValue);
 }
 
 TEST_CASE("LMV431 record (no dynamicImpedance) refuses with MissingDatasheetField",

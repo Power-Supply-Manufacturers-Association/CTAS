@@ -526,12 +526,33 @@ const char* kDs = "manufacturerInfo.datasheetInfo.";
 
 // ── shunt regulator (TL431 class) from its datasheet record ──────────────────────────────────
 //
-// The cathode sinks I_k = max(0, (V(ref,anode) - V_ref) / Z_ka): zero below the reference, and
-// above it a transconductance 1/Z_ka (the stated dynamic impedance) — the ideal regulating shunt
-// whose cathode voltage moves Z_ka volts per ampere around the regulation point. The ref input
-// draws no current. Ports cathode / anode / ref. Not modelled (nothing in the record states it):
-// the minimum cathode voltage (headroom), the reference input bias current, the frequency
-// response of the internal amplifier, and the substrate diode for V(cathode,anode) < 0.
+// Inside its valid region the cathode sinks the regulating law
+//     I_reg = max(0, (V(ref,anode) - V_ref) / Z_ka)
+// zero below the reference, and above it a transconductance 1/Z_ka (the stated dynamic impedance)
+// — the ideal regulating shunt whose cathode voltage moves Z_ka volts per ampere around the
+// regulation point. The ref input draws no current. Ports cathode / anode / ref.
+//
+// Cathode compliance: the shunt cannot sink current with its cathode at or below a floor
+//     V_floor = shuntReference.adjustableRange.minimum   when the record states it,
+//     V_floor = 0                                         otherwise (no sink with V(K,A) <= 0),
+// so the sunk current is
+//     I_k = min(I_reg, max(0, (V(cathode,anode) - V_floor) / Z_ka)).
+// When the loop asks for more current than the cathode circuit can deliver, I_k falls to zero as
+// V(K,A) reaches V_floor instead of pulling the cathode below it (the old law drove a 1 kohm
+// cathode to about -1.5 V, and the answer then depended on node capacitance). In the regulating
+// region the compliance term is the larger one and I_k = I_reg exactly. The floor is entered with
+// the stated Z_ka as its slope: the record states no output saturation resistance, so the floor
+// is realised with the one impedance it does state (a continuous corner, no constant added).
+// adjustableRange is a RANGE of programmable cathode voltages, not a tolerance on one value, so
+// its minimum is read as that bound alone: the dimensional resolver's fallback (minimum ->
+// nominal -> maximum) would turn a record stating only the 36 V maximum into a 36 V floor.
+//
+// Not modelled (nothing in the record states it, or the record states it only as a rating):
+// the real saturation voltage of the output stage below the programmable range, the minimum
+// cathode current for regulation (minCathodeCurrent: the model regulates down to zero current),
+// the maximum cathode current (maxCathodeCurrent is a rating, no current limit is applied), the
+// reference input bias current, the frequency response of the internal amplifier, and the
+// substrate diode conduction for V(cathode,anode) < 0 (the leaf carries no reverse current).
 json lower_shunt_regulator(const json& ctrl, const std::string& name) {
     const json* ds = datasheet_of(ctrl);
     std::vector<std::string> missing;
@@ -552,12 +573,25 @@ json lower_shunt_regulator(const json& ctrl, const std::string& name) {
              "shunt regulator '" + name + "' states dynamicImpedance " + num(zka) +
                  " ohm: a zero dynamic impedance has no finite realization");
 
+    // Compliance floor: the stated minimum of the programmable cathode range, else 0 V.
+    double vfloor = 0.0;
+    const json& sr = el->at("shuntReference");
+    if (sr.contains("adjustableRange") && sr.at("adjustableRange").contains("minimum")) {
+        vfloor = sr.at("adjustableRange").at("minimum").get<double>();
+        if (!(vfloor > 0.0))
+            fail(CtasConversionReason::InvalidDatasheetValue,
+                 {std::string(kDs) + "electrical.shuntReference.adjustableRange.minimum"},
+                 "shunt regulator '" + name + "' states a programmable cathode range starting at " +
+                     num(vfloor) + " V: a shunt cannot regulate with V(cathode,anode) <= 0");
+    }
+
     json atom;
     atom["behavioral"]["nature"] = "controlled";
     atom["behavioral"]["output"] = json{
         {"quantity", "current"},
         {"across", json::array({"k", "a"})},
-        {"expression", "max(0,(v(r,a)-(" + num(vref) + "))/(" + num(zka) + "))"}};
+        {"expression", "min(max(0,(v(r,a)-(" + num(vref) + "))/(" + num(zka) + ")),max(0,(v(k,a)-(" +
+                           num(vfloor) + "))/(" + num(zka) + ")))"}};
     atom["inputs"] = seed_inputs_behavioral();
 
     json leaf; leaf["name"] = name;
