@@ -7,8 +7,9 @@ Four gates:
      controller.json -> datasheetInfoBusiness, which had no definition);
   2. each examples/*.json validates against CTAS.json;
   3. each example is also a valid PEAS document (the `controller` branch);
-  4. fragment cases: the oscillator / gate-driver input / quasiResonant rules accept and refuse
-     what they should.
+  4. fragment cases: the oscillator / gate-driver input / quasiResonant / part-vs-behavioural rules accept and
+     refuse what they should;
+  5. pin cross-check: currentSense.pin and oscillator.programmingPin name a pin of the part.
 """
 import glob
 import json
@@ -140,14 +141,60 @@ def main():
                                "valleyDetectThreshold": 0.1}),
         ("behavioral", False, {"controlScheme": "quasiResonant", "currentSenseGain": 1.0, "maximumFrequency": 1e5,
                                "valleyDetectThreshold": 0.1, "switchingFrequency": 1e5}),
+        # Alf 2026-12-01: design values come from the circuit. Behavioural form vs part form.
+        ("behavioral", True,  {"controlScheme": "peakCurrentMode", "switchingFrequency": 1e5, "currentSenseGain": 0.5}),
+        ("behavioral", True,  {"controlScheme": "peakCurrentMode", "currentSense": {"pin": "ISEN", "internalGain": 1}}),
+        ("behavioral", False, {"controlScheme": "peakCurrentMode", "currentSense": {"pin": "ISEN", "internalGain": 1},
+                               "currentSenseGain": 0.5}),
+        ("behavioral", False, {"controlScheme": "peakCurrentMode", "currentSense": {"pin": "ISEN", "internalGain": 1},
+                               "switchingFrequency": 1e5}),
+        ("behavioral", False, {"controlScheme": "peakCurrentMode", "switchingFrequency": 1e5}),
+        ("behavioral", False, {"controlScheme": "peakCurrentMode", "currentSense": {"pin": "ISEN"}}),
+        ("behavioral", True,  {"controlScheme": "quasiResonant", "currentSense": {"pin": "CS", "internalGain": 1},
+                               "maximumFrequency": 130e3, "valleyDetectThreshold": 0.35}),
+        ("behavioral", True,  {"controlScheme": "pfcAverageCurrentMode", "currentSense": {"pin": "ISNS", "internalGain": 2.5}}),
+        ("behavioral", False, {"controlScheme": "voltageModePWM", "switchingFrequency": 1e5, "rampAmplitude": 1,
+                               "currentSense": {"pin": "CS", "internalGain": 1}}),
+    ]
+    # whole-controller cases: the part form belongs to a catalogue part, the behavioural form to a part-less block
+    part = json.load(open(os.path.join(HERE, "examples", "ucc256301-llc-resonant.json")))
+    part = {"manufacturerInfo": part.get("controller", part)["manufacturerInfo"]}
+    pcm_b = {"controlScheme": "peakCurrentMode", "switchingFrequency": 1e5, "currentSenseGain": 0.5}
+    pcm_p = {"controlScheme": "peakCurrentMode", "currentSense": {"pin": "ISEN", "internalGain": 1}}
+    cases += [
+        ("@root", True,  {"behavioral": pcm_b}),
+        ("@root", False, {"behavioral": pcm_p}),
+        ("@root", True,  {**part, "behavioral": pcm_p}),
+        ("@root", False, {**part, "behavioral": pcm_b}),
+        ("@root", True,  {**part, "behavioral": {"controlScheme": "voltageModePWM", "switchingFrequency": 1e5, "rampAmplitude": 1}}),
     ]
     for name, ok, inst in cases:
-        v = Draft202012Validator({"$ref": C + name}, registry=registry)
+        ref = "https://psma.com/ctas/controller.json" if name == "@root" else C + name
+        v = Draft202012Validator({"$ref": ref}, registry=registry)
         got = v.is_valid(inst)
         if got != ok:
             errors += 1
             print(f"\nFRAGMENT FAIL {name}: expected {'valid' if ok else 'invalid'}: {json.dumps(inst)}")
     print(f"  fragment cases: {len(cases)} run")
+
+    # 5. pin cross-check (schema cannot express it): behavioral.currentSense.pin and
+    #    electrical.oscillator.programmingPin must name a pin in manufacturerInfo.datasheetInfo.pins[].name
+    for f in sorted(glob.glob(os.path.join(HERE, "examples", "*.json"))):
+        doc = json.load(open(f))
+        c = doc.get("controller", doc)
+        dsi = c.get("manufacturerInfo", {}).get("datasheetInfo", {})
+        names = {p.get("name") for p in dsi.get("pins", [])}
+        wanted = []
+        cs = c.get("behavioral", {}).get("currentSense")
+        if cs:
+            wanted.append(("behavioral.currentSense.pin", cs["pin"]))
+        osc = dsi.get("electrical", {}).get("oscillator", {})
+        if "programmingPin" in osc:
+            wanted.append(("electrical.oscillator.programmingPin", osc["programmingPin"]))
+        for where, pin in wanted:
+            if pin not in names:
+                errors += 1
+                print(f"\nPIN FAIL {os.path.basename(f)}: {where} = {pin!r} is not in datasheetInfo.pins[].name")
 
     print("\n" + ("PASS" if errors == 0 else f"FAIL ({errors} errors)"))
     sys.exit(1 if errors else 0)

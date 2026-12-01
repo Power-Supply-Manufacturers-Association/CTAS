@@ -28,6 +28,19 @@
             "$ref": "#/$defs/behavioral"
         }
     },
+    "allOf": [
+        {
+            "description": "A catalogue part (manufacturerInfo present) holds datasheet values only: its behavioral block may not carry the design values switchingFrequency / currentSenseGain of the current-mode schemes (the circuit sets them: electrical.oscillator and behavioral.currentSense). A part-less behavioural block may not use currentSense (there is no part pin).",
+            "if": { "required": [ "manufacturerInfo" ] },
+            "then": {
+                "properties": { "behavioral": { "if": { "required": [ "controlScheme" ], "properties": { "controlScheme": { "enum": [ "peakCurrentMode", "pfcAverageCurrentMode", "quasiResonant" ] } } },
+                                                 "then": { "required": [ "currentSense" ] } } }
+            },
+            "else": {
+                "properties": { "behavioral": { "not": { "required": [ "currentSense" ] } } }
+            }
+        }
+    ],
     "$defs": {
         "behavioral": {
             "title": "controllerBehavioral",
@@ -123,6 +136,16 @@
                             "type": "number",
                             "exclusiveMinimum": 0
                         },
+                        "currentSense": {
+                            "description": "PART form only (a catalogue controller, manufacturerInfo present): how the circuit sets the sensed-current gain. The simulator finds the shunt the named pin senses in the design's netlist and uses Ri = internalGain x R_shunt. Replaces currentSenseGain, which is a design value.",
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [ "pin", "internalGain" ],
+                            "properties": {
+                                "pin": { "description": "Name of the current-sense pin, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 },
+                                "internalGain": { "description": "Current-sense-pin voltage to comparator-voltage gain, V/V, as the datasheet prints or draws it (1 for a part that compares the CS pin voltage directly with its threshold).", "type": "number", "exclusiveMinimum": 0 }
+                            }
+                        },
                         "currentSenseGain": {
                             "description": "Sensed-current to comparator-voltage gain Ri, in V/A.",
                             "type": "number",
@@ -148,7 +171,11 @@
                             "type": "number"
                         }
                     },
-                    "required": [ "controlScheme", "switchingFrequency", "currentSenseGain" ]
+                    "required": [ "controlScheme" ],
+                    "oneOf": [
+                        { "description": "Behavioural form: the block carries the design values.", "required": [ "switchingFrequency", "currentSenseGain" ], "not": { "required": [ "currentSense" ] } },
+                        { "description": "Part form: the circuit sets them (see currentSense and electrical.oscillator).", "required": [ "currentSense" ], "not": { "anyOf": [ { "required": [ "switchingFrequency" ] }, { "required": [ "currentSenseGain" ] } ] } }
+                    ]
                 },
                 {
                     "description": "Constant-on-time: feedback comparator triggers a fixed on-time one-shot (TDAS timer, monostable, non-retriggerable).",
@@ -238,6 +265,16 @@
                             "type": "number",
                             "exclusiveMinimum": 0
                         },
+                        "currentSense": {
+                            "description": "PART form only (a catalogue controller, manufacturerInfo present): how the circuit sets the sensed-current gain. The simulator finds the shunt the named pin senses in the design's netlist and uses Ri = internalGain x R_shunt. Replaces currentSenseGain, which is a design value.",
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [ "pin", "internalGain" ],
+                            "properties": {
+                                "pin": { "description": "Name of the current-sense pin, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 },
+                                "internalGain": { "description": "Current-sense-pin voltage to comparator-voltage gain, V/V, as the datasheet prints or draws it (1 for a part that compares the CS pin voltage directly with its threshold).", "type": "number", "exclusiveMinimum": 0 }
+                            }
+                        },
                         "currentSenseGain": {
                             "description": "Sensed-current to control-voltage gain, in V/A.",
                             "type": "number",
@@ -252,7 +289,11 @@
                             "type": "number"
                         }
                     },
-                    "required": [ "controlScheme", "switchingFrequency", "currentSenseGain" ]
+                    "required": [ "controlScheme" ],
+                    "oneOf": [
+                        { "description": "Behavioural form: the block carries the design values.", "required": [ "switchingFrequency", "currentSenseGain" ], "not": { "required": [ "currentSense" ] } },
+                        { "description": "Part form: the circuit sets them (see currentSense and electrical.oscillator).", "required": [ "currentSense" ], "not": { "anyOf": [ { "required": [ "switchingFrequency" ] }, { "required": [ "currentSenseGain" ] } ] } }
+                    ]
                 },
                 {
                     "description": "Quasi-resonant (valley-switching, variable-frequency) peak-current mode, the usual offline flyback law (LM5023, NCP1342, UCC28C-QR class): the gate turns ON when the auxiliary-winding sense falls through the valley-detect threshold after demagnetisation (after the blanking time, never above maximumFrequency); it turns OFF when the sensed current reaches the error voltage through currentSenseGain. There is no clock, so no switchingFrequency.",
@@ -262,6 +303,16 @@
                         "controlScheme": {
                             "type": "string",
                             "const": "quasiResonant"
+                        },
+                        "currentSense": {
+                            "description": "PART form only (a catalogue controller, manufacturerInfo present): how the circuit sets the sensed-current gain. The simulator finds the shunt the named pin senses in the design's netlist and uses Ri = internalGain x R_shunt. Replaces currentSenseGain, which is a design value.",
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [ "pin", "internalGain" ],
+                            "properties": {
+                                "pin": { "description": "Name of the current-sense pin, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 },
+                                "internalGain": { "description": "Current-sense-pin voltage to comparator-voltage gain, V/V, as the datasheet prints or draws it (1 for a part that compares the CS pin voltage directly with its threshold).", "type": "number", "exclusiveMinimum": 0 }
+                            }
                         },
                         "currentSenseGain": {
                             "description": "Sensed-current to comparator-voltage gain Ri, in V/A.",
@@ -297,7 +348,11 @@
                             "type": "number"
                         }
                     },
-                    "required": [ "controlScheme", "currentSenseGain", "maximumFrequency", "valleyDetectThreshold" ]
+                    "required": [ "controlScheme", "maximumFrequency", "valleyDetectThreshold" ],
+                    "oneOf": [
+                        { "description": "Behavioural form: the block carries the design values.", "required": [ "currentSenseGain" ], "not": { "required": [ "currentSense" ] } },
+                        { "description": "Part form: the circuit sets them (see currentSense and electrical.oscillator).", "required": [ "currentSense" ], "not": { "anyOf": [ { "required": [ "currentSenseGain" ] } ] } }
+                    ]
                 }
             ]
         },

@@ -71,6 +71,16 @@ Separate from the datasheet `electrical` capability sub-objects (which describe 
 - **`pfcAverageCurrentMode`** — `switchingFrequency`* (Hz), `currentSenseGain`* (V/A), `driveHigh`/`driveLow`.
 - **`quasiResonant`** (valley-switching offline flyback: LM5023, NCP1342 class) — `currentSenseGain`* (V/A), `maximumFrequency`* (Hz clamp), `valleyDetectThreshold`* (V, falling crossing on the auxiliary-winding sense triggers turn-on), `blankingTime` (s), `maximumDutyCycle`, `driveHigh`/`driveLow`. No clock, so no `switchingFrequency`.
 
+**Part form vs behavioural form (2026-12-01).** In `peakCurrentMode`, `pfcAverageCurrentMode` and `quasiResonant`,
+`switchingFrequency` and `currentSenseGain` are DESIGN values (the design's R_T and sense resistor), so:
+- a **catalogue part** (`manufacturerInfo` present) must use the part form: `currentSense` `{pin, internalGain}` instead,
+  and may not carry `switchingFrequency` / `currentSenseGain`. `pin` names a `datasheetInfo.pins[].name`;
+  `internalGain` (V/V) is the CS-pin-to-comparator gain as the datasheet prints or draws it. The simulator takes
+  R_i = internalGain × R_shunt from the netlist, and the frequency from `electrical.oscillator` (f-vs-R_T curve at the
+  design's R_T, or `fixedFrequency`);
+- a **part-less behavioural block** keeps the starred fields above and may not use `currentSense`.
+`scripts/validate.py` also checks that `currentSense.pin` and `oscillator.programmingPin` name a pin of the part.
+
 (`*` = required in that branch.) A document may carry `behavioral` **without** `manufacturerInfo` (an ideal block, not a catalog part). See `examples/ideal-sync-rectifier-behavioral.json` and `examples/ideal-voltage-mode-pwm-behavioral.json`. The mirrors on the atom side are `AAS comparator.behavioral` and the TDAS behavioral blocks.
 
 ## Which capability sub-object belongs to which category
