@@ -30,14 +30,18 @@
     },
     "allOf": [
         {
-            "description": "A catalogue part (manufacturerInfo present) holds datasheet values only: its behavioral block may not carry the design values switchingFrequency / currentSenseGain of the current-mode schemes (the circuit sets them: electrical.oscillator and behavioral.currentSense). A part-less behavioural block may not use currentSense (there is no part pin).",
+            "description": "A catalogue part (manufacturerInfo present) holds datasheet values only: its behavioral block may not carry the design values switchingFrequency / currentSenseGain of the current-mode schemes, nor switchingFrequency / rampAmplitude of voltageModePWM (the circuit sets them: electrical.oscillator, behavioral.currentSense, behavioral.ramp). A part-less behavioural block may not use currentSense or ramp (there is no part pin).",
             "if": { "required": [ "manufacturerInfo" ] },
             "then": {
-                "properties": { "behavioral": { "if": { "required": [ "controlScheme" ], "properties": { "controlScheme": { "enum": [ "peakCurrentMode", "pfcAverageCurrentMode", "quasiResonant" ] } } },
-                                                 "then": { "required": [ "currentSense" ] } } }
+                "properties": { "behavioral": { "allOf": [
+                    { "if": { "required": [ "controlScheme" ], "properties": { "controlScheme": { "enum": [ "peakCurrentMode", "pfcAverageCurrentMode", "quasiResonant" ] } } },
+                      "then": { "required": [ "currentSense" ] } },
+                    { "if": { "required": [ "controlScheme" ], "properties": { "controlScheme": { "const": "voltageModePWM" } } },
+                      "then": { "required": [ "ramp" ] } }
+                ] } }
             },
             "else": {
-                "properties": { "behavioral": { "not": { "required": [ "currentSense" ] } } }
+                "properties": { "behavioral": { "not": { "anyOf": [ { "required": [ "currentSense" ] }, { "required": [ "ramp" ] } ] } } }
             }
         }
     ],
@@ -105,6 +109,18 @@
                             "type": "number",
                             "exclusiveMinimum": 0
                         },
+                        "ramp": {
+                            "description": "PART form only (a catalogue controller): the PWM ramp as the datasheet prints it. 'fixed' = a printed peak-to-peak amplitude; 'inputFeedForward' = the ramp is a printed fraction of the voltage on an input pin (TPS40200: VDD/10), so line feed-forward is simulated. The frequency comes from electrical.oscillator. Replaces switchingFrequency / rampAmplitude, which are design values on such parts.",
+                            "type": "object",
+                            "oneOf": [
+                                { "additionalProperties": false, "required": [ "kind", "amplitude" ],
+                                  "properties": { "kind": { "const": "fixed" }, "amplitude": { "description": "Printed ramp amplitude, in V.", "type": "number", "exclusiveMinimum": 0 } } },
+                                { "additionalProperties": false, "required": [ "kind", "fractionOfInput", "inputPin" ],
+                                  "properties": { "kind": { "const": "inputFeedForward" },
+                                                  "fractionOfInput": { "description": "Printed ramp amplitude as a fraction of the input pin's voltage (0.1 = V_IN/10).", "type": "number", "exclusiveMinimum": 0 },
+                                                  "inputPin": { "description": "Name of the pin whose voltage sets the ramp, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 } } }
+                            ]
+                        },
                         "maximumDutyCycle": {
                             "description": "Duty-cycle clamp, dimensionless fraction. Absent = unclamped ideal modulator.",
                             "type": "number",
@@ -120,7 +136,11 @@
                             "type": "number"
                         }
                     },
-                    "required": [ "controlScheme", "switchingFrequency", "rampAmplitude" ]
+                    "required": [ "controlScheme" ],
+                    "oneOf": [
+                        { "description": "Behavioural form: the block carries the design values.", "required": [ "switchingFrequency", "rampAmplitude" ], "not": { "required": [ "ramp" ] } },
+                        { "description": "Part form: ramp as printed, frequency from electrical.oscillator.", "required": [ "ramp" ], "not": { "anyOf": [ { "required": [ "switchingFrequency" ] }, { "required": [ "rampAmplitude" ] } ] } }
+                    ]
                 },
                 {
                     "description": "Peak-current-mode: clock (TDAS oscillator) sets the gate latch (TDAS latch, reset-dominant); comparator of sensed current + slope compensation vs the error voltage resets it.",
@@ -787,6 +807,20 @@
                     "description": "Datasheet name of the pin the programming component connects to (as in pins[].name, e.g. 'RT', 'RT/CT').",
                     "type": "string",
                     "minLength": 1
+                },
+                "frequencyEquation": {
+                    "description": "The datasheet's PRINTED f_SW law, for parts whose sheet gives an equation instead of a curve (TPS40200: f = 1/(0.105 R C)). A closed set of forms; constants are stored as printed, converted once to SI (R in ohm, C in farad, f in Hz). Never a constant fitted to a curve: a sheet that prints a curve uses frequencyCurve. A form the sheet uses that is not listed is a schema gap to raise, never forced into a near form.",
+                    "type": "object",
+                    "oneOf": [
+                        { "description": "f = 1 / (k * R * C)", "additionalProperties": false, "required": [ "form", "k", "validRange" ],
+                          "properties": { "form": { "const": "inverseRC" }, "k": { "description": "Printed constant k (dimensionless).", "type": "number", "exclusiveMinimum": 0 }, "validRange": { "$ref": "#/$defs/frequencyRange" } } },
+                        { "description": "f = k / R", "additionalProperties": false, "required": [ "form", "k", "validRange" ],
+                          "properties": { "form": { "const": "inverseR" }, "k": { "description": "Printed constant k, in Hz*ohm.", "type": "number", "exclusiveMinimum": 0 }, "validRange": { "$ref": "#/$defs/frequencyRange" } } },
+                        { "description": "f = k / C", "additionalProperties": false, "required": [ "form", "k", "validRange" ],
+                          "properties": { "form": { "const": "inverseC" }, "k": { "description": "Printed constant k, in Hz*F.", "type": "number", "exclusiveMinimum": 0 }, "validRange": { "$ref": "#/$defs/frequencyRange" } } },
+                        { "description": "f = k * R^(-n)", "additionalProperties": false, "required": [ "form", "k", "n", "validRange" ],
+                          "properties": { "form": { "const": "powerR" }, "k": { "description": "Printed constant k, in Hz*ohm^n.", "type": "number", "exclusiveMinimum": 0 }, "n": { "description": "Printed exponent n.", "type": "number", "exclusiveMinimum": 0 }, "validRange": { "$ref": "#/$defs/frequencyRange" } } }
+                    ]
                 }
             },
             "required": [ "programming" ],
@@ -802,8 +836,27 @@
                 {
                     "if": { "properties": { "programming": { "enum": [ "resistor", "capacitor", "resistorCapacitor" ] } } },
                     "then": { "not": { "required": [ "fixedFrequency" ] } }
+                },
+                {
+                    "description": "An equation's form must match how the part is programmed.",
+                    "if": { "required": [ "frequencyEquation" ] },
+                    "then": { "anyOf": [
+                        { "properties": { "programming": { "const": "resistorCapacitor" }, "frequencyEquation": { "properties": { "form": { "const": "inverseRC" } } } } },
+                        { "properties": { "programming": { "const": "resistor" }, "frequencyEquation": { "properties": { "form": { "enum": [ "inverseR", "powerR" ] } } } } },
+                        { "properties": { "programming": { "const": "capacitor" }, "frequencyEquation": { "properties": { "form": { "const": "inverseC" } } } } }
+                    ] }
                 }
             ]
+        },
+        "frequencyRange": {
+            "description": "The switching-frequency range over which the printed equation holds (the sheet's stated f_SW range), in Hz. A consumer throws outside it.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [ "minimum", "maximum" ],
+            "properties": {
+                "minimum": { "type": "number", "exclusiveMinimum": 0 },
+                "maximum": { "type": "number", "exclusiveMinimum": 0 }
+            }
         },
         "gateDrive": {
             "description": "Gate-driver output stage (parts with an on-die driver: drivers and switchers with integrated outputs).",

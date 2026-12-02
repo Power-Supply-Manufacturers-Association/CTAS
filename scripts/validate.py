@@ -166,7 +166,31 @@ def main():
         ("@root", False, {"behavioral": pcm_p}),
         ("@root", True,  {**part, "behavioral": pcm_p}),
         ("@root", False, {**part, "behavioral": pcm_b}),
-        ("@root", True,  {**part, "behavioral": {"controlScheme": "voltageModePWM", "switchingFrequency": 1e5, "rampAmplitude": 1}}),
+        # 2026-12-02 (Alf): voltageModePWM part form + oscillator.frequencyEquation
+        ("@root", False, {**part, "behavioral": {"controlScheme": "voltageModePWM", "switchingFrequency": 1e5, "rampAmplitude": 1}}),
+        ("@root", True,  {**part, "behavioral": {"controlScheme": "voltageModePWM",
+                                                 "ramp": {"kind": "inputFeedForward", "fractionOfInput": 0.1, "inputPin": "VDD"}}}),
+        ("@root", True,  {"behavioral": {"controlScheme": "voltageModePWM", "switchingFrequency": 1e5, "rampAmplitude": 1}}),
+        ("@root", False, {"behavioral": {"controlScheme": "voltageModePWM", "ramp": {"kind": "fixed", "amplitude": 1.8}}}),
+    ]
+    cases += [
+        ("behavioral", True,  {"controlScheme": "voltageModePWM", "ramp": {"kind": "fixed", "amplitude": 1.8}}),
+        ("behavioral", False, {"controlScheme": "voltageModePWM", "ramp": {"kind": "fixed", "amplitude": 1.8},
+                               "switchingFrequency": 1e5}),
+        ("behavioral", False, {"controlScheme": "voltageModePWM", "ramp": {"kind": "inputFeedForward", "fractionOfInput": 0.1}}),
+        ("behavioral", False, {"controlScheme": "voltageModePWM", "switchingFrequency": 1e5}),
+        ("oscillator", True,  {"programming": "resistorCapacitor", "programmingPin": "RC",
+                               "frequencyEquation": {"form": "inverseRC", "k": 0.105,
+                                                     "validRange": {"minimum": 35e3, "maximum": 500e3}}}),
+        ("oscillator", True,  {"programming": "resistor", "frequencyEquation": {"form": "powerR", "k": 2.5e10, "n": 1.04,
+                                                                                "validRange": {"minimum": 1e5, "maximum": 1e6}}}),
+        ("oscillator", False, {"programming": "resistor", "frequencyEquation": {"form": "inverseRC", "k": 0.105,
+                                                                                "validRange": {"minimum": 1e5, "maximum": 1e6}}}),
+        ("oscillator", False, {"programming": "resistorCapacitor", "frequencyEquation": {"form": "inverseRC", "k": 0.105}}),
+        ("oscillator", False, {"programming": "resistorCapacitor", "frequencyEquation": {"form": "polynomial", "k": 1,
+                                                                                         "validRange": {"minimum": 1, "maximum": 2}}}),
+        ("oscillator", False, {"programming": "fixed", "fixedFrequency": {"nominal": 1e5},
+                               "frequencyEquation": {"form": "inverseR", "k": 1e10, "validRange": {"minimum": 1, "maximum": 2}}}),
     ]
     for name, ok, inst in cases:
         ref = "https://psma.com/ctas/controller.json" if name == "@root" else C + name
