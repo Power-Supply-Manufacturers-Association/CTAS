@@ -79,9 +79,20 @@ Separate from the datasheet `electrical` capability sub-objects (which describe 
   R_i = internalGain × R_shunt from the netlist, and the frequency from `electrical.oscillator` (f-vs-R_T curve at the
   design's R_T, or `fixedFrequency`);
 - a **part-less behavioural block** keeps the starred fields above and may not use `currentSense`.
-**Gate-drive levels (2026-12-02).** `electrical.gateDrive.outputLevels` states the driver output's levels relative to the
+**Gate-drive levels (2026-12-02, array form 2026-12-03).** `electrical.gateDrive.outputLevels` is an array with one entry
+per driven output (channel; a single-output part has one entry). Each entry states that output's levels relative to the
 part's own pins, as printed: `railToRail` {highPin, lowPin}, `belowSupply` {supplyPin, swing} (P-channel drivers: TPS40200
-VDD − 6/8/10 V) or `regulated` {referencePin, level}. Every kind also requires `onLevel` (`high` | `low`, 2026-12-02): which
+VDD − 6/8/10 V), `regulated` {referencePin, level}, or `regulatedCappedBySupply` {supplyPin, referencePin, level}
+(2026-12-03): high = referencePin + min(supplyPin − referencePin, level), low = referencePin (LM3478 VDR = VIN below
+7.2 V, else 7.2 V); every field is required and no reference pin is inferred (where the sheet names none, the provenance
+`verificationMethod` says what the pin rests on). Every entry requires `output` (2026-12-03), the pin(s) carrying the
+levels: `{kind: single, pin}` (TPS40200 `GDRV`, LM3478 `DR`) or `{kind: split, sourcePin, sinkPin}` (UCC27531 `OUTH` /
+`OUTL`: the source pin carries the high level, the sink pin the low level, each open while the other is active).
+`pullUpResistance` / `pullDownResistance` (PEAS `dimensionWithTolerance`, ohms, DC values as printed; the test current
+goes in the provenance) are required for `split` and optional for `single` (absent: an ideal level source, no value
+substituted). `inputPin`, the pin whose logic level commands the output, is required on every entry of a
+`function.category: gateDriver` part and forbidden on any other part (a controller's output is commanded by its internal
+scheme). Every kind also requires `onLevel` (`high` | `low`, 2026-12-02): which
 of the two levels turns the driven switch on, as the sheet states it (TPS40200 "designed to drive P-channel power FETs" →
 `low`). It is the output level during the PWM on-time; there is no default and it is not inferred from the kind or from
 `channelConfiguration`. A catalogue part that states `outputLevels` may not carry `behavioral.driveHigh` /
@@ -96,8 +107,11 @@ values only: absolute-maximum ratings, curve read-offs and ramp peaks are not ou
 p.6): `high {referencePin AGND, level {1.8, 2.2, 2.4}}`, `low {referencePin AGND, level {0.2, 0.56, 1.0}}`.
 
 `scripts/validate.py` also checks that `currentSense.pin`, `oscillator.programmingPin`, `ramp.inputPin`, the
-`gateDrive.outputLevels` pins and the `errorAmplifier.outputLevels` reference pins name a pin of the part, and that a
-part stating `gateDrive.outputLevels` has exactly one pin with `function: "gate"` (the pin the simulator drives).
+`gateDrive.outputLevels` pins (level pins, output pins, `inputPin`) and the `errorAmplifier.outputLevels` reference pins
+name a pin of the part; and, for `gateDrive.outputLevels` (2026-12-03, replacing "exactly one `gate` pin"): every output
+pin's `function` is a gate-drive role (`gate`, `pwmOutput`, `gateHighSide`, `gateLowSide`, `syncRectifierGate`),
+`sourcePin` ≠ `sinkPin`, no pin is the output of two entries, a `regulatedCappedBySupply` entry's `supplyPin` ≠
+`referencePin`, and a gateDriver's entries do not share an `inputPin`.
 
 (`*` = required in that branch.) A document may carry `behavioral` **without** `manufacturerInfo` (an ideal block, not a catalog part). See `examples/ideal-sync-rectifier-behavioral.json` and `examples/ideal-voltage-mode-pwm-behavioral.json`. The mirrors on the atom side are `AAS comparator.behavioral` and the TDAS behavioral blocks.
 

@@ -35,6 +35,12 @@
             "then": { "properties": { "behavioral": { "not": { "anyOf": [ { "required": [ "driveHigh" ] }, { "required": [ "driveLow" ] } ] } } } }
         },
         {
+            "description": "Each gateDrive.outputLevels entry names the pin commanding it (inputPin) when the part is a gateDriver, and never otherwise: a controller's output is commanded by its internal scheme (2026-12-03).",
+            "if": { "required": [ "manufacturerInfo" ], "properties": { "manufacturerInfo": { "required": [ "datasheetInfo" ], "properties": { "datasheetInfo": { "required": [ "function" ], "properties": { "function": { "required": [ "category" ], "properties": { "category": { "const": "gateDriver" } } } } } } } } },
+            "then": { "properties": { "manufacturerInfo": { "properties": { "datasheetInfo": { "properties": { "electrical": { "properties": { "gateDrive": { "properties": { "outputLevels": { "items": { "required": [ "inputPin" ] } } } } } } } } } } } },
+            "else": { "properties": { "manufacturerInfo": { "properties": { "datasheetInfo": { "properties": { "electrical": { "properties": { "gateDrive": { "properties": { "outputLevels": { "items": { "not": { "required": [ "inputPin" ] } } } } } } } } } } } } }
+        },
+        {
             "description": "A catalogue part (manufacturerInfo present) holds datasheet values only: its behavioral block may not carry the design values switchingFrequency / currentSenseGain of the current-mode schemes, nor switchingFrequency / rampAmplitude of voltageModePWM (the circuit sets them: electrical.oscillator, behavioral.currentSense, behavioral.ramp). A part-less behavioural block may not use currentSense or ramp (there is no part pin).",
             "if": { "required": [ "manufacturerInfo" ] },
             "then": {
@@ -810,6 +816,18 @@
                 "level": { "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" }
             }
         },
+        "gateDriveOutput": {
+            "description": "The pin(s) of one gate-drive output (2026-12-03). single: one pin carries both levels (TPS40200 GDRV, LM3478 DR). split: sourcePin carries the HIGH level through pullUpResistance and sinkPin the LOW level through pullDownResistance; each pin is open (high impedance) while the other is active (UCC27531 OUTH / OUTL). Resistances are the driver's output resistances in ohms, as printed (DC values; their test current goes in the provenance verificationMethod). They are required for split (an open pin needs a switch with a finite on-resistance) and optional for single (absent: the output is an ideal level source; no value is substituted).",
+            "oneOf": [
+                { "additionalProperties": false, "required": [ "kind", "pin" ],
+                  "properties": { "kind": { "const": "single" }, "pin": { "description": "Name of the part pin, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 },
+                                  "pullUpResistance": { "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" }, "pullDownResistance": { "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" } } },
+                { "additionalProperties": false, "required": [ "kind", "sourcePin", "sinkPin", "pullUpResistance", "pullDownResistance" ],
+                  "properties": { "kind": { "const": "split" }, "sourcePin": { "description": "Name of the part pin that pulls up (carries the high level), as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 },
+                                  "sinkPin": { "description": "Name of the part pin that pulls down (carries the low level), as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 },
+                                  "pullUpResistance": { "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" }, "pullDownResistance": { "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" } } }
+            ]
+        },
         "gateDriveOnLevel": {
             "description": "Which of the two gate-drive output levels turns the driven switch on, as the sheet states it (e.g. 'designed to drive P-channel FETs' -> low): the output level while the controller commands its switch ON (the PWM on-time). For a driver IC this is the controller's on-command; an inverting INPUT stage is a separate property and is not expressed here. Not inferred from channelConfiguration (2026-12-02).",
             "type": "string",
@@ -960,16 +978,21 @@
                     "exclusiveMinimum": 0
                 },
                 "outputLevels": {
-                    "description": "The printed relation of the driver output's levels to the part's own pins (2026-12-02). The absolute drive voltages depend on the design's supply, so a catalogue part states the relation and a simulator drives the gate from the real pin voltages. railToRail: output swings between two pins' voltages. belowSupply: high = supply pin, low = supply pin - swing (P-channel drivers; TPS40200 VGATE = VDD - VGDRV 6/8/10 V). regulated: output high = reference pin + a printed regulated level. Every kind states onLevel, which of the two levels turns the driven switch on (2026-12-02).",
-                    "type": "object",
-                    "oneOf": [
-                        { "additionalProperties": false, "required": [ "kind", "highPin", "lowPin", "onLevel" ],
-                          "properties": { "kind": { "const": "railToRail" }, "highPin": { "description": "Name of the part pin, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 }, "lowPin": { "description": "Name of the part pin, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 }, "onLevel": { "$ref": "#/$defs/gateDriveOnLevel" } } },
-                        { "additionalProperties": false, "required": [ "kind", "supplyPin", "swing", "onLevel" ],
-                          "properties": { "kind": { "const": "belowSupply" }, "supplyPin": { "description": "Name of the part pin, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 }, "swing": { "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" }, "onLevel": { "$ref": "#/$defs/gateDriveOnLevel" } } },
-                        { "additionalProperties": false, "required": [ "kind", "referencePin", "level", "onLevel" ],
-                          "properties": { "kind": { "const": "regulated" }, "referencePin": { "description": "Name of the part pin, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 }, "level": { "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" }, "onLevel": { "$ref": "#/$defs/gateDriveOnLevel" } } }
-                    ]
+                    "description": "The printed relation of the driver outputs' levels to the part's own pins (2026-12-02), one entry per driven output (channel); a single-output part has one entry (2026-12-03). The absolute drive voltages depend on the design's supply, so a catalogue part states the relation and a simulator drives the gate from the real pin voltages. railToRail: output swings between two pins' voltages. belowSupply: high = supply pin, low = supply pin - swing (P-channel drivers; TPS40200 VGATE = VDD - VGDRV 6/8/10 V). regulated: output high = reference pin + a printed regulated level. regulatedCappedBySupply: output high = referencePin + min(supplyPin - referencePin, level), low = referencePin (LM3478 VDR = VIN below 7.2 V, else 7.2 V) (2026-12-03). Every kind states onLevel, which of the two levels turns the driven switch on (2026-12-02), and output, the pin(s) that carry the levels (2026-12-03). inputPin (the pin commanding the output) is required on a gateDriver part and forbidden otherwise.",
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                        "oneOf": [
+                            { "additionalProperties": false, "required": [ "kind", "highPin", "lowPin", "onLevel", "output" ],
+                              "properties": { "kind": { "const": "railToRail" }, "highPin": { "description": "Name of the part pin, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 }, "lowPin": { "description": "Name of the part pin, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 }, "onLevel": { "$ref": "#/$defs/gateDriveOnLevel" }, "output": { "$ref": "#/$defs/gateDriveOutput" }, "inputPin": { "description": "Name of the part pin whose logic level commands this output, as in datasheetInfo.pins[].name. Required on a gateDriver part, forbidden on any other (a controller's output is commanded by its internal scheme).", "type": "string", "minLength": 1 } } },
+                            { "additionalProperties": false, "required": [ "kind", "supplyPin", "swing", "onLevel", "output" ],
+                              "properties": { "kind": { "const": "belowSupply" }, "supplyPin": { "description": "Name of the part pin, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 }, "swing": { "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" }, "onLevel": { "$ref": "#/$defs/gateDriveOnLevel" }, "output": { "$ref": "#/$defs/gateDriveOutput" }, "inputPin": { "description": "Name of the part pin whose logic level commands this output, as in datasheetInfo.pins[].name. Required on a gateDriver part, forbidden on any other (a controller's output is commanded by its internal scheme).", "type": "string", "minLength": 1 } } },
+                            { "additionalProperties": false, "required": [ "kind", "referencePin", "level", "onLevel", "output" ],
+                              "properties": { "kind": { "const": "regulated" }, "referencePin": { "description": "Name of the part pin, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 }, "level": { "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" }, "onLevel": { "$ref": "#/$defs/gateDriveOnLevel" }, "output": { "$ref": "#/$defs/gateDriveOutput" }, "inputPin": { "description": "Name of the part pin whose logic level commands this output, as in datasheetInfo.pins[].name. Required on a gateDriver part, forbidden on any other (a controller's output is commanded by its internal scheme).", "type": "string", "minLength": 1 } } },
+                            { "additionalProperties": false, "required": [ "kind", "supplyPin", "referencePin", "level", "onLevel", "output" ],
+                              "properties": { "kind": { "const": "regulatedCappedBySupply" }, "supplyPin": { "description": "Name of the part pin whose voltage the high level follows below the cap, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 }, "referencePin": { "description": "Name of the part pin the level and the low output are measured from, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 }, "level": { "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" }, "onLevel": { "$ref": "#/$defs/gateDriveOnLevel" }, "output": { "$ref": "#/$defs/gateDriveOutput" }, "inputPin": { "description": "Name of the part pin whose logic level commands this output, as in datasheetInfo.pins[].name. Required on a gateDriver part, forbidden on any other (a controller's output is commanded by its internal scheme).", "type": "string", "minLength": 1 } } }
+                        ]
+                    }
                 },
                 "channelConfiguration": {
                     "description": "Output topology of the driver.",

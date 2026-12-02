@@ -10,9 +10,10 @@ Four gates:
   4. fragment cases: the oscillator / gate-driver input / quasiResonant / part-vs-behavioural rules accept and
      refuse what they should;
   5. pin cross-check: currentSense.pin, oscillator.programmingPin, ramp.inputPin, the gateDrive.outputLevels pins and
-     the errorAmplifier.outputLevels referencePins name a pin of the part, and a part stating gateDrive.outputLevels
-     has exactly one pin with function "gate" (the pin the emitter drives). Run over the examples and over synthetic
-     cases that must pass / fail.
+     the errorAmplifier.outputLevels referencePins name a pin of the part; every gateDrive.outputLevels output pin has
+     a gate-drive role (GATE_DRIVE_ROLES), sourcePin != sinkPin, no pin is the output of two entries, a capped
+     supplyPin != referencePin, and a gateDriver's entries do not share an inputPin (2026-12-03). Run over the
+     examples and over synthetic cases that must pass / fail.
 """
 import glob
 import json
@@ -54,6 +55,10 @@ def iter_refs(node):
             yield from iter_refs(item)
 
 
+# pin functions (PEAS pinFunction) a gate-drive output pin may carry (Alf 2026-12-03); an enum set, never name matching
+GATE_DRIVE_ROLES = {"gate", "pwmOutput", "gateHighSide", "gateLowSide", "syncRectifierGate"}
+
+
 def pin_problems(c):
     """Pin rules the schema cannot express, for one controller payload. Returns a list of problem strings."""
     dsi = c.get("manufacturerInfo", {}).get("datasheetInfo", {})
@@ -67,10 +72,18 @@ def pin_problems(c):
     osc = el.get("oscillator", {})
     if "programmingPin" in osc:
         wanted.append(("electrical.oscillator.programmingPin", osc["programmingPin"]))
-    lv = el.get("gateDrive", {}).get("outputLevels", {})
-    for k in ("highPin", "lowPin", "supplyPin", "referencePin"):
-        if k in lv:
-            wanted.append((f"electrical.gateDrive.outputLevels.{k}", lv[k]))
+    entries = el.get("gateDrive", {}).get("outputLevels", [])
+    out_pins = []   # (where, pin) for every output pin of every entry
+    for i, lv in enumerate(entries):
+        at = f"electrical.gateDrive.outputLevels[{i}]"
+        for k in ("highPin", "lowPin", "supplyPin", "referencePin", "inputPin"):
+            if k in lv:
+                wanted.append((f"{at}.{k}", lv[k]))
+        out = lv.get("output", {})
+        for k in ("pin", "sourcePin", "sinkPin"):
+            if k in out:
+                wanted.append((f"{at}.output.{k}", out[k]))
+                out_pins.append((f"{at}.output.{k}", out[k]))
     for side, v in el.get("errorAmplifier", {}).get("outputLevels", {}).items():
         if "referencePin" in v:
             wanted.append((f"electrical.errorAmplifier.outputLevels.{side}.referencePin", v["referencePin"]))
@@ -78,10 +91,26 @@ def pin_problems(c):
     if "inputPin" in rp:
         wanted.append(("behavioral.ramp.inputPin", rp["inputPin"]))
     problems = [f"{where} = {pin!r} is not in datasheetInfo.pins[].name" for where, pin in wanted if pin not in names]
-    if lv:
-        gates = [p.get("name") for p in pins if p.get("function") == "gate"]
-        if len(gates) != 1:
-            problems.append(f"electrical.gateDrive.outputLevels needs exactly one pin with function 'gate', found {gates}")
+    function_of = {p.get("name"): p.get("function") for p in pins}
+    for where, pin in out_pins:
+        if pin in names and function_of[pin] not in GATE_DRIVE_ROLES:
+            problems.append(f"{where} = {pin!r} has function {function_of[pin]!r}, not a gate-drive role {sorted(GATE_DRIVE_ROLES)}")
+    for i, lv in enumerate(entries):
+        out = lv.get("output", {})
+        if "sourcePin" in out and out["sourcePin"] == out.get("sinkPin"):
+            problems.append(f"electrical.gateDrive.outputLevels[{i}].output: sourcePin == sinkPin ({out['sourcePin']!r})")
+        if lv.get("kind") == "regulatedCappedBySupply" and lv.get("supplyPin") == lv.get("referencePin"):
+            problems.append(f"electrical.gateDrive.outputLevels[{i}]: supplyPin == referencePin ({lv['supplyPin']!r})")
+    seen = {}
+    for i, lv in enumerate(entries):
+        for pin in {lv.get("output", {}).get(k) for k in ("pin", "sourcePin", "sinkPin")} - {None}:
+            if pin in seen:
+                problems.append(f"pin {pin!r} is the output of gateDrive.outputLevels[{seen[pin]}] and [{i}]")
+            seen.setdefault(pin, i)
+    if dsi.get("function", {}).get("category") == "gateDriver":
+        inputs = [lv["inputPin"] for lv in entries if "inputPin" in lv]
+        if len(inputs) != len(set(inputs)):
+            problems.append(f"gateDriver outputLevels entries share an inputPin: {inputs}")
     return problems
 
 
@@ -229,22 +258,55 @@ def main():
     # 2026-12-02 (Alf): gate-drive output levels relative to the part's pins, with the on-level (polarity)
     bs = {"kind": "belowSupply", "supplyPin": "VDD", "swing": {"minimum": 6, "nominal": 8, "maximum": 10}}
     rr = {"kind": "railToRail", "highPin": "VDD", "lowPin": "GND"}
-    rg = {"kind": "regulated", "referencePin": "GND", "level": {"nominal": 12}}
+    # 2026-12-03 (Alf): outputLevels is an array, one entry per output, each naming its output pin(s)
+    o1 = {"output": {"kind": "single", "pin": "GDRV"}}
+    bs = {"kind": "belowSupply", "supplyPin": "VDD", "swing": {"minimum": 6, "nominal": 8, "maximum": 10}, **o1}
+    rr = {"kind": "railToRail", "highPin": "VDD", "lowPin": "GND", **o1}
+    rg = {"kind": "regulated", "referencePin": "GND", "level": {"nominal": 12}, **o1}
+    rc = {"kind": "regulatedCappedBySupply", "supplyPin": "VIN", "referencePin": "PGND", "level": {"nominal": 7.2}, **o1}
     cases += [
-        ("gateDrive", True,  {"outputLevels": {**bs, "onLevel": "low"}}),
-        ("gateDrive", True,  {"outputLevels": {**rr, "onLevel": "high"}}),
-        ("gateDrive", True,  {"outputLevels": {**rg, "onLevel": "high"}}),
-        ("gateDrive", False, {"outputLevels": {"kind": "belowSupply", "supplyPin": "VDD", "onLevel": "low"}}),
-        ("gateDrive", False, {"outputLevels": {**rr, "swing": {"nominal": 8}, "onLevel": "high"}}),
+        ("gateDrive", True,  {"outputLevels": [{**bs, "onLevel": "low"}]}),
+        ("gateDrive", True,  {"outputLevels": [{**rr, "onLevel": "high"}]}),
+        ("gateDrive", True,  {"outputLevels": [{**rg, "onLevel": "high"}]}),
+        ("gateDrive", True,  {"outputLevels": [{**rc, "onLevel": "high"}]}),
+        ("gateDrive", False, {"outputLevels": [{"kind": "belowSupply", "supplyPin": "VDD", "onLevel": "low", **o1}]}),
+        ("gateDrive", False, {"outputLevels": [{**rr, "swing": {"nominal": 8}, "onLevel": "high"}]}),
+        # 2026-12-03 (Alf): regulatedCappedBySupply, every field required, closed
+        ("gateDrive", False, {"outputLevels": [{k: v for k, v in {**rc, "onLevel": "high"}.items() if k != "supplyPin"}]}),
+        ("gateDrive", False, {"outputLevels": [{k: v for k, v in {**rc, "onLevel": "high"}.items() if k != "referencePin"}]}),
+        ("gateDrive", False, {"outputLevels": [{k: v for k, v in {**rc, "onLevel": "high"}.items() if k != "level"}]}),
+        ("gateDrive", False, {"outputLevels": [{**rc, "onLevel": "high", "swing": {"nominal": 8}}]}),
     ]
-    for lv in (bs, rr, rg):
+    for lv in (bs, rr, rg, rc):
         cases += [
-            ("gateDrive", True,  {"outputLevels": {**lv, "onLevel": "high"}}),
-            ("gateDrive", True,  {"outputLevels": {**lv, "onLevel": "low"}}),
-            ("gateDrive", False, {"outputLevels": dict(lv)}),                       # onLevel missing
-            ("gateDrive", False, {"outputLevels": {**lv, "onLevel": "active"}}),    # onLevel outside the enum
-            ("gateDrive", False, {"outputLevels": {**lv, "onLevel": True}}),
+            ("gateDrive", True,  {"outputLevels": [{**lv, "onLevel": "high"}]}),
+            ("gateDrive", True,  {"outputLevels": [{**lv, "onLevel": "low"}]}),
+            ("gateDrive", False, {"outputLevels": [dict(lv)]}),                       # onLevel missing
+            ("gateDrive", False, {"outputLevels": [{**lv, "onLevel": "active"}]}),    # onLevel outside the enum
+            ("gateDrive", False, {"outputLevels": [{**lv, "onLevel": True}]}),
+            ("gateDrive", False, {"outputLevels": [{k: v for k, v in {**lv, "onLevel": "high"}.items() if k != "output"}]}),  # output missing
+            ("gateDrive", False, {"outputLevels": {**lv, "onLevel": "high"}}),       # the pre-2026-12-03 object form
         ]
+    R = {"pullUpResistance": {"nominal": 16}, "pullDownResistance": {"nominal": 4.5}}
+    sp = {"kind": "split", "sourcePin": "OUTH", "sinkPin": "OUTL",
+          "pullUpResistance": {"minimum": 11, "nominal": 12, "maximum": 12.5}, "pullDownResistance": {"nominal": 0.65}}
+    rrh = {"kind": "railToRail", "highPin": "VDD", "lowPin": "GND", "onLevel": "high"}
+    cases += [
+        ("gateDrive", True,  {"outputLevels": [{**rrh, "output": {"kind": "single", "pin": "DR", **R}}]}),
+        ("gateDrive", True,  {"outputLevels": [{**rrh, "output": {"kind": "single", "pin": "DR", "pullUpResistance": {"nominal": 16}}}]}),
+        ("gateDrive", True,  {"outputLevels": [{**rrh, "output": sp}]}),
+        ("gateDrive", True,  {"outputLevels": [{**rrh, "output": sp, "inputPin": "IN"}]}),
+        ("gateDrive", True,  {"outputLevels": [{**rrh, "output": {"kind": "single", "pin": "OUTA"}, "inputPin": "INA"},
+                                               {**rrh, "output": {"kind": "single", "pin": "OUTB"}, "inputPin": "INB"}]}),
+        ("gateDrive", False, {"outputLevels": [{**rrh, "output": {k: v for k, v in sp.items() if k != "pullUpResistance"}}]}),
+        ("gateDrive", False, {"outputLevels": [{**rrh, "output": {k: v for k, v in sp.items() if k != "pullDownResistance"}}]}),
+        ("gateDrive", False, {"outputLevels": [{**rrh, "output": {**sp, "pin": "OUT"}}]}),             # split with pin
+        ("gateDrive", False, {"outputLevels": [{**rrh, "output": {"kind": "single", "sourcePin": "OUTH"}}]}),
+        ("gateDrive", False, {"outputLevels": [{**rrh, "output": {"kind": "single", "pin": "DR", "unit": "ohm"}}]}),
+        ("gateDrive", False, {"outputLevels": []}),                                                    # empty array
+        ("gateDrive", False, {"outputLevels": [{**rrh, "output": {"kind": "single", "pin": ""}}]}),
+        ("gateDrive", False, {"outputLevels": [{**rrh, "output": {"kind": "single", "pin": "DR"}, "inputPin": ""}]}),
+    ]
     # 2026-12-02 (Alf): error-amplifier output levels (at least one side; each {referencePin, level})
     hi = {"referencePin": "AGND", "level": {"minimum": 1.8, "nominal": 2.2, "maximum": 2.4}}
     lo = {"referencePin": "AGND", "level": {"minimum": 0.2, "nominal": 0.56, "maximum": 1.0}}
@@ -262,11 +324,24 @@ def main():
         ("errorAmplifier", False, {"outputLevels": {"high": {"referencePin": "AGND", "level": 2.2}}}),
     ]
     gd_part = json.loads(json.dumps(part))
-    gd_part["manufacturerInfo"]["datasheetInfo"]["electrical"]["gateDrive"]["outputLevels"] = {"kind": "railToRail", "highPin": "HB", "lowPin": "HV", "onLevel": "high"}
+    gd_part["manufacturerInfo"]["datasheetInfo"]["electrical"]["gateDrive"]["outputLevels"] = [
+        {"kind": "railToRail", "highPin": "HB", "lowPin": "HV", "onLevel": "high", "output": {"kind": "single", "pin": "HB"}}]
     cases += [
         ("@root", False, {**gd_part, "behavioral": {"controlScheme": "voltageModePWM", "ramp": {"kind": "fixed", "amplitude": 1.8}, "driveHigh": 12, "driveLow": 0}}),
         ("@root", True,  {**gd_part, "behavioral": {"controlScheme": "voltageModePWM", "ramp": {"kind": "fixed", "amplitude": 1.8}}}),
         ("@root", True,  {**part, "behavioral": {"controlScheme": "voltageModePWM", "ramp": {"kind": "fixed", "amplitude": 1.8}, "driveHigh": 12, "driveLow": 0}}),
+    ]
+    # 2026-12-03 (Alf): inputPin required on a gateDriver part, forbidden on any other
+    gd_lv = gd_part["manufacturerInfo"]["datasheetInfo"]["electrical"]["gateDrive"]["outputLevels"][0]
+    gd_in = json.loads(json.dumps(gd_part))
+    gd_in["manufacturerInfo"]["datasheetInfo"]["electrical"]["gateDrive"]["outputLevels"] = [{**gd_lv, "inputPin": "FB"}]
+    drv, drv_in = (json.loads(json.dumps(x)) for x in (gd_part, gd_in))
+    for d in (drv, drv_in):
+        d["manufacturerInfo"]["datasheetInfo"]["function"]["category"] = "gateDriver"
+    cases += [
+        ("@root", False, gd_in),    # llcController with inputPin
+        ("@root", True,  drv_in),   # gateDriver with inputPin
+        ("@root", False, drv),      # gateDriver without inputPin
     ]
     for name, ok, inst in cases:
         ref = "https://psma.com/ctas/controller.json" if name == "@root" else C + name
@@ -288,16 +363,41 @@ def main():
         return {"manufacturerInfo": {"datasheetInfo": {"pins": pins, "electrical": electrical}}}
     pins = [{"pin": "1", "name": "VDD", "function": "vin"}, {"pin": "2", "name": "GDRV", "function": "gate"},
             {"pin": "3", "name": "AGND", "function": "agnd"}]
-    gd = {"gateDrive": {"outputLevels": {**bs, "onLevel": "low"}}}
+    gd = {"gateDrive": {"outputLevels": [{**bs, "onLevel": "low"}]}}
     ea = {"errorAmplifier": {"outputLevels": {"high": hi, "low": lo}}}
     pin_cases = [
         (True,  mk(pins, {**gd, **ea})),
         (False, mk(pins, {"errorAmplifier": {"outputLevels": {"high": hi, "low": {**lo, "referencePin": "GND"}}}})),
         (False, mk(pins, {"errorAmplifier": {"outputLevels": {"high": {**hi, "referencePin": "VREF"}}}})),
-        (False, mk(pins, {"gateDrive": {"outputLevels": {**bs, "supplyPin": "VCC", "onLevel": "low"}}})),
-        (False, mk([p for p in pins if p["function"] != "gate"], gd)),                             # no gate pin
-        (False, mk(pins + [{"pin": "4", "name": "GDRV2", "function": "gate"}], gd)),               # two gate pins
-        (True,  mk(pins + [{"pin": "4", "name": "GDRV2", "function": "gate"}], ea)),               # no outputLevels: no gate rule
+        (False, mk(pins, {"gateDrive": {"outputLevels": [{**bs, "supplyPin": "VCC", "onLevel": "low"}]}})),
+        (False, mk([p for p in pins if p["function"] != "gate"], gd)),                             # output pin not listed
+        (True,  mk(pins + [{"pin": "4", "name": "GDRV2", "function": "gate"}], gd)),               # a second gate pin is fine now
+    ]
+    # 2026-12-03 (Alf): the four output-pin checks replace "exactly one gate pin"
+    lpins = [{"pin": "1", "name": "VIN", "function": "vin"}, {"pin": "2", "name": "PGND", "function": "pgnd"},
+             {"pin": "3", "name": "AGND", "function": "agnd"}, {"pin": "4", "name": "DR", "function": "gate"}]
+    rcd = {**rc, "onLevel": "high", "output": {"kind": "single", "pin": "DR"}}
+    dpins = [{"pin": "1", "name": "IN", "function": "logicInput"}, {"pin": "2", "name": "VDD", "function": "vdd"},
+             {"pin": "3", "name": "GND", "function": "ground"}, {"pin": "4", "name": "OUTH", "function": "gate"},
+             {"pin": "5", "name": "OUTL", "function": "gate"}, {"pin": "6", "name": "INB", "function": "logicInput"},
+             {"pin": "7", "name": "OUTB", "function": "pwmOutput"}]
+    spl = {**rrh, "output": sp, "inputPin": "IN"}
+    def mkd(entries, p=dpins):
+        c = mk(p, {"gateDrive": {"outputLevels": entries}})
+        c["manufacturerInfo"]["datasheetInfo"]["function"] = {"category": "gateDriver"}
+        return c
+    pin_cases += [
+        (True,  mk(lpins, {"gateDrive": {"outputLevels": [rcd]}})),
+        (False, mk(lpins, {"gateDrive": {"outputLevels": [{**rcd, "referencePin": "GND"}]}})),        # referencePin not listed
+        (False, mk(lpins, {"gateDrive": {"outputLevels": [{**rcd, "referencePin": "VIN"}]}})),        # capped against itself
+        (True,  mkd([spl])),
+        (True,  mkd([spl, {**rrh, "output": {"kind": "single", "pin": "OUTB"}, "inputPin": "INB"}])),
+        (False, mkd([{**spl, "output": {**sp, "sinkPin": "OUTX"}}])),                                 # sinkPin not listed
+        (False, mkd([{**spl, "inputPin": "INX"}])),                                                   # inputPin not listed
+        (False, mkd([{**spl, "output": {**sp, "sinkPin": "OUTH"}}])),                                 # sourcePin == sinkPin
+        (False, mkd([spl, {**rrh, "output": {"kind": "single", "pin": "OUTH"}, "inputPin": "INB"}])), # two entries on one pin
+        (False, mkd([spl, {**rrh, "output": {"kind": "single", "pin": "OUTB"}, "inputPin": "IN"}])),  # shared inputPin
+        (False, mkd([{**spl, "output": {"kind": "single", "pin": "VDD"}}])),                         # output pin is vdd
     ]
     for ok, c in pin_cases:
         got = not pin_problems(c)
