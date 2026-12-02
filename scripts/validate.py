@@ -192,6 +192,21 @@ def main():
         ("oscillator", False, {"programming": "fixed", "fixedFrequency": {"nominal": 1e5},
                                "frequencyEquation": {"form": "inverseR", "k": 1e10, "validRange": {"minimum": 1, "maximum": 2}}}),
     ]
+    # 2026-12-02 (Alf): gate-drive output levels relative to the part's pins
+    cases += [
+        ("gateDrive", True,  {"outputLevels": {"kind": "belowSupply", "supplyPin": "VDD", "swing": {"minimum": 6, "nominal": 8, "maximum": 10}}}),
+        ("gateDrive", True,  {"outputLevels": {"kind": "railToRail", "highPin": "VDD", "lowPin": "GND"}}),
+        ("gateDrive", True,  {"outputLevels": {"kind": "regulated", "referencePin": "GND", "level": {"nominal": 12}}}),
+        ("gateDrive", False, {"outputLevels": {"kind": "belowSupply", "supplyPin": "VDD"}}),
+        ("gateDrive", False, {"outputLevels": {"kind": "railToRail", "highPin": "VDD", "lowPin": "GND", "swing": {"nominal": 8}}}),
+    ]
+    gd_part = json.loads(json.dumps(part))
+    gd_part["manufacturerInfo"]["datasheetInfo"]["electrical"]["gateDrive"]["outputLevels"] = {"kind": "railToRail", "highPin": "HB", "lowPin": "HV"}
+    cases += [
+        ("@root", False, {**gd_part, "behavioral": {"controlScheme": "voltageModePWM", "ramp": {"kind": "fixed", "amplitude": 1.8}, "driveHigh": 12, "driveLow": 0}}),
+        ("@root", True,  {**gd_part, "behavioral": {"controlScheme": "voltageModePWM", "ramp": {"kind": "fixed", "amplitude": 1.8}}}),
+        ("@root", True,  {**part, "behavioral": {"controlScheme": "voltageModePWM", "ramp": {"kind": "fixed", "amplitude": 1.8}, "driveHigh": 12, "driveLow": 0}}),
+    ]
     for name, ok, inst in cases:
         ref = "https://psma.com/ctas/controller.json" if name == "@root" else C + name
         v = Draft202012Validator({"$ref": ref}, registry=registry)
@@ -215,6 +230,13 @@ def main():
         osc = dsi.get("electrical", {}).get("oscillator", {})
         if "programmingPin" in osc:
             wanted.append(("electrical.oscillator.programmingPin", osc["programmingPin"]))
+        lv = dsi.get("electrical", {}).get("gateDrive", {}).get("outputLevels", {})
+        for k in ("highPin", "lowPin", "supplyPin", "referencePin"):
+            if k in lv:
+                wanted.append((f"electrical.gateDrive.outputLevels.{k}", lv[k]))
+        rp = c.get("behavioral", {}).get("ramp", {})
+        if "inputPin" in rp:
+            wanted.append(("behavioral.ramp.inputPin", rp["inputPin"]))
         for where, pin in wanted:
             if pin not in names:
                 errors += 1

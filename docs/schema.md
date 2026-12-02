@@ -79,7 +79,12 @@ Separate from the datasheet `electrical` capability sub-objects (which describe 
   R_i = internalGain × R_shunt from the netlist, and the frequency from `electrical.oscillator` (f-vs-R_T curve at the
   design's R_T, or `fixedFrequency`);
 - a **part-less behavioural block** keeps the starred fields above and may not use `currentSense`.
-`scripts/validate.py` also checks that `currentSense.pin` and `oscillator.programmingPin` name a pin of the part.
+**Gate-drive levels (2026-12-02).** `electrical.gateDrive.outputLevels` states the driver output's levels relative to the
+part's own pins, as printed: `railToRail` {highPin, lowPin}, `belowSupply` {supplyPin, swing} (P-channel drivers: TPS40200
+VDD − 6/8/10 V) or `regulated` {referencePin, level}. A catalogue part that states it may not carry `behavioral.driveHigh` /
+`driveLow`: the simulator drives the gate from the real pin voltages.
+`scripts/validate.py` also checks that `currentSense.pin`, `oscillator.programmingPin`, `ramp.inputPin` and the
+`outputLevels` pins name a pin of the part.
 
 (`*` = required in that branch.) A document may carry `behavioral` **without** `manufacturerInfo` (an ideal block, not a catalog part). See `examples/ideal-sync-rectifier-behavioral.json` and `examples/ideal-voltage-mode-pwm-behavioral.json`. The mirrors on the atom side are `AAS comparator.behavioral` and the TDAS behavioral blocks.
 
