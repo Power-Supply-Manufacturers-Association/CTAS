@@ -81,10 +81,23 @@ Separate from the datasheet `electrical` capability sub-objects (which describe 
 - a **part-less behavioural block** keeps the starred fields above and may not use `currentSense`.
 **Gate-drive levels (2026-12-02).** `electrical.gateDrive.outputLevels` states the driver output's levels relative to the
 part's own pins, as printed: `railToRail` {highPin, lowPin}, `belowSupply` {supplyPin, swing} (P-channel drivers: TPS40200
-VDD − 6/8/10 V) or `regulated` {referencePin, level}. A catalogue part that states it may not carry `behavioral.driveHigh` /
+VDD − 6/8/10 V) or `regulated` {referencePin, level}. Every kind also requires `onLevel` (`high` | `low`, 2026-12-02): which
+of the two levels turns the driven switch on, as the sheet states it (TPS40200 "designed to drive P-channel power FETs" →
+`low`). It is the output level during the PWM on-time; there is no default and it is not inferred from the kind or from
+`channelConfiguration`. A catalogue part that states `outputLevels` may not carry `behavioral.driveHigh` /
 `driveLow`: the simulator drives the gate from the real pin voltages.
-`scripts/validate.py` also checks that `currentSense.pin`, `oscillator.programmingPin`, `ramp.inputPin` and the
-`outputLevels` pins name a pin of the part.
+
+**Error-amplifier output levels (2026-12-02).** `electrical.errorAmplifier.outputLevels` holds the printed COMP / EA
+output limits: `high` (VOH, upper limit or COMP high clamp) and/or `low` (VOL, lower limit, low clamp), each
+`{referencePin, level}` with `level` a PEAS `dimensionWithTolerance` in volts measured from `referencePin` (negative for a
+level printed below a supply, e.g. `VREF` −1.2 V). At least one side is required; an absent side means "not printed",
+never 0 V or a rail. Where a sheet prints both a swing and a COMP clamp on one side, the clamp is stored. Printed
+values only: absolute-maximum ratings, curve read-offs and ramp peaks are not output levels. Example (LM3478, SNVS085Y
+p.6): `high {referencePin AGND, level {1.8, 2.2, 2.4}}`, `low {referencePin AGND, level {0.2, 0.56, 1.0}}`.
+
+`scripts/validate.py` also checks that `currentSense.pin`, `oscillator.programmingPin`, `ramp.inputPin`, the
+`gateDrive.outputLevels` pins and the `errorAmplifier.outputLevels` reference pins name a pin of the part, and that a
+part stating `gateDrive.outputLevels` has exactly one pin with `function: "gate"` (the pin the simulator drives).
 
 (`*` = required in that branch.) A document may carry `behavioral` **without** `manufacturerInfo` (an ideal block, not a catalog part). See `examples/ideal-sync-rectifier-behavioral.json` and `examples/ideal-voltage-mode-pwm-behavioral.json`. The mirrors on the atom side are `AAS comparator.behavioral` and the TDAS behavioral blocks.
 
@@ -93,7 +106,7 @@ VDD − 6/8/10 V) or `regulated` {referencePin, level}. A catalogue part that st
 | Sub-object (`electrical.*`) | Populated for | Carries (headline) |
 | --- | --- | --- |
 | `currentMode` | peak/avg current-mode PWM, PFC | `maxThresholdVoltage` (CS comparator clamp, **signed** — positive for source/series sensing, UC384x 1.0 V; negative for return-path sensing, UCC2806x / ICE3PCS01G −0.2 V) |
-| `errorAmplifier` | all switchers | `type`, `transconductance`/`openLoopGain`, `gainBandwidth`, `secondInstance` (PFC 2nd loop) |
+| `errorAmplifier` | all switchers | `type`, `transconductance`/`openLoopGain`, `gainBandwidth`, `secondInstance` (PFC 2nd loop), `outputLevels` {high?, low?} (printed COMP swing / clamp, each `{referencePin, level}`) |
 | `gateDrive` | drivers + switchers with on-die output | source/sink peak, `driveVoltage`, `negativeBiasMin`, prop-delay + matching, `deadTimes[]`, Miller clamp |
 | `uvlo[]` | nearly universal | per-rail `startThreshold`/`stopThreshold`/`side` (array: input + output + floating) |
 | `isolation` | isolated gate drivers / opto feedback | the shared **PEAS `isolationRating`** (`https://psma.com/peas/utils.json#/$defs/isolationRating`; CTAS `#/$defs/isolationRating` is a pure `$ref` alias, hoisted 2026-10 with the same key names): `isolationType` (PEAS `isolationClass`: functional / basic / supplementary / double / reinforced — the old `none` is gone, a non-isolated part omits the block), `withstandVoltageRms` (+ `withstandVoltageDuration`), `workingVoltage` (V_IORM pk), `workingVoltageRms` (V_IOWM), `transientVoltage`, `impulseVoltage`, `surgeVoltage`, `cmti`, `barrierCapacitance`, `barrierResistance`, `creepage`, `clearance`, `distanceThroughInsulation`, `comparativeTrackingIndex`, `materialGroup`, `pollutionDegree`, `ratedInsulationVoltage[]`. AAS digital isolators, current sensors and isolated amplifiers / ADCs carry the same block at the same path |

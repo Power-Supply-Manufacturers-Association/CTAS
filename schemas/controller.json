@@ -787,8 +787,33 @@
                 "secondInstance": {
                     "description": "True when the part has a second (current-loop) amplifier, e.g. a PFC average-current-mode gm-i amp distinct from the voltage gm-v amp (UCC28180).",
                     "type": "boolean"
+                },
+                "outputLevels": {
+                    "description": "The printed output levels of the amplifier (COMP / EA output) relative to the part's own pins (2026-12-02). high: the highest voltage the output reaches as printed (VOH, upper limit, or an internal COMP high clamp); low: the lowest (VOL, lower limit, low clamp). Where a sheet prints both an amplifier swing and a separate COMP clamp on the same side, the clamp is stored. At least one side; an absent side means 'not printed', never 0 V and never a rail. Printed values only: absolute-maximum ratings, values read off application curves and ramp peaks are not output levels.",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "anyOf": [ { "required": [ "high" ] }, { "required": [ "low" ] } ],
+                    "properties": {
+                        "high": { "$ref": "#/$defs/errorAmplifierOutputLevel" },
+                        "low": { "$ref": "#/$defs/errorAmplifierOutputLevel" }
+                    }
                 }
             }
+        },
+        "errorAmplifierOutputLevel": {
+            "description": "One printed error-amplifier output level: level (volts, PEAS dimensionWithTolerance) measured from referencePin. May be negative for a level printed below a supply or reference (referencePin 'VREF', level -1.2).",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [ "referencePin", "level" ],
+            "properties": {
+                "referencePin": { "description": "Name of the part pin the level is measured from, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 },
+                "level": { "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" }
+            }
+        },
+        "gateDriveOnLevel": {
+            "description": "Which of the two gate-drive output levels turns the driven switch on, as the sheet states it (e.g. 'designed to drive P-channel FETs' -> low): the output level while the controller commands its switch ON (the PWM on-time). For a driver IC this is the controller's on-command; an inverting INPUT stage is a separate property and is not expressed here. Not inferred from channelConfiguration (2026-12-02).",
+            "type": "string",
+            "enum": [ "high", "low" ]
         },
         "oscillator": {
             "description": "How the part's switching frequency is set. The frequency of most controllers is programmed by an external resistor and/or capacitor, so the VALUE belongs to the design (the circuit's R_T / C_T) while the RELATION belongs to the part: it is recorded as the datasheet's own f_SW-vs-R_T (or C_T) curve, never as a fitted constant. A consumer reads f_SW off the curve at the circuit's actual component value and throws outside the curve's range.",
@@ -935,15 +960,15 @@
                     "exclusiveMinimum": 0
                 },
                 "outputLevels": {
-                    "description": "The printed relation of the driver output's levels to the part's own pins (2026-12-02). The absolute drive voltages depend on the design's supply, so a catalogue part states the relation and a simulator drives the gate from the real pin voltages. railToRail: output swings between two pins' voltages. belowSupply: high = supply pin, low = supply pin - swing (P-channel drivers; TPS40200 VGATE = VDD - VGDRV 6/8/10 V). regulated: output high = reference pin + a printed regulated level.",
+                    "description": "The printed relation of the driver output's levels to the part's own pins (2026-12-02). The absolute drive voltages depend on the design's supply, so a catalogue part states the relation and a simulator drives the gate from the real pin voltages. railToRail: output swings between two pins' voltages. belowSupply: high = supply pin, low = supply pin - swing (P-channel drivers; TPS40200 VGATE = VDD - VGDRV 6/8/10 V). regulated: output high = reference pin + a printed regulated level. Every kind states onLevel, which of the two levels turns the driven switch on (2026-12-02).",
                     "type": "object",
                     "oneOf": [
-                        { "additionalProperties": false, "required": [ "kind", "highPin", "lowPin" ],
-                          "properties": { "kind": { "const": "railToRail" }, "highPin": { "description": "Name of the part pin, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 }, "lowPin": { "description": "Name of the part pin, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 } } },
-                        { "additionalProperties": false, "required": [ "kind", "supplyPin", "swing" ],
-                          "properties": { "kind": { "const": "belowSupply" }, "supplyPin": { "description": "Name of the part pin, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 }, "swing": { "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" } } },
-                        { "additionalProperties": false, "required": [ "kind", "referencePin", "level" ],
-                          "properties": { "kind": { "const": "regulated" }, "referencePin": { "description": "Name of the part pin, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 }, "level": { "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" } } }
+                        { "additionalProperties": false, "required": [ "kind", "highPin", "lowPin", "onLevel" ],
+                          "properties": { "kind": { "const": "railToRail" }, "highPin": { "description": "Name of the part pin, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 }, "lowPin": { "description": "Name of the part pin, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 }, "onLevel": { "$ref": "#/$defs/gateDriveOnLevel" } } },
+                        { "additionalProperties": false, "required": [ "kind", "supplyPin", "swing", "onLevel" ],
+                          "properties": { "kind": { "const": "belowSupply" }, "supplyPin": { "description": "Name of the part pin, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 }, "swing": { "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" }, "onLevel": { "$ref": "#/$defs/gateDriveOnLevel" } } },
+                        { "additionalProperties": false, "required": [ "kind", "referencePin", "level", "onLevel" ],
+                          "properties": { "kind": { "const": "regulated" }, "referencePin": { "description": "Name of the part pin, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 }, "level": { "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" }, "onLevel": { "$ref": "#/$defs/gateDriveOnLevel" } } }
                     ]
                 },
                 "channelConfiguration": {

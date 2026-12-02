@@ -9,7 +9,10 @@ Four gates:
   3. each example is also a valid PEAS document (the `controller` branch);
   4. fragment cases: the oscillator / gate-driver input / quasiResonant / part-vs-behavioural rules accept and
      refuse what they should;
-  5. pin cross-check: currentSense.pin and oscillator.programmingPin name a pin of the part.
+  5. pin cross-check: currentSense.pin, oscillator.programmingPin, ramp.inputPin, the gateDrive.outputLevels pins and
+     the errorAmplifier.outputLevels referencePins name a pin of the part, and a part stating gateDrive.outputLevels
+     has exactly one pin with function "gate" (the pin the emitter drives). Run over the examples and over synthetic
+     cases that must pass / fail.
 """
 import glob
 import json
@@ -49,6 +52,37 @@ def iter_refs(node):
     elif isinstance(node, list):
         for item in node:
             yield from iter_refs(item)
+
+
+def pin_problems(c):
+    """Pin rules the schema cannot express, for one controller payload. Returns a list of problem strings."""
+    dsi = c.get("manufacturerInfo", {}).get("datasheetInfo", {})
+    pins = dsi.get("pins", [])
+    names = {p.get("name") for p in pins}
+    el = dsi.get("electrical", {})
+    wanted = []
+    cs = c.get("behavioral", {}).get("currentSense")
+    if cs:
+        wanted.append(("behavioral.currentSense.pin", cs["pin"]))
+    osc = el.get("oscillator", {})
+    if "programmingPin" in osc:
+        wanted.append(("electrical.oscillator.programmingPin", osc["programmingPin"]))
+    lv = el.get("gateDrive", {}).get("outputLevels", {})
+    for k in ("highPin", "lowPin", "supplyPin", "referencePin"):
+        if k in lv:
+            wanted.append((f"electrical.gateDrive.outputLevels.{k}", lv[k]))
+    for side, v in el.get("errorAmplifier", {}).get("outputLevels", {}).items():
+        if "referencePin" in v:
+            wanted.append((f"electrical.errorAmplifier.outputLevels.{side}.referencePin", v["referencePin"]))
+    rp = c.get("behavioral", {}).get("ramp", {})
+    if "inputPin" in rp:
+        wanted.append(("behavioral.ramp.inputPin", rp["inputPin"]))
+    problems = [f"{where} = {pin!r} is not in datasheetInfo.pins[].name" for where, pin in wanted if pin not in names]
+    if lv:
+        gates = [p.get("name") for p in pins if p.get("function") == "gate"]
+        if len(gates) != 1:
+            problems.append(f"electrical.gateDrive.outputLevels needs exactly one pin with function 'gate', found {gates}")
+    return problems
 
 
 def main():
@@ -192,16 +226,43 @@ def main():
         ("oscillator", False, {"programming": "fixed", "fixedFrequency": {"nominal": 1e5},
                                "frequencyEquation": {"form": "inverseR", "k": 1e10, "validRange": {"minimum": 1, "maximum": 2}}}),
     ]
-    # 2026-12-02 (Alf): gate-drive output levels relative to the part's pins
+    # 2026-12-02 (Alf): gate-drive output levels relative to the part's pins, with the on-level (polarity)
+    bs = {"kind": "belowSupply", "supplyPin": "VDD", "swing": {"minimum": 6, "nominal": 8, "maximum": 10}}
+    rr = {"kind": "railToRail", "highPin": "VDD", "lowPin": "GND"}
+    rg = {"kind": "regulated", "referencePin": "GND", "level": {"nominal": 12}}
     cases += [
-        ("gateDrive", True,  {"outputLevels": {"kind": "belowSupply", "supplyPin": "VDD", "swing": {"minimum": 6, "nominal": 8, "maximum": 10}}}),
-        ("gateDrive", True,  {"outputLevels": {"kind": "railToRail", "highPin": "VDD", "lowPin": "GND"}}),
-        ("gateDrive", True,  {"outputLevels": {"kind": "regulated", "referencePin": "GND", "level": {"nominal": 12}}}),
-        ("gateDrive", False, {"outputLevels": {"kind": "belowSupply", "supplyPin": "VDD"}}),
-        ("gateDrive", False, {"outputLevels": {"kind": "railToRail", "highPin": "VDD", "lowPin": "GND", "swing": {"nominal": 8}}}),
+        ("gateDrive", True,  {"outputLevels": {**bs, "onLevel": "low"}}),
+        ("gateDrive", True,  {"outputLevels": {**rr, "onLevel": "high"}}),
+        ("gateDrive", True,  {"outputLevels": {**rg, "onLevel": "high"}}),
+        ("gateDrive", False, {"outputLevels": {"kind": "belowSupply", "supplyPin": "VDD", "onLevel": "low"}}),
+        ("gateDrive", False, {"outputLevels": {**rr, "swing": {"nominal": 8}, "onLevel": "high"}}),
+    ]
+    for lv in (bs, rr, rg):
+        cases += [
+            ("gateDrive", True,  {"outputLevels": {**lv, "onLevel": "high"}}),
+            ("gateDrive", True,  {"outputLevels": {**lv, "onLevel": "low"}}),
+            ("gateDrive", False, {"outputLevels": dict(lv)}),                       # onLevel missing
+            ("gateDrive", False, {"outputLevels": {**lv, "onLevel": "active"}}),    # onLevel outside the enum
+            ("gateDrive", False, {"outputLevels": {**lv, "onLevel": True}}),
+        ]
+    # 2026-12-02 (Alf): error-amplifier output levels (at least one side; each {referencePin, level})
+    hi = {"referencePin": "AGND", "level": {"minimum": 1.8, "nominal": 2.2, "maximum": 2.4}}
+    lo = {"referencePin": "AGND", "level": {"minimum": 0.2, "nominal": 0.56, "maximum": 1.0}}
+    cases += [
+        ("errorAmplifier", True,  {"type": "transconductance", "outputLevels": {"high": hi, "low": lo}}),
+        ("errorAmplifier", True,  {"outputLevels": {"high": hi}}),
+        ("errorAmplifier", True,  {"outputLevels": {"low": lo}}),
+        ("errorAmplifier", True,  {"outputLevels": {"high": {"referencePin": "VREF", "level": {"nominal": -1.2}}, "low": lo}}),
+        ("errorAmplifier", False, {"outputLevels": {}}),                                      # neither side
+        ("errorAmplifier", False, {"outputLevels": {"high": hi, "clamp": hi}}),               # unknown key
+        ("errorAmplifier", False, {"outputLevels": {"high": {**hi, "unit": "V"}}}),           # unknown key in a side
+        ("errorAmplifier", False, {"outputLevels": {"high": {"level": {"nominal": 2.2}}}}),   # no referencePin
+        ("errorAmplifier", False, {"outputLevels": {"low": {"referencePin": "AGND"}}}),       # no level
+        ("errorAmplifier", False, {"outputLevels": {"high": {"referencePin": "", "level": {"nominal": 2.2}}}}),
+        ("errorAmplifier", False, {"outputLevels": {"high": {"referencePin": "AGND", "level": 2.2}}}),
     ]
     gd_part = json.loads(json.dumps(part))
-    gd_part["manufacturerInfo"]["datasheetInfo"]["electrical"]["gateDrive"]["outputLevels"] = {"kind": "railToRail", "highPin": "HB", "lowPin": "HV"}
+    gd_part["manufacturerInfo"]["datasheetInfo"]["electrical"]["gateDrive"]["outputLevels"] = {"kind": "railToRail", "highPin": "HB", "lowPin": "HV", "onLevel": "high"}
     cases += [
         ("@root", False, {**gd_part, "behavioral": {"controlScheme": "voltageModePWM", "ramp": {"kind": "fixed", "amplitude": 1.8}, "driveHigh": 12, "driveLow": 0}}),
         ("@root", True,  {**gd_part, "behavioral": {"controlScheme": "voltageModePWM", "ramp": {"kind": "fixed", "amplitude": 1.8}}}),
@@ -216,31 +277,34 @@ def main():
             print(f"\nFRAGMENT FAIL {name}: expected {'valid' if ok else 'invalid'}: {json.dumps(inst)}")
     print(f"  fragment cases: {len(cases)} run")
 
-    # 5. pin cross-check (schema cannot express it): behavioral.currentSense.pin and
-    #    electrical.oscillator.programmingPin must name a pin in manufacturerInfo.datasheetInfo.pins[].name
+    # 5. pin cross-check (schema cannot express it)
     for f in sorted(glob.glob(os.path.join(HERE, "examples", "*.json"))):
         doc = json.load(open(f))
-        c = doc.get("controller", doc)
-        dsi = c.get("manufacturerInfo", {}).get("datasheetInfo", {})
-        names = {p.get("name") for p in dsi.get("pins", [])}
-        wanted = []
-        cs = c.get("behavioral", {}).get("currentSense")
-        if cs:
-            wanted.append(("behavioral.currentSense.pin", cs["pin"]))
-        osc = dsi.get("electrical", {}).get("oscillator", {})
-        if "programmingPin" in osc:
-            wanted.append(("electrical.oscillator.programmingPin", osc["programmingPin"]))
-        lv = dsi.get("electrical", {}).get("gateDrive", {}).get("outputLevels", {})
-        for k in ("highPin", "lowPin", "supplyPin", "referencePin"):
-            if k in lv:
-                wanted.append((f"electrical.gateDrive.outputLevels.{k}", lv[k]))
-        rp = c.get("behavioral", {}).get("ramp", {})
-        if "inputPin" in rp:
-            wanted.append(("behavioral.ramp.inputPin", rp["inputPin"]))
-        for where, pin in wanted:
-            if pin not in names:
-                errors += 1
-                print(f"\nPIN FAIL {os.path.basename(f)}: {where} = {pin!r} is not in datasheetInfo.pins[].name")
+        for problem in pin_problems(doc.get("controller", doc)):
+            errors += 1
+            print(f"\nPIN FAIL {os.path.basename(f)}: {problem}")
+    # synthetic pin cases: (expected to pass?, controller)
+    def mk(pins, electrical):
+        return {"manufacturerInfo": {"datasheetInfo": {"pins": pins, "electrical": electrical}}}
+    pins = [{"pin": "1", "name": "VDD", "function": "vin"}, {"pin": "2", "name": "GDRV", "function": "gate"},
+            {"pin": "3", "name": "AGND", "function": "agnd"}]
+    gd = {"gateDrive": {"outputLevels": {**bs, "onLevel": "low"}}}
+    ea = {"errorAmplifier": {"outputLevels": {"high": hi, "low": lo}}}
+    pin_cases = [
+        (True,  mk(pins, {**gd, **ea})),
+        (False, mk(pins, {"errorAmplifier": {"outputLevels": {"high": hi, "low": {**lo, "referencePin": "GND"}}}})),
+        (False, mk(pins, {"errorAmplifier": {"outputLevels": {"high": {**hi, "referencePin": "VREF"}}}})),
+        (False, mk(pins, {"gateDrive": {"outputLevels": {**bs, "supplyPin": "VCC", "onLevel": "low"}}})),
+        (False, mk([p for p in pins if p["function"] != "gate"], gd)),                             # no gate pin
+        (False, mk(pins + [{"pin": "4", "name": "GDRV2", "function": "gate"}], gd)),               # two gate pins
+        (True,  mk(pins + [{"pin": "4", "name": "GDRV2", "function": "gate"}], ea)),               # no outputLevels: no gate rule
+    ]
+    for ok, c in pin_cases:
+        got = not pin_problems(c)
+        if got != ok:
+            errors += 1
+            print(f"\nPIN CASE FAIL: expected {'pass' if ok else 'refusal'}: {json.dumps(c)}")
+    print(f"  pin cases: {len(pin_cases)} run")
 
     print("\n" + ("PASS" if errors == 0 else f"FAIL ({errors} errors)"))
     sys.exit(1 if errors else 0)
