@@ -35,8 +35,11 @@ double atom_param(const json& leaf, int comp, const char* key) {
 }
 PEAS::Fidelity fid() { return PEAS::Fidelity(PEAS::Fidelity::Origin::REQUIREMENTS); }
 
+// The solver voltage tolerance the current-mode lowerings take as their comparator width (Kirchhoff's TAS decks state
+// vntol = 1e-6 V; TEST INPUT here).
+CTAS::CtasContext solver() { CTAS::CtasContext c; c.solverVoltageTolerance = 1e-6; return c; }
 json lower(json behavioral, const std::string& name) {
-    return CTAS::ctas_to_cias(ctrl_doc(std::move(behavioral)), fid(), name);
+    return CTAS::ctas_to_cias(ctrl_doc(std::move(behavioral)), fid(), name, solver());
 }
 
 // Round-trip through the CIAS consumer: the brick must pass the structural validator and emit
@@ -148,17 +151,60 @@ TEST_CASE("peakCurrentMode lowers to clock + sense gain + comparator + reset-dom
     const json leaf = lower({{"controlScheme", "peakCurrentMode"},
                              {"switchingFrequency", 100000.0}, {"currentSenseGain", 0.05},
                              {"driveHigh", 12.0}, {"driveLow", 0.0}}, "pcm");
-    CHECK(leaf.at("components").size() == 4);   // Clk / Sense / CmpR / Latch
+    CHECK(leaf.at("components").size() == 8);   // Clk / Sense / CmpR / Latch / Out / Arm / Consume / SetE
     CHECK(leaf.at("ports").size() == 5);        // errP / errM / isenseP / isenseM / gate
     const std::string net = emit_checked(leaf);
     // Square clock, duty 0.05, grounded return, sets the latch.
     CHECK_THAT(net, ContainsSubstring("VClk clk 0 PULSE(0 1 0 1e-08 1e-08 5e-07 1e-05)"));
     // Ri gain block: linear VCVS shortcut -> native E element (sense rides on errM).
     CHECK_THAT(net, ContainsSubstring("ESense sense errM isenseP isenseM 0.05"));
-    // Reset-dominant latch: the RESET comparison is the OUTER ternary; rails 12/0 on the gate.
+    // PWM latch (0/1): reset-dominant, the RESET comparison is the OUTER ternary. Its set is the clock EDGE
+    // (ABT #2730): clock * arm, where Arm (set-dominant) is set while the clock is below its midpoint 0.5 and
+    // reset once the PWM latch is on or a reset is asserted. The output latch copies it onto the gate, rails 12/0.
     CHECK_THAT(net, ContainsSubstring(
-        "BLatch_st Latch__d 0 V=(V(reset,0)>(0.5))?(0):((V(clk,0)>(0.5))?(1):((V(Latch__q)>0.5)?(1):(0)))"));
-    CHECK_THAT(net, ContainsSubstring("BLatch gate 0 V=(0)+((12)-(0))*V(Latch__q)"));
+        "BLatch_st Latch__d 0 V=(V(reset,0)>(0.5))?(0):((V(set,0)>(0.5))?(1):((V(Latch__q)>0.5)?(1):(0)))"));
+    CHECK_THAT(net, ContainsSubstring("BLatch pwm 0 V=(0)+((1)-(0))*V(Latch__q)"));
+    CHECK_THAT(net, ContainsSubstring("BSetE set 0 V=V(clk,0)*V(arm,0)"));
+    CHECK_THAT(net, ContainsSubstring(
+        "BArm_st Arm__d 0 V=(V(0,clk)>(-0.5))?(1):((V(consume,0)>(0.5))?(0):((V(Arm__q)>0.5)?(1):(0)))"));
+    CHECK_THAT(net, ContainsSubstring("BConsume consume 0 V=max(V(pwm,0),V(reset,0))"));
+    CHECK_THAT(net, ContainsSubstring(
+        "BOut_st Out__d 0 V=(V(0,pwm)>(-0.5))?(0):((V(pwm,0)>(0.5))?(1):((V(Out__q)>0.5)?(1):(0)))"));
+    CHECK_THAT(net, ContainsSubstring("BOut gate 0 V=(0)+((12)-(0))*V(Out__q)"));
+    // Reset comparator: continuous, 0 -> 1 over the solver's voltage tolerance centred on the trip (ABT #2730).
+    CHECK_THAT(net, ContainsSubstring("BCmpR reset 0 V=min(1,max(0,V(sense,errP)/(1e-06)+0.5))"));
+}
+
+TEST_CASE("current-sense reset comparator width: the context's solver voltage tolerance, required and > 0",
+          "[ctas][pcm][abt2730][smooth]") {
+    const json b = {{"controlScheme", "peakCurrentMode"}, {"switchingFrequency", 100000.0},
+                    {"currentSenseGain", 0.05}, {"driveHigh", 12.0}, {"driveLow", 0.0}};
+    const json qr = {{"controlScheme", "quasiResonant"}, {"currentSenseGain", 1.0}, {"maximumFrequency", 130000.0},
+                     {"valleyDetectThreshold", 0.1}, {"driveHigh", 12.0}, {"driveLow", 0.0}};
+    for (const json& law : {b, qr}) {
+        INFO(law.dump());
+        try {
+            CTAS::ctas_to_cias(ctrl_doc(law), fid(), "pcm");
+            FAIL("no error");
+        } catch (const CTAS::CtasConversionError& e) {
+            CHECK(e.reason() == CTAS::CtasConversionReason::MissingSimulationSetting);
+            CHECK(e.missing() == std::vector<std::string>{"context.solverVoltageTolerance"});
+        }
+        for (double w : {0.0, -1e-6}) {
+            CTAS::CtasContext c; c.solverVoltageTolerance = w;
+            try {
+                CTAS::ctas_to_cias(ctrl_doc(law), fid(), "pcm", c);
+                FAIL("no error");
+            } catch (const CTAS::CtasConversionError& e) {
+                CHECK(e.reason() == CTAS::CtasConversionReason::InvalidSimulationSetting);
+                CHECK(e.missing() == std::vector<std::string>{"context.solverVoltageTolerance"});
+            }
+        }
+    }
+    // The width follows the context: 1 mV gives a 1 mV transition.
+    CTAS::CtasContext c; c.solverVoltageTolerance = 1e-3;
+    CHECK_THAT(emit_checked(CTAS::ctas_to_cias(ctrl_doc(b), fid(), "pcm", c)),
+               ContainsSubstring("BCmpR reset 0 V=min(1,max(0,V(sense,errP)/(0.001)+0.5))"));
 }
 
 TEST_CASE("peakCurrentMode slope compensation and max-duty clamp add their sub-networks",
@@ -167,7 +213,7 @@ TEST_CASE("peakCurrentMode slope compensation and max-duty clamp add their sub-n
                              {"switchingFrequency", 100000.0}, {"currentSenseGain", 0.05},
                              {"slopeCompensation", 500000.0}, {"maximumDutyCycle", 0.8},
                              {"driveHigh", 12.0}, {"driveLow", 0.0}}, "pcmx");
-    CHECK(leaf.at("components").size() == 8);   // + Slope / RampD / CmpD / OrR
+    CHECK(leaf.at("components").size() == 12);  // + Slope / RampD / CmpD / OrR
     const std::string net = emit_checked(leaf);
     // Slope ramp amplitude = slopeCompensation * T = 5e5 / 1e5 = 5 V, grounded return.
     CHECK_THAT(net, ContainsSubstring("VSlope slopeP 0 PULSE(0 5 0 9.99e-06 1e-08 0 1e-05)"));

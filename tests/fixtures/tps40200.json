@@ -1,0 +1,114 @@
+{
+ "controller": {
+  "manufacturerInfo": {
+   "name": "Texas Instruments",
+   "reference": "TPS40200",
+   "status": "production",
+   "datasheetUrl": "https://www.ti.com/lit/gpn/TPS40200",
+   "datasheetInfo": {
+    "function": {
+     "category": "pwmController",
+     "intendedTopologies": [
+      "buckConverter"
+     ]
+    },
+    "part": {
+     "deviceType": "controller",
+     "partNumber": "TPS40200"
+    },
+    "electrical": {
+     "supplyVoltage": {
+      "minimum": 4.5,
+      "maximum": 52.0
+     },
+     "maxDutyCycle": 0.9,
+     "oscillator": {
+      "programming": "resistorCapacitor",
+      "programmingPin": "RC",
+      "frequencyEquation": {
+       "form": "inverseRC",
+       "k": 0.105,
+       "validRange": {
+        "minimum": 35000.0,
+        "maximum": 500000.0
+       }
+      }
+     },
+     "switchingFrequencyMin": 35000.0,
+     "switchingFrequencyMax": 500000.0,
+     "referenceVoltage": {
+      "minimum": 0.689,
+      "nominal": 0.696,
+      "maximum": 0.702
+     },
+     "errorAmplifier": {
+      "type": "voltage",
+      "openLoopGain": 80.0,
+      "gainBandwidth": 3000000.0,
+      "outputSourceCurrent": 0.00025,
+      "outputSinkCurrent": 0.0025
+     },
+     "uvlo": [
+      {
+       "startThreshold": 4.25,
+       "stopThreshold": 4.05,
+       "side": "input"
+      }
+     ],
+     "quiescentCurrent": 0.0015
+    },
+    "thermal": {
+     "operatingTemperature": {
+      "minimum": -40.0,
+      "maximum": 85.0
+     }
+    },
+    "provenance": [
+     {
+      "source": "manufacturerParametric",
+      "sourceName": "Texas Instruments parametric search",
+      "sourceUrl": "https://www.ti.com/selectionmodel/api/gpn/result-list?destinationId=399852&destinationType=GPT&mode=parametric&locale=en-US",
+      "retrievedDate": "2026-10-09",
+      "fields": [
+       "datasheetInfo.electrical.maxDutyCycle",
+       "datasheetInfo.electrical.supplyVoltage",
+       "datasheetInfo.function.category",
+       "datasheetInfo.function.intendedTopologies",
+       "datasheetInfo.thermal.operatingTemperature"
+      ],
+      "verification": "valuesReadFromSource",
+      "verificationDate": "2026-11-06",
+      "verificationMethod": "Values read from the generic part entry in TI's parametric result list for its category; compared to the stored fields; no conversions other than percent to fraction."
+     },
+     {
+      "source": "manufacturerDatasheet",
+      "sourceName": "Texas Instruments datasheet SLUS659G",
+      "sourceUrl": "https://www.ti.com/lit/ds/symlink/tps40200.pdf",
+      "retrievedDate": "2026-12-02",
+      "fields": [
+       "behavioral",
+       "electrical.errorAmplifier",
+       "electrical.oscillator",
+       "electrical.quiescentCurrent",
+       "electrical.referenceVoltage",
+       "electrical.switchingFrequencyMax",
+       "electrical.switchingFrequencyMin",
+       "electrical.uvlo"
+      ],
+      "verification": "valuesReadFromSource",
+      "verificationDate": "2026-12-02"
+     }
+    ]
+   },
+   "description": "Wide Input Non-Synchronous Buck DC/DC Controller"
+  },
+  "behavioral": {
+   "controlScheme": "voltageModePWM",
+   "ramp": {
+    "kind": "inputFeedForward",
+    "fractionOfInput": 0.1,
+    "inputPin": "VDD"
+   }
+  }
+ }
+}

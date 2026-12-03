@@ -55,7 +55,7 @@ if (CTAS_BUILD_TESTS AND NOT EMSCRIPTEN)
             OR NOT CTAS_NGSPICE_INCLUDE_DIR)
             message(FATAL_ERROR "CTAS_NGSPICE_RUNNER_DIR is set but NgspiceRunner.cpp or libngspice is missing")
         endif()
-        add_executable(ctas_ngspice_tests tests/test_ctas_shunt_ngspice.cpp
+        add_executable(ctas_ngspice_tests tests/test_ctas_shunt_ngspice.cpp tests/test_ctas_pcm_ngspice.cpp
                        "${CTAS_NGSPICE_RUNNER_DIR}/NgspiceRunner.cpp")
         target_include_directories(ctas_ngspice_tests PRIVATE "${CTAS_NGSPICE_RUNNER_DIR}"
                                    "${CTAS_NGSPICE_INCLUDE_DIR}")

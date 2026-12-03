@@ -1,7 +1,7 @@
 // ABT #2705: real controller parts lowered from their datasheet record (shunt regulator, gate
 // driver), typed refusals for parts without a realization, the quasiResonant scheme, and the
 // oscillator curve. Records under tests/fixtures/ are exact copies of TAS/data/controllers.ndjson
-// rows (TL431, LMV431, LM3478, TC4420). Where a test needs a field the catalogue does not state
+// rows (TL431, LMV431, LM3478, TC4420, TPS40200). Where a test needs a field the catalogue does not state
 // yet (gate-driver input thresholds, an oscillator curve), it is added IN THE TEST and marked as
 // a test input: those numbers are not catalogue data.
 
@@ -31,6 +31,9 @@ json fixture(const std::string& file) {
     return json::parse(f);
 }
 PEAS::Fidelity ds_fid() { return PEAS::Fidelity(PEAS::Fidelity::Origin::DATASHEET); }
+// The solver voltage tolerance the lowerings take as their transition width (Kirchhoff's TAS decks state vntol = 1e-6 V;
+// TEST INPUT here).
+constexpr double kSolverVoltageTolerance = 1e-6;
 
 std::string emit(const json& leaf) {
     const auto circuit = CIAS::CiasCircuit::from_json(leaf);
@@ -194,6 +197,7 @@ TEST_CASE("gate driver: inverted thresholds and multi-channel drivers refuse, ty
 // ── quasiResonant ─────────────────────────────────────────────────────────────────────────────
 
 namespace {
+CTAS::CtasContext solver() { CTAS::CtasContext c; c.solverVoltageTolerance = kSolverVoltageTolerance; return c; }
 json qr_doc(json extra = json::object()) {
     json b = {{"controlScheme", "quasiResonant"}, {"currentSenseGain", 1.0},
               {"maximumFrequency", 130000.0}, {"valleyDetectThreshold", 0.1},
@@ -205,7 +209,7 @@ json qr_doc(json extra = json::object()) {
 
 TEST_CASE("quasiResonant lowers to valley comparator + blanking + min period + peak-current reset",
           "[ctas][abt2705][qr]") {
-    const json leaf = CTAS::ctas_to_cias(qr_doc(), ds_fid(), "U5");
+    const json leaf = CTAS::ctas_to_cias(qr_doc(), ds_fid(), "U5", solver());
     CHECK(leaf.at("ports").size() == 7);   // errP errM isenseP isenseM auxP auxM gate
     const std::string net = emit(leaf);
     // Valley: out = 1 while V(aux) < valleyDetectThreshold 0.1 V.
@@ -219,20 +223,21 @@ TEST_CASE("quasiResonant lowers to valley comparator + blanking + min period + p
     CHECK_THAT(net, ContainsSubstring("BArm set 0 V=V(valley,0)*(1-V(blank,0))*(1-V(tmin,0))"));
     // Turn-off: Ri * isense reaches the error (sense rides on errM).
     CHECK_THAT(net, ContainsSubstring("ESense sense errM isenseP isenseM 1"));
-    CHECK_THAT(net, ContainsSubstring("SCmpR reset CmpR__vh sense errP CMP_CmpR"));
+    // The reset comparator is continuous (ABT #2730): 0 -> 1 across the solver's voltage tolerance, centred on the trip.
+    CHECK_THAT(net, ContainsSubstring("BCmpR reset 0 V=min(1,max(0,V(sense,errP)/(1e-06)+0.5))"));
     CHECK_THAT(net, ContainsSubstring("BLatch gate 0 V=(0)+((12)-(0))*V(Latch__q)"));
 }
 
 TEST_CASE("quasiResonant: duty clamp without a clock refuses; missing fields throw",
           "[ctas][abt2705][qr]") {
     CHECK(typed_error([&] {
-              CTAS::ctas_to_cias(qr_doc({{"maximumDutyCycle", 0.6}}), ds_fid(), "U5");
+              CTAS::ctas_to_cias(qr_doc({{"maximumDutyCycle", 0.6}}), ds_fid(), "U5", solver());
           }).reason() == CtasConversionReason::Unsupported);
     for (const char* key : {"currentSenseGain", "maximumFrequency", "valleyDetectThreshold",
                             "driveHigh", "driveLow"}) {
         json d = qr_doc();
         d["controller"]["behavioral"].erase(key);
-        CHECK_THROWS_WITH(CTAS::ctas_to_cias(d, ds_fid(), "U5"), ContainsSubstring(key));
+        CHECK_THROWS_WITH(CTAS::ctas_to_cias(d, ds_fid(), "U5", solver()), ContainsSubstring(key));
     }
 }
 
@@ -286,9 +291,644 @@ TEST_CASE("a behavioral switchingFrequency that disagrees with the part's oscill
                                      {"driveHigh", 5.0}, {"driveLow", 0.0}};
     CTAS::CtasContext ctx;
     ctx.timingResistance = 20e3;   // curve gives 547.7 kHz
+    // Assertion rewritten 2026-12-02 (Alf, ABT #2730; fixture unchanged since 0403fe2): a catalogue part holds
+    // datasheet values only (CTAS controller.json), so a behavioral block on it that states the design values
+    // switchingFrequency / currentSenseGain is DesignValueOnPart, whether the law disagrees with the oscillator ...
     const auto e = typed_error([&] { CTAS::ctas_to_cias(d, ds_fid(), "U1", ctx); });
-    CHECK(e.reason() == CtasConversionReason::InvalidDatasheetValue);
-    // The same law at the curve's value lowers.
+    CHECK(e.reason() == CtasConversionReason::DesignValueOnPart);
+    CHECK(e.missing() == std::vector<std::string>{"behavioral.switchingFrequency"});
+    // ... or agrees with it.
     d["controller"]["behavioral"]["switchingFrequency"] = std::sqrt(1e6 * 3e5);
-    CHECK_NOTHROW(emit(CTAS::ctas_to_cias(d, ds_fid(), "U1", ctx)));
+    CHECK(typed_error([&] { CTAS::ctas_to_cias(d, ds_fid(), "U1", ctx); }).reason() ==
+          CtasConversionReason::DesignValueOnPart);
+}
+
+// ── part form: design values from the circuit (CTAS c633e52, ABT #2730) ──────────────────────────
+//
+// A catalogue part's current-mode block carries behavioral.currentSense {pin, internalGain} instead of
+// switchingFrequency / currentSenseGain. The clock is the oscillator read at the circuit's R_T; the sense
+// gain on the CS pin voltage is internalGain, and R_i = internalGain x R_shunt needs the circuit's shunt.
+
+namespace {
+// LM3478 record + the R_T test curve above + a part-form block. TEST INPUTS: internalGain 1 (LM3478
+// compares ISEN directly with its threshold), drive rails 5 / 0 V.
+json lm3478_part_form(const std::string& scheme = "peakCurrentMode") {
+    json d = lm3478_with_test_oscillator();
+    d["controller"]["behavioral"] = {{"controlScheme", scheme},
+                                     {"currentSense", {{"pin", "ISEN"}, {"internalGain", 1.0}}},
+                                     {"driveHigh", 5.0}, {"driveLow", 0.0}};
+    if (scheme == "quasiResonant") {
+        d["controller"]["behavioral"]["maximumFrequency"] = 130e3;
+        d["controller"]["behavioral"]["valleyDetectThreshold"] = 0.1;
+    }
+    return d;
+}
+CTAS::CtasContext circuit(double rt, std::optional<double> rs) {
+    CTAS::CtasContext c;
+    c.solverVoltageTolerance = kSolverVoltageTolerance;
+    c.timingResistance = rt;
+    c.currentSenseResistance = rs;
+    return c;
+}
+}  // namespace
+
+TEST_CASE("part-form peakCurrentMode: clock from the oscillator at R_T, internalGain on the CS pin voltage",
+          "[ctas][abt2730][partform]") {
+    json d = lm3478_part_form();
+    d["controller"]["behavioral"]["currentSense"]["internalGain"] = 3.0;   // a UC3842-style divider (test input)
+    const auto ctx = circuit(40e3, 0.05);
+    CHECK_THAT(*CTAS::lowered_switching_frequency(d, ctx), WithinRel(300e3, 1e-12));
+    CHECK_THAT(*CTAS::current_sense_gain(d, ctx), WithinRel(0.15, 1e-12));   // 3 x 50 mohm
+    const std::string net = emit(CTAS::ctas_to_cias(d, ds_fid(), "U1", ctx));
+    CHECK_THAT(net, ContainsSubstring("VClk clk 0 PULSE(0 1 0 3.333333333e-09 3.333333333e-09 1.666666667e-07 3.333333333e-06)"));
+    CHECK_THAT(net, ContainsSubstring("ESense sense errM isenseP isenseM 3"));
+}
+
+TEST_CASE("part form: no shunt from the circuit is MissingCircuitValue; a 0 ohm shunt is InvalidCircuitValue",
+          "[ctas][abt2730][partform]") {
+    const json d = lm3478_part_form();
+    auto e = typed_error([&] { CTAS::ctas_to_cias(d, ds_fid(), "U1", circuit(40e3, std::nullopt)); });
+    CHECK(e.reason() == CtasConversionReason::MissingCircuitValue);
+    CHECK(e.missing() == std::vector<std::string>{"context.currentSenseResistance"});
+    e = typed_error([&] { CTAS::ctas_to_cias(d, ds_fid(), "U1", circuit(40e3, 0.0)); });
+    CHECK(e.reason() == CtasConversionReason::InvalidCircuitValue);
+}
+
+TEST_CASE("part form: a design value next to currentSense is DesignValueOnPart",
+          "[ctas][abt2730][partform]") {
+    for (const char* key : {"switchingFrequency", "currentSenseGain"}) {
+        json d = lm3478_part_form();
+        d["controller"]["behavioral"][key] = 300e3;
+        const auto e = typed_error([&] { CTAS::ctas_to_cias(d, ds_fid(), "U1", circuit(40e3, 0.05)); });
+        CHECK(e.reason() == CtasConversionReason::DesignValueOnPart);
+        CHECK(e.missing() == std::vector<std::string>{std::string("behavioral.") + key});
+    }
+}
+
+TEST_CASE("part form: the clock needs the part's oscillator (absent / variable / out of curve refuse, fixed reads)",
+          "[ctas][abt2730][partform]") {
+    json d = lm3478_part_form();
+    electrical(d).erase("oscillator");
+    auto e = typed_error([&] { CTAS::ctas_to_cias(d, ds_fid(), "U1", circuit(40e3, 0.05)); });
+    CHECK(e.reason() == CtasConversionReason::MissingDatasheetField);
+    CHECK(e.missing() == std::vector<std::string>{"manufacturerInfo.datasheetInfo.electrical.oscillator"});
+    electrical(d)["oscillator"] = {{"programming", "variable"}};
+    CHECK(typed_error([&] { CTAS::ctas_to_cias(d, ds_fid(), "U1", circuit(40e3, 0.05)); }).reason() ==
+          CtasConversionReason::Unsupported);
+    electrical(d)["oscillator"] = {{"programming", "fixed"}, {"fixedFrequency", {{"nominal", 250e3}}}};  // test input
+    CHECK_THAT(*CTAS::lowered_switching_frequency(d, circuit(40e3, 0.05)), WithinRel(250e3, 1e-12));
+    // R_T beyond the curve: OutOfCurveRange, never extrapolated.
+    CHECK(typed_error([&] { CTAS::ctas_to_cias(lm3478_part_form(), ds_fid(), "U1", circuit(150e3, 0.05)); })
+              .reason() == CtasConversionReason::OutOfCurveRange);
+}
+
+TEST_CASE("part-form quasiResonant needs no clock; pfcAverageCurrentMode takes both from the circuit",
+          "[ctas][abt2730][partform]") {
+    json qr = lm3478_part_form("quasiResonant");
+    electrical(qr).erase("oscillator");
+    CTAS::CtasContext shuntOnly;
+    shuntOnly.solverVoltageTolerance = kSolverVoltageTolerance;
+    shuntOnly.currentSenseResistance = 0.2;
+    CHECK_FALSE(CTAS::lowered_switching_frequency(qr, shuntOnly).has_value());
+    CHECK_THAT(emit(CTAS::ctas_to_cias(qr, ds_fid(), "U1", shuntOnly)),
+               ContainsSubstring("ESense sense errM isenseP isenseM 1"));
+
+    const json pfc = lm3478_part_form("pfcAverageCurrentMode");
+    const std::string net = emit(CTAS::ctas_to_cias(pfc, ds_fid(), "U1", circuit(40e3, 0.05)));
+    CHECK_THAT(net, ContainsSubstring("BErr ierr 0 V=V(iref,0)-(1)*V(isenseP,isenseM)"));
+    CHECK_THAT(net, ContainsSubstring("VRamp ramp 0 PULSE(0 1 0 3.33e-06 3.333333333e-09 0 3.333333333e-06)"));
+}
+
+TEST_CASE("part form on a controller that is not a part, or on another scheme, is Unsupported",
+          "[ctas][abt2730][partform]") {
+    json d = lm3478_part_form();
+    d["controller"].erase("manufacturerInfo");
+    CHECK(typed_error([&] { CTAS::ctas_to_cias(d, ds_fid(), "U1", circuit(40e3, 0.05)); }).reason() ==
+          CtasConversionReason::Unsupported);
+    json v = lm3478_part_form("voltageModePWM");
+    CHECK(typed_error([&] { CTAS::current_sense_gain(v, circuit(40e3, 0.05)); }).reason() ==
+          CtasConversionReason::Unsupported);
+}
+
+// ── printed oscillator equation and the voltageModePWM part form (CTAS c9bf2fb, ABT #2730) ───────────────────
+//
+// TPS40200 (fixtures/tps40200.json, TAS 8c78d71) states f_SW = 1 / (0.105 R C), valid 35..500 kHz, and a
+// voltage-mode ramp of VDD/10 (inputFeedForward). PMP7207 programs it with R = 68.1 kohm and C = 470 pF.
+
+namespace {
+CTAS::CtasContext rc(std::optional<double> r, std::optional<double> c) {
+    CTAS::CtasContext x;
+    x.solverVoltageTolerance = kSolverVoltageTolerance;
+    x.timingResistance = r;
+    x.timingCapacitance = c;
+    return x;
+}
+json& oscillator(json& d) { return electrical(d)["oscillator"]; }
+// TPS40200 + drive rails, which the record does not state. TEST INPUTS: 0 / 10 V (not catalogue data).
+json tps40200_with_test_rails() {
+    json d = fixture("tps40200.json");
+    d["controller"]["behavioral"]["driveHigh"] = 10.0;   // test input
+    d["controller"]["behavioral"]["driveLow"] = 0.0;     // test input
+    return d;
+}
+}  // namespace
+
+TEST_CASE("frequencyEquation inverseRC: TPS40200 at PMP7207's R and C; outside validRange is OutOfCurveRange",
+          "[ctas][abt2730][equation]") {
+    const json d = fixture("tps40200.json");
+    CHECK_THAT(*CTAS::oscillator_frequency(d, rc(68.1e3, 470e-12)),
+               WithinRel(1.0 / (0.105 * 68.1e3 * 470e-12), 1e-12));   // 297.6 kHz
+    // 10 kohm x 470 pF -> 2.03 MHz, above the printed 500 kHz: never extrapolated.
+    auto e = typed_error([&] { CTAS::oscillator_frequency(d, rc(10e3, 470e-12)); });
+    CHECK(e.reason() == CtasConversionReason::OutOfCurveRange);
+    CHECK(e.missing() == std::vector<std::string>{
+                             "manufacturerInfo.datasheetInfo.electrical.oscillator.frequencyEquation.validRange"});
+    // 1 Mohm x 470 pF -> 20 kHz, below 35 kHz.
+    CHECK(typed_error([&] { CTAS::oscillator_frequency(d, rc(1e6, 470e-12)); }).reason() ==
+          CtasConversionReason::OutOfCurveRange);
+    // inverseRC needs both circuit values.
+    e = typed_error([&] { CTAS::oscillator_frequency(d, rc(68.1e3, std::nullopt)); });
+    CHECK(e.reason() == CtasConversionReason::MissingCircuitValue);
+    CHECK(e.missing() == std::vector<std::string>{"context.timingCapacitance"});
+    e = typed_error([&] { CTAS::oscillator_frequency(d, rc(std::nullopt, 470e-12)); });
+    CHECK(e.reason() == CtasConversionReason::MissingCircuitValue);
+    CHECK(e.missing() == std::vector<std::string>{"context.timingResistance"});
+}
+
+TEST_CASE("frequencyEquation inverseR / inverseC / powerR, and a form that does not match the programming",
+          "[ctas][abt2730][equation]") {
+    // TEST INPUTS on the LM3478 record: printed-law shapes with round constants.
+    json d = lm3478_with_test_oscillator();
+    oscillator(d).erase("frequencyCurve");
+    oscillator(d)["frequencyEquation"] = {{"form", "inverseR"}, {"k", 1.2e10}, {"validRange", {{"minimum", 1e5}, {"maximum", 1e6}}}};
+    CHECK_THAT(*CTAS::oscillator_frequency(d, rc(40e3, std::nullopt)), WithinRel(300e3, 1e-12));
+    oscillator(d)["frequencyEquation"] = {{"form", "powerR"}, {"k", 1.2e10}, {"n", 1.0}, {"validRange", {{"minimum", 1e5}, {"maximum", 1e6}}}};
+    CHECK_THAT(*CTAS::oscillator_frequency(d, rc(40e3, std::nullopt)), WithinRel(300e3, 1e-12));
+    oscillator(d)["frequencyEquation"]["n"] = 1.1;
+    CHECK_THAT(*CTAS::oscillator_frequency(d, rc(40e3, std::nullopt)), WithinRel(1.2e10 * std::pow(40e3, -1.1), 1e-12));
+    oscillator(d)["frequencyEquation"]["n"] = 1.0;
+    oscillator(d)["programming"] = "capacitor";
+    oscillator(d)["frequencyEquation"] = {{"form", "inverseC"}, {"k", 3e-5}, {"validRange", {{"minimum", 1e5}, {"maximum", 1e6}}}};
+    CHECK_THAT(*CTAS::oscillator_frequency(d, rc(std::nullopt, 100e-12)), WithinRel(300e3, 1e-12));
+    // inverseC on a resistor-programmed part: the record contradicts itself.
+    oscillator(d)["programming"] = "resistor";
+    const auto e = typed_error([&] { CTAS::oscillator_frequency(d, rc(40e3, 100e-12)); });
+    CHECK(e.reason() == CtasConversionReason::InvalidDatasheetValue);
+}
+
+TEST_CASE("a record with a curve and an equation reads the curve inside its range and the equation outside it",
+          "[ctas][abt2730][equation]") {
+    json d = lm3478_with_test_oscillator();   // test curve 10k..100k ohm
+    oscillator(d)["frequencyEquation"] = {{"form", "inverseR"}, {"k", 1e10}, {"validRange", {{"minimum", 5e4}, {"maximum", 2e6}}}};
+    CHECK_THAT(*CTAS::oscillator_frequency(d, rc(40e3, std::nullopt)), WithinRel(300e3, 1e-12));   // the curve
+    CHECK_THAT(*CTAS::oscillator_frequency(d, rc(150e3, std::nullopt)), WithinRel(1e10 / 150e3, 1e-12));   // equation
+    // Outside both: OutOfCurveRange from the equation's validRange.
+    CHECK(typed_error([&] { CTAS::oscillator_frequency(d, rc(1e6, std::nullopt)); }).reason() ==
+          CtasConversionReason::OutOfCurveRange);
+}
+
+TEST_CASE("voltageModePWM part form, inputFeedForward: clock from the equation, ramp = 0.1 x V(rampInP, rampInM)",
+          "[ctas][abt2730][vmpart]") {
+    const json d = tps40200_with_test_rails();
+    CHECK(CTAS::uses_part_form(d));
+    CHECK_FALSE(CTAS::uses_current_sense(d));
+    const auto ramp = CTAS::ramp_setting(d);
+    REQUIRE(ramp);
+    CHECK(ramp->kind == CTAS::RampSetting::Kind::InputFeedForward);
+    CHECK(ramp->inputPin == "VDD");
+    CHECK_THAT(*CTAS::lowered_switching_frequency(d, rc(68.1e3, 470e-12)), WithinRel(1.0 / (0.105 * 68.1e3 * 470e-12), 1e-12));
+    const json leaf = CTAS::ctas_to_cias(d, ds_fid(), "U1", rc(68.1e3, 470e-12));
+    std::vector<std::string> ports;
+    for (const auto& p : leaf.at("ports")) ports.push_back(p.at("name").get<std::string>());
+    CHECK(ports == std::vector<std::string>{"errP", "errM", "gate", "rampInP", "rampInM"});
+    const std::string net = emit(leaf);
+    CHECK_THAT(net, ContainsSubstring("BRamp ramp errM V=(0.1)*V(rampInP,rampInM)*V(saw,0)"));
+    CHECK_THAT(net, ContainsSubstring("VSaw saw 0 PULSE(0 1 0 3.357374265e-06 3.360735e-09 0 3.360735e-06)"));
+    // The printed duty clamp tracks the input like the ramp.
+    json c = d;
+    c["controller"]["behavioral"]["maximumDutyCycle"] = 0.9;   // test input
+    CHECK_THAT(emit(CTAS::ctas_to_cias(c, ds_fid(), "U1", rc(68.1e3, 470e-12))),
+               ContainsSubstring("min(V(errP,errM),(0.09)*V(rampInP,rampInM))"));
+}
+
+TEST_CASE("voltageModePWM part form: the catalogue record without drive rails is MissingBehavioralField; a fixed ramp; "
+          "design values on a part; a part-less ramp",
+          "[ctas][abt2730][vmpart]") {
+    // The record as catalogued (no driveHigh / driveLow): a typed refusal naming the field.
+    auto e = typed_error([&] { CTAS::ctas_to_cias(fixture("tps40200.json"), ds_fid(), "U1", rc(68.1e3, 470e-12)); });
+    CHECK(e.reason() == CtasConversionReason::MissingBehavioralField);
+    CHECK(e.missing() == std::vector<std::string>{"behavioral.driveHigh"});
+    // fixed ramp: the printed amplitude on a sawtooth, no input ports.
+    json f = tps40200_with_test_rails();
+    f["controller"]["behavioral"]["ramp"] = {{"kind", "fixed"}, {"amplitude", 1.8}};   // test input
+    const json leaf = CTAS::ctas_to_cias(f, ds_fid(), "U1", rc(68.1e3, 470e-12));
+    CHECK(leaf.at("ports").size() == 3);
+    CHECK_THAT(emit(leaf), ContainsSubstring("VRamp ramp errM PULSE(0 1.8 0 3.357374265e-06 3.360735e-09 0 3.360735e-06)"));
+    for (const char* key : {"switchingFrequency", "rampAmplitude"}) {
+        json d = tps40200_with_test_rails();
+        d["controller"]["behavioral"][key] = 1.0;
+        e = typed_error([&] { CTAS::ctas_to_cias(d, ds_fid(), "U1", rc(68.1e3, 470e-12)); });
+        CHECK(e.reason() == CtasConversionReason::DesignValueOnPart);
+        CHECK(e.missing() == std::vector<std::string>{std::string("behavioral.") + key});
+    }
+    json seed = tps40200_with_test_rails();
+    seed["controller"].erase("manufacturerInfo");
+    CHECK(typed_error([&] { CTAS::ctas_to_cias(seed, ds_fid(), "U1", rc(68.1e3, 470e-12)); }).reason() ==
+          CtasConversionReason::Unsupported);
+}
+
+TEST_CASE("a behavioural block missing a field its lowering needs is MissingBehavioralField naming it",
+          "[ctas][abt2730][vmpart]") {
+    const json d = {{"controller", {{"behavioral", {{"controlScheme", "voltageModePWM"}, {"switchingFrequency", 1e5},
+                                                     {"driveHigh", 10.0}, {"driveLow", 0.0}}}}}};
+    const auto e = typed_error([&] { CTAS::ctas_to_cias(d, ds_fid(), "U1"); });
+    CHECK(e.reason() == CtasConversionReason::MissingBehavioralField);
+    CHECK(e.missing() == std::vector<std::string>{"behavioral.rampAmplitude"});
+}
+
+// ── internal error amplifier (ABT #2730, Alf 2026-12-02) ─────────────────────────────────────────────
+//
+// TPS40200 record (tests/fixtures/tps40200.json = TAS row): errorAmplifier type voltage, 80 dB, 3 MHz, 250 uA
+// source / 2.5 mA sink, referenceVoltage nominal 0.696 V. Drive rails are test inputs (tps40200_with_test_rails).
+
+namespace {
+CTAS::CtasContext with_amp(CTAS::CtasContext c) { c.internalErrorAmplifier = true; return c; }
+}  // namespace
+
+TEST_CASE("error amplifier: TPS40200's record gives a 10,000 V/V single pole at 300 Hz, 0.696 V, 250 uA / 2.5 mA",
+          "[ctas][abt2730][erroramp]") {
+    const json d = tps40200_with_test_rails();
+    const CTAS::ErrorAmplifierModel m = CTAS::error_amplifier(d);
+    CHECK_THAT(m.openLoopGain, WithinRel(1e4, 1e-12));      // 80 dB = 10^(80/20)
+    CHECK_THAT(m.gainBandwidth, WithinRel(3e6, 1e-12));
+    CHECK_THAT(m.dominantPole, WithinRel(300.0, 1e-12));    // 3 MHz / 10,000
+    CHECK_THAT(m.sourceCurrent, WithinRel(250e-6, 1e-12));
+    CHECK_THAT(m.sinkCurrent, WithinRel(2.5e-3, 1e-12));
+    CHECK_THAT(m.referenceVoltage, WithinRel(0.696, 1e-12));
+    // Without the context flag the leaf keeps errP / errM (the design supplies the error).
+    std::vector<std::string> ports;
+    const json plain = CTAS::ctas_to_cias(d, ds_fid(), "U1", rc(68.1e3, 470e-12));
+    for (const auto& p : plain.at("ports")) ports.push_back(p.at("name").get<std::string>());
+    CHECK(ports == std::vector<std::string>{"errP", "errM", "gate", "rampInP", "rampInM"});
+    // With it: fb / comp / ampRef, and the amplifier in the netlist.
+    const json leaf = CTAS::ctas_to_cias(d, ds_fid(), "U1", with_amp(rc(68.1e3, 470e-12)));
+    ports.clear();
+    for (const auto& p : leaf.at("ports")) ports.push_back(p.at("name").get<std::string>());
+    CHECK(ports == std::vector<std::string>{"comp", "ampRef", "gate", "rampInP", "rampInM", "fb"});
+    const std::string net = emit(leaf);
+    INFO(net);
+    // State node eaA: tau dV/dt = A0 (V_ref - V_fb) - V, tau = 1 / (2 pi 300 Hz); no resistor, capacitor or output
+    // conductance the record does not state.
+    CHECK_THAT(net, ContainsSubstring("I=(10000)*((0.696)-V(fb,ampRef))-V(eaA,ampRef)"));
+    CHECK_THAT(net, ContainsSubstring("I=ddt((0.000530516477)*V(eaA,ampRef))"));
+    CHECK_THAT(net, ContainsSubstring("BEaOut comp ampRef V=V(eaA,ampRef)"));
+    CHECK(net.find("REa") == std::string::npos);
+    CHECK(net.find("CEa") == std::string::npos);
+    CHECK_FALSE(m.outputHigh);   // SLUS659G prints no COMP output levels: the state is not limited
+    CHECK_FALSE(m.outputLow);
+    // The modulator compares COMP (not a design error input) with the ramp.
+    CHECK_THAT(net, ContainsSubstring("comp"));
+    CHECK(net.find("errP") == std::string::npos);
+}
+
+TEST_CASE("error amplifier: each missing record field is MissingDatasheetField naming it; an unknown type is "
+          "Unsupported; a part-less block cannot have one",
+          "[ctas][abt2730][erroramp]") {
+    const std::string ep = "manufacturerInfo.datasheetInfo.electrical.errorAmplifier";
+    for (const char* k : {"type", "openLoopGain", "gainBandwidth", "outputSourceCurrent", "outputSinkCurrent"}) {
+        json d = tps40200_with_test_rails();
+        electrical(d)["errorAmplifier"].erase(k);
+        const auto e = typed_error([&] { CTAS::ctas_to_cias(d, ds_fid(), "U1", with_amp(rc(68.1e3, 470e-12))); });
+        CHECK(e.reason() == CtasConversionReason::MissingDatasheetField);
+        CHECK(e.missing() == std::vector<std::string>{ep + "." + k});
+    }
+    json d = tps40200_with_test_rails();
+    electrical(d).erase("errorAmplifier");
+    auto e = typed_error([&] { CTAS::ctas_to_cias(d, ds_fid(), "U1", with_amp(rc(68.1e3, 470e-12))); });
+    CHECK(e.reason() == CtasConversionReason::MissingDatasheetField);
+    CHECK(e.missing() == std::vector<std::string>{ep});
+    d = tps40200_with_test_rails();
+    electrical(d).erase("referenceVoltage");
+    e = typed_error([&] { CTAS::ctas_to_cias(d, ds_fid(), "U1", with_amp(rc(68.1e3, 470e-12))); });
+    CHECK(e.reason() == CtasConversionReason::MissingDatasheetField);
+    CHECK(e.missing() == std::vector<std::string>{"manufacturerInfo.datasheetInfo.electrical.referenceVoltage"});
+    // An unknown type is Unsupported.
+    d = tps40200_with_test_rails();
+    electrical(d)["errorAmplifier"]["type"] = "currentFeedback";   // test input
+    e = typed_error([&] { CTAS::error_amplifier(d); });
+    CHECK(e.reason() == CtasConversionReason::Unsupported);
+    CHECK(e.missing() == std::vector<std::string>{ep + ".type"});
+    // A gain of 0 dB cannot be realised.
+    d = tps40200_with_test_rails();
+    electrical(d)["errorAmplifier"]["openLoopGain"] = 0.0;
+    CHECK(typed_error([&] { CTAS::error_amplifier(d); }).reason() == CtasConversionReason::InvalidDatasheetValue);
+    // A part-less behavioural block has no internal amplifier.
+    const json seed = {{"controller", {{"behavioral", {{"controlScheme", "voltageModePWM"}, {"switchingFrequency", 1e5},
+                                                        {"rampAmplitude", 1.0}, {"driveHigh", 10.0}, {"driveLow", 0.0}}}}}};
+    e = typed_error([&] { CTAS::ctas_to_cias(seed, ds_fid(), "U1", with_amp({})); });
+    CHECK(e.reason() == CtasConversionReason::Unsupported);
+    CHECK(e.missing() == std::vector<std::string>{"context.internalErrorAmplifier"});
+}
+
+namespace {
+// LM3478 as its TAS row (475838b) states the amplifier and pins (the fixture copy predates them, so they are set here
+// as the row states them) + the part-form peakCurrentMode block and drive rails (TEST INPUTS).
+json lm3478_row_amp() {
+    json d = lm3478_with_test_oscillator();
+    electrical(d)["errorAmplifier"] = {{"type", "transconductance"}, {"transconductance", 0.0008},
+                                       {"outputSourceCurrent", 0.00011}, {"outputSinkCurrent", 0.00014}};
+    electrical(d)["referenceVoltage"] = {{"minimum", 1.2416}, {"nominal", 1.26}, {"maximum", 1.2843}};
+    d["controller"]["behavioral"] = {{"controlScheme", "peakCurrentMode"}, {"currentSense", {{"pin", "ISEN"}, {"internalGain", 1.0}}},
+                                     {"driveHigh", 5.0}, {"driveLow", 0.0}};
+    return d;
+}
+// + the row's pins[] and errorAmplifier.outputLevels (TAS 1afa4ea, SNVS085Y p.6: upper 1.8 / 2.2 / 2.4 V, lower
+// 0.2 / 0.56 / 1.0 V, from AGND).
+json lm3478_row_amp_levels() {
+    json d = lm3478_row_amp();
+    d["controller"]["manufacturerInfo"]["datasheetInfo"]["pins"] = json::array({
+        {{"pin", "1"}, {"name", "ISEN"}, {"function", "currentSense"}}, {{"pin", "2"}, {"name", "COMP"}, {"function", "compensation"}},
+        {{"pin", "3"}, {"name", "FB"}, {"function", "feedback"}}, {{"pin", "4"}, {"name", "AGND"}, {"function", "agnd"}},
+        {{"pin", "5"}, {"name", "PGND"}, {"function", "pgnd"}}, {{"pin", "6"}, {"name", "DR"}, {"function", "gate"}},
+        {{"pin", "7"}, {"name", "FA/SD"}, {"function", "frequencySet"}}, {{"pin", "8"}, {"name", "VIN"}, {"function", "vin"}}});
+    electrical(d)["errorAmplifier"]["outputLevels"] = {
+        {"high", {{"referencePin", "AGND"}, {"level", {{"minimum", 1.8}, {"nominal", 2.2}, {"maximum", 2.4}}}}},
+        {"low", {{"referencePin", "AGND"}, {"level", {{"minimum", 0.2}, {"nominal", 0.56}, {"maximum", 1.0}}}}}};
+    return d;
+}
+CTAS::CtasContext with_shunt(CTAS::CtasContext c) { c.currentSenseResistance = 0.1; return c; }
+}  // namespace
+
+TEST_CASE("error amplifier: LM3478's transconductance amplifier is an ideal gm current source into COMP, clamped to the "
+          "printed 110 uA source / 140 uA sink",
+          "[ctas][abt2730][erroramp][gm]") {
+    const json d = lm3478_row_amp();
+    const CTAS::ErrorAmplifierModel m = CTAS::error_amplifier(d);
+    CHECK(m.type == CTAS::ErrorAmplifierModel::Type::Transconductance);
+    CHECK_THAT(m.transconductance, WithinRel(0.8e-3, 1e-12));
+    CHECK_THAT(m.referenceVoltage, WithinRel(1.26, 1e-12));
+    const std::string net = emit(CTAS::ctas_to_cias(d, ds_fid(), "U1", with_amp(with_shunt(rc(40e3, std::nullopt)))));
+    INFO(net);
+    CHECK_THAT(net, ContainsSubstring("BEaGm ampRef comp I=min(0.00011,max(-0.00014,(0.0008)*((1.26)-V(fb,ampRef))))"));
+    CHECK(net.find("eaA") == std::string::npos);
+    for (const char* k : {"transconductance", "outputSourceCurrent", "outputSinkCurrent"}) {
+        json x = lm3478_row_amp();
+        electrical(x)["errorAmplifier"].erase(k);
+        const auto e = typed_error([&] { CTAS::error_amplifier(x); });
+        CHECK(e.reason() == CtasConversionReason::MissingDatasheetField);
+        CHECK(e.missing() == std::vector<std::string>{std::string("manufacturerInfo.datasheetInfo.electrical.errorAmplifier.") + k});
+    }
+}
+
+namespace { json tps40200_levels(); }   // below, with the gate-drive tests
+
+TEST_CASE("error amplifier outputLevels: LM3478's gm source stops driving COMP outward at 2.2 V / 0.56 V above AGND; "
+          "a voltage amplifier's state is limited to the window; bad levels are typed",
+          "[ctas][abt2730][erroramp][gm][eaclamp]") {
+    const std::string ol = "manufacturerInfo.datasheetInfo.electrical.errorAmplifier.outputLevels.";
+    const json d = lm3478_row_amp_levels();
+    const CTAS::ErrorAmplifierModel m = CTAS::error_amplifier(d);
+    REQUIRE(m.outputHigh);
+    REQUIRE(m.outputLow);
+    CHECK(m.outputHigh->referencePin == "AGND");
+    CHECK_THAT(m.outputHigh->level, WithinRel(2.2, 1e-12));   // nominal, through the resolver
+    CHECK_THAT(m.outputLow->level, WithinRel(0.56, 1e-12));
+    CHECK(m.pinPorts == std::vector<std::pair<std::string, std::string>>{{"AGND", "eaHighRef"}, {"AGND", "eaLowRef"}});
+    const json leaf = CTAS::ctas_to_cias(d, ds_fid(), "U1", with_amp(with_shunt(rc(40e3, std::nullopt))));
+    std::vector<std::string> ports;
+    for (const auto& p : leaf.at("ports")) ports.push_back(p.at("name").get<std::string>());
+    CHECK(std::count(ports.begin(), ports.end(), "eaHighRef") == 1);
+    CHECK(std::count(ports.begin(), ports.end(), "eaLowRef") == 1);
+    std::string net = emit(leaf);
+    INFO(net);
+    // ABT #2730: continuous in V(COMP). The outward (source) current falls linearly to 0 over the last solver voltage
+    // tolerance (1e-6 V, TEST INPUT) below 2.2 V, the outward (sink) current over the same width above 0.56 V; past a
+    // level the output pulls back at I_limit / w (110 uA / 1 uV = 110 S above 2.2 V, 140 S below 0.56 V); the gm law's
+    // inward current is never limited by a level.
+    const std::string i0 = "min(0.00011,max(-0.00014,(0.0008)*((1.26)-V(fb,ampRef))))";
+    CHECK_THAT(net, ContainsSubstring("I=(max(0," + i0 + ")*min(1,max(0,((V(eaHighRef,ampRef)+(2.2))-V(comp,ampRef))/"
+                                      "(1e-06)))+min(0," + i0 + ")*min(1,max(0,(V(comp,ampRef)-(V(eaLowRef,ampRef)+"
+                                      "(0.56)))/(1e-06)))-(110)*max(0,V(comp,ampRef)-(V(eaHighRef,ampRef)+(2.2)))+(140)*max(0,(V(eaLowRef,"
+                                      "ampRef)+(0.56))-V(comp,ampRef)))"));
+    // The width is the context's solver tolerance, required with printed levels.
+    {
+        CTAS::CtasContext c = with_amp(with_shunt(rc(40e3, std::nullopt)));
+        c.solverVoltageTolerance.reset();
+        // peakCurrentMode asks for it first (the comparator); a voltage-mode part with a gm amplifier would ask here.
+        const auto e0 = typed_error([&] { CTAS::ctas_to_cias(d, ds_fid(), "U1", c); });
+        CHECK(e0.reason() == CtasConversionReason::MissingSimulationSetting);
+        CHECK(e0.missing() == std::vector<std::string>{"context.solverVoltageTolerance"});
+    }
+    // A voltage amplifier (TPS40200 + TEST INPUT levels 0.5 / 3 V from GND): the pole state's target is clamped.
+    json t = tps40200_levels();
+    electrical(t)["errorAmplifier"]["outputLevels"] = {{"high", {{"referencePin", "GND"}, {"level", {{"nominal", 3.0}}}}},
+                                                      {"low", {{"referencePin", "GND"}, {"level", {{"nominal", 0.5}}}}}};
+    net = emit(CTAS::ctas_to_cias(t, ds_fid(), "U1", with_amp(rc(68.1e3, 470e-12))));
+    INFO(net);
+    CHECK_THAT(net, ContainsSubstring("I=max((V(eaLowRef,ampRef)+(0.5)),min((V(eaHighRef,ampRef)+(3)),(10000)*((0.696)-"
+                                      "V(fb,ampRef))))-V(eaA,ampRef)"));
+    // Typed refusals.
+    json x = lm3478_row_amp_levels();
+    electrical(x)["errorAmplifier"]["outputLevels"]["high"]["referencePin"] = "VREF";
+    auto e = typed_error([&] { CTAS::error_amplifier(x); });
+    CHECK(e.reason() == CtasConversionReason::InvalidDatasheetValue);
+    CHECK(e.missing() == std::vector<std::string>{ol + "high.referencePin"});
+    x = lm3478_row_amp_levels();
+    electrical(x)["errorAmplifier"]["outputLevels"]["low"]["level"] = {{"nominal", 2.2}};
+    e = typed_error([&] { CTAS::error_amplifier(x); });
+    CHECK(e.reason() == CtasConversionReason::InvalidDatasheetValue);
+    CHECK(e.missing() == std::vector<std::string>{ol + "high.level", ol + "low.level"});
+    x = lm3478_row_amp_levels();
+    electrical(x)["errorAmplifier"]["outputLevels"]["low"].erase("level");
+    e = typed_error([&] { CTAS::error_amplifier(x); });
+    CHECK(e.reason() == CtasConversionReason::MissingDatasheetField);
+    CHECK(e.missing() == std::vector<std::string>{ol + "low.level"});
+    x = lm3478_row_amp_levels();
+    x["controller"]["manufacturerInfo"]["datasheetInfo"].erase("pins");
+    e = typed_error([&] { CTAS::error_amplifier(x); });
+    CHECK(e.reason() == CtasConversionReason::MissingDatasheetField);
+    CHECK(e.missing() == std::vector<std::string>{"manufacturerInfo.datasheetInfo.pins"});
+}
+
+// ── gate drive output levels (CTAS 404684e; array form CTAS fd30421) ───────────────────────────────────────────
+namespace {
+// TPS40200 as catalogued + its pins[] (TAS row 475838b) + gateDrive.outputLevels as the TAS row ca7dff9 states it: one
+// entry, belowSupply VDD 6/8/10 V, onLevel low, output single GDRV (SLUS659G). No drive rails.
+json tps40200_levels() {
+    json d = fixture("tps40200.json");
+    d["controller"]["manufacturerInfo"]["datasheetInfo"]["pins"] = json::array({
+        {{"pin", "1"}, {"name", "RC"}, {"function", "rtct"}}, {{"pin", "2"}, {"name", "SS"}, {"function", "softStart"}},
+        {{"pin", "3"}, {"name", "COMP"}, {"function", "compensation"}}, {{"pin", "4"}, {"name", "FB"}, {"function", "feedback"}},
+        {{"pin", "5"}, {"name", "GND"}, {"function", "ground"}}, {{"pin", "6"}, {"name", "GDRV"}, {"function", "gate"}},
+        {{"pin", "7"}, {"name", "ISNS"}, {"function", "currentSense"}}, {{"pin", "8"}, {"name", "VDD"}, {"function", "vin"}}});
+    electrical(d)["gateDrive"]["outputLevels"] = json::array({{{"kind", "belowSupply"}, {"supplyPin", "VDD"},
+                                                  {"swing", {{"minimum", 6.0}, {"nominal", 8.0}, {"maximum", 10.0}}},
+                                                  {"onLevel", "low"}, {"output", {{"kind", "single"}, {"pin", "GDRV"}}}}});
+    return d;
+}
+json& level0(json& d) { return electrical(d)["gateDrive"]["outputLevels"][0]; }
+}  // namespace
+
+TEST_CASE("gate drive outputLevels: belowSupply onLevel low drives the gate at V(VDD) - 8 V q on 0/1 logic; railToRail "
+          "and regulated follow their pins; onLevel picks the level the on state takes",
+          "[ctas][abt2730][drivelevels]") {
+    json d = tps40200_levels();
+    const auto g = CTAS::gate_drive_levels(d);
+    REQUIRE(g);
+    CHECK(g->kind == CTAS::GateDriveLevels::Kind::BelowSupply);
+    CHECK(g->supplyPin == "VDD");
+    CHECK_FALSE(g->onHigh);
+    CHECK_THAT(g->swing, WithinRel(8.0, 1e-12));   // nominal, through the resolver
+    CHECK(g->output.kind == CTAS::GateDriveLevels::Output::Kind::Single);
+    CHECK(g->output.pin == "GDRV");
+    CHECK_FALSE(g->output.pullUp);
+    CHECK(g->pinPorts == std::vector<std::pair<std::string, std::string>>{{"VDD", "drvSupply"}, {"GDRV", "gate"}});
+    const json leaf = CTAS::ctas_to_cias(d, ds_fid(), "U1", rc(68.1e3, 470e-12));
+    std::vector<std::string> ports;
+    for (const auto& p : leaf.at("ports")) ports.push_back(p.at("name").get<std::string>());
+    CHECK(ports == std::vector<std::string>{"errP", "errM", "gate", "rampInP", "rampInM", "drvSupply"});
+    std::string net = emit(leaf);
+    INFO(net);
+    // hi = V(VDD), lo = V(VDD) - 8 V; onLevel low: the on state (q = 1) takes lo.
+    CHECK_THAT(net, ContainsSubstring("V=(V(drvSupply,0)-(8))+(V(drvSupply,0)-(V(drvSupply,0)-(8)))*(1-V(gateLogic,0))"));
+    CHECK_THAT(net, ContainsSubstring("gateLogic"));   // the comparator now drives 0/1 logic
+    // railToRail VDD / GND and regulated GND + 12 V (TEST INPUTS of the other kinds).
+    level0(d)["onLevel"] = "high";   // TEST INPUT: the same rails, N-channel polarity
+    net = emit(CTAS::ctas_to_cias(d, ds_fid(), "U1", rc(68.1e3, 470e-12)));
+    CHECK_THAT(net, ContainsSubstring("V=(V(drvSupply,0)-(8))+(V(drvSupply,0)-(V(drvSupply,0)-(8)))*V(gateLogic,0)"));
+    const json single = {{"kind", "single"}, {"pin", "GDRV"}};
+    level0(d) = {{"kind", "railToRail"}, {"highPin", "VDD"}, {"lowPin", "GND"}, {"onLevel", "high"}, {"output", single}};
+    net = emit(CTAS::ctas_to_cias(d, ds_fid(), "U1", rc(68.1e3, 470e-12)));
+    CHECK_THAT(net, ContainsSubstring("V=V(drvLow,0)+(V(drvHigh,0)-V(drvLow,0))*V(gateLogic,0)"));
+    level0(d)["onLevel"] = "low";
+    net = emit(CTAS::ctas_to_cias(d, ds_fid(), "U1", rc(68.1e3, 470e-12)));
+    CHECK_THAT(net, ContainsSubstring("V=V(drvLow,0)+(V(drvHigh,0)-V(drvLow,0))*(1-V(gateLogic,0))"));
+    level0(d) = {{"kind", "regulated"}, {"referencePin", "GND"}, {"level", {{"nominal", 12.0}}}, {"onLevel", "high"},
+                 {"output", single}};
+    net = emit(CTAS::ctas_to_cias(d, ds_fid(), "U1", rc(68.1e3, 470e-12)));
+    CHECK_THAT(net, ContainsSubstring("V=V(drvRef,0)+((V(drvRef,0)+(12))-V(drvRef,0))*V(gateLogic,0)"));
+}
+
+TEST_CASE("gate drive outputLevels: regulatedCappedBySupply drives min(V(supply) - V(ref), level) above the reference; "
+          "printed pull-up / pull-down resistances make the output exact current sources (single and split)",
+          "[ctas][abt2730][drivelevels][capped]") {
+    // TEST INPUTS on the TPS40200 test part: LM3478's form (TAS ca7dff9: VIN / PGND, 7.2 V, onLevel high, single DR,
+    // 16 / 4.5 ohm) re-pinned to this part's VDD / GND / GDRV.
+    json d = tps40200_levels();
+    level0(d) = {{"kind", "regulatedCappedBySupply"}, {"supplyPin", "VDD"}, {"referencePin", "GND"},
+                 {"level", {{"nominal", 7.2}}}, {"onLevel", "high"}, {"output", {{"kind", "single"}, {"pin", "GDRV"}}}};
+    auto g = CTAS::gate_drive_levels(d);
+    REQUIRE(g);
+    CHECK(g->kind == CTAS::GateDriveLevels::Kind::RegulatedCappedBySupply);
+    CHECK_THAT(g->level, WithinRel(7.2, 1e-12));
+    CHECK(g->pinPorts == std::vector<std::pair<std::string, std::string>>{{"VDD", "drvSupply"}, {"GND", "drvRef"},
+                                                                          {"GDRV", "gate"}});
+    std::string net = emit(CTAS::ctas_to_cias(d, ds_fid(), "U1", rc(68.1e3, 470e-12)));
+    INFO(net);
+    const std::string hi = "(V(drvRef,0)+min(V(drvSupply,drvRef),7.2))";
+    CHECK_THAT(net, ContainsSubstring("BDrvgate gate 0 V=V(drvRef,0)+(" + hi + "-V(drvRef,0))*V(gateLogic,0)"));
+    // Both resistances printed: I(gate) = s (hi - V(gate)) / 16 + (1 - s)(lo - V(gate)) / 4.5, no off-resistance, with
+    // s = q through the current-sense comparator's smooth step (width = the context's solver voltage tolerance, centred
+    // on the 0 / 1 logic midpoint), so one side is fully on (Alf 2026-12-03).
+    level0(d)["output"]["pullUpResistance"] = {{"nominal", 16.0}};
+    level0(d)["output"]["pullDownResistance"] = {{"nominal", 4.5}};
+    net = emit(CTAS::ctas_to_cias(d, ds_fid(), "U1", rc(68.1e3, 470e-12)));
+    const std::string s = "min(1,max(0,(V(gateLogic,0)-0.5)/(1e-06)+0.5))";
+    CHECK_THAT(net, ContainsSubstring("BDrvgate 0 gate I=" + s + "*(" + hi + "-V(gate,0))/(16)+(1-" + s + ")*"
+                                      "(V(drvRef,0)-V(gate,0))/(4.5)"));
+    // The ideal level form (no resistance printed) keeps q itself: no step is added there.
+    CHECK_THAT(emit(CTAS::ctas_to_cias(tps40200_levels(), ds_fid(), "U1", rc(68.1e3, 470e-12))),
+               !ContainsSubstring("max(0,(V(gateLogic,0)-0.5)"));
+    // Split: the source pin pulls up (port gate), the sink pin pulls down (port gateSink).
+    d["controller"]["manufacturerInfo"]["datasheetInfo"]["pins"].push_back({{"pin", "9"}, {"name", "OUTL"}, {"function", "gate"}});
+    level0(d)["output"] = {{"kind", "split"}, {"sourcePin", "GDRV"}, {"sinkPin", "OUTL"},
+                           {"pullUpResistance", {{"nominal", 16.0}}}, {"pullDownResistance", {{"nominal", 4.5}}}};
+    g = CTAS::gate_drive_levels(d);
+    CHECK(g->pinPorts == std::vector<std::pair<std::string, std::string>>{{"VDD", "drvSupply"}, {"GND", "drvRef"},
+                                                                          {"GDRV", "gate"}, {"OUTL", "gateSink"}});
+    net = emit(CTAS::ctas_to_cias(d, ds_fid(), "U1", rc(68.1e3, 470e-12)));
+    CHECK_THAT(net, ContainsSubstring("BDrvgate 0 gate I=" + s + "*(" + hi + "-V(gate,0))/(16)\n"));
+    CHECK_THAT(net, ContainsSubstring("BDrvgateSink 0 gateSink I=(1-" + s + ")*(V(drvRef,0)-V(gateSink,0))/(4.5)\n"));
+    // Typed refusals: one resistance only (single), more than one entry, a non-positive resistance, an inputPin.
+    const std::string op = "manufacturerInfo.datasheetInfo.electrical.gateDrive.outputLevels";
+    json x = tps40200_levels();
+    level0(x)["output"]["pullUpResistance"] = {{"nominal", 16.0}};
+    auto e = typed_error([&] { CTAS::gate_drive_levels(x); });
+    CHECK(e.reason() == CtasConversionReason::Unsupported);
+    CHECK(e.missing() == std::vector<std::string>{op + "[0].output.pullDownResistance"});
+    x = tps40200_levels();
+    const json second = level0(x);
+    electrical(x)["gateDrive"]["outputLevels"].push_back(second);
+    e = typed_error([&] { CTAS::gate_drive_levels(x); });
+    CHECK(e.reason() == CtasConversionReason::Unsupported);
+    CHECK(e.missing() == std::vector<std::string>{op});
+    x = d;
+    level0(x)["output"]["pullDownResistance"] = {{"nominal", 0.0}};
+    e = typed_error([&] { CTAS::gate_drive_levels(x); });
+    CHECK(e.reason() == CtasConversionReason::InvalidDatasheetValue);
+    CHECK(e.missing() == std::vector<std::string>{op + "[0].output.pullDownResistance"});
+    x = tps40200_levels();
+    level0(x)["inputPin"] = "SS";
+    e = typed_error([&] { CTAS::gate_drive_levels(x); });
+    CHECK(e.reason() == CtasConversionReason::InvalidDatasheetValue);
+    CHECK(e.missing() == std::vector<std::string>{op + "[0].inputPin"});
+    x = tps40200_levels();
+    level0(x)["output"]["pin"] = "OUT";
+    e = typed_error([&] { CTAS::gate_drive_levels(x); });
+    CHECK(e.reason() == CtasConversionReason::InvalidDatasheetValue);
+    CHECK(e.missing() == std::vector<std::string>{op + "[0].output.pin"});
+    x = tps40200_levels();
+    level0(x)["output"]["pin"] = "SS";   // listed, but not a gate pin
+    e = typed_error([&] { CTAS::gate_drive_levels(x); });
+    CHECK(e.reason() == CtasConversionReason::InvalidDatasheetValue);
+    CHECK(e.missing() == std::vector<std::string>{op + "[0].output.pin"});
+    x = tps40200_levels();
+    electrical(x)["gateDrive"]["outputLevels"] = level0(x);   // the retired object form
+    e = typed_error([&] { CTAS::gate_drive_levels(x); });
+    CHECK(e.reason() == CtasConversionReason::InvalidDatasheetValue);
+    CHECK(e.missing() == std::vector<std::string>{op});
+}
+
+TEST_CASE("gate drive outputLevels: drive rails next to it are DesignValueOnPart; a pin pins[] lacks, no pins[], no swing",
+          "[ctas][abt2730][drivelevels]") {
+    const std::string op = "manufacturerInfo.datasheetInfo.electrical.gateDrive.outputLevels[0].";
+    for (const char* k : {"driveHigh", "driveLow"}) {
+        json d = tps40200_levels();
+        d["controller"]["behavioral"][k] = 10.0;
+        const auto e = typed_error([&] { CTAS::ctas_to_cias(d, ds_fid(), "U1", rc(68.1e3, 470e-12)); });
+        CHECK(e.reason() == CtasConversionReason::DesignValueOnPart);
+        CHECK(e.missing() == std::vector<std::string>{std::string("behavioral.") + k});
+    }
+    json d = tps40200_levels();
+    level0(d)["supplyPin"] = "VCC";
+    auto e = typed_error([&] { CTAS::gate_drive_levels(d); });
+    CHECK(e.reason() == CtasConversionReason::InvalidDatasheetValue);
+    CHECK(e.missing() == std::vector<std::string>{op + "supplyPin"});
+    d = tps40200_levels();
+    d["controller"]["manufacturerInfo"]["datasheetInfo"].erase("pins");
+    e = typed_error([&] { CTAS::gate_drive_levels(d); });
+    CHECK(e.reason() == CtasConversionReason::MissingDatasheetField);
+    CHECK(e.missing() == std::vector<std::string>{"manufacturerInfo.datasheetInfo.pins"});
+    d = tps40200_levels();
+    level0(d).erase("swing");
+    e = typed_error([&] { CTAS::gate_drive_levels(d); });
+    CHECK(e.reason() == CtasConversionReason::MissingDatasheetField);
+    CHECK(e.missing() == std::vector<std::string>{op + "swing"});
+    d = tps40200_levels();
+    level0(d).erase("onLevel");
+    e = typed_error([&] { CTAS::gate_drive_levels(d); });
+    CHECK(e.reason() == CtasConversionReason::MissingDatasheetField);
+    CHECK(e.missing() == std::vector<std::string>{op + "onLevel"});
+    d = tps40200_levels();
+    level0(d)["onLevel"] = "inverted";
+    e = typed_error([&] { CTAS::gate_drive_levels(d); });
+    CHECK(e.reason() == CtasConversionReason::InvalidDatasheetValue);
+    CHECK(e.missing() == std::vector<std::string>{op + "onLevel"});
+    d = tps40200_levels();
+    level0(d).erase("output");
+    e = typed_error([&] { CTAS::gate_drive_levels(d); });
+    CHECK(e.reason() == CtasConversionReason::MissingDatasheetField);
+    CHECK(e.missing() == std::vector<std::string>{op + "output"});
+    // No outputLevels: the behavioural rails are still required (the record as catalogued).
+    CHECK_FALSE(CTAS::gate_drive_levels(fixture("tps40200.json")));
 }
