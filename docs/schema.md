@@ -42,7 +42,8 @@ CTAS  (https://psma.com/ctas/CTAS.json)   { inputs, controller, outputs }
 │   │       │                ── capability sub-objects ──
 │   │       │                currentMode, errorAmplifier, gateDrive, uvlo[], isolation, senseAmplifier,
 │   │       │                shuntReference, voltageReference, linearRegulator, hotSwap, syncRectifier,
-│   │       │                burstMode, brownOut, pfc, loadLine, synchronization, integratedPowerStage }
+│   │       │                burstMode, brownOut, pfc, loadLine, synchronization, integratedPowerStage,
+│   │       │                ledDriver }
 │   │       ├─ protections[] { kind*, threshold, hysteresis, mode, restartDelay, responseTime, rail }
 │   │       ├─ pins[]       { pin*, name*, function* }         (slim map for stencil wiring; the shared PEAS pin base — designator is the string `pin`, vocabulary is PEAS `pinFunction`, hoisted from CTAS controllerPinFunction 2026-08)
 │   │       ├─ digitalInterface { kind, maxClock, revision, address{}, configurableViaNvm,
@@ -135,7 +136,8 @@ pin's `function` is a gate-drive role (`gate`, `pwmOutput`, `gateHighSide`, `gat
 | `pfc` | PFC controllers | `multiplierInput`, `lineFeedforward`, `frequencyFoldbackFloor`, `valleySwitching` |
 | `loadLine` | multiphase VR | droop `slope`, `dcrSenseSupported` |
 | `synchronization` | parallelable / interleaved | `role` (master/slave), `frequencyMultiplier`, `phaseShift` (inter-chip) |
-| `integratedPowerStage` | GaN/Si power-stage ICs | `semiconductorRef` → a SAS device (CTAS owns only the driver/protection half; FET physics live in SAS) |
+| `integratedPowerStage` | GaN/Si power-stage ICs, controllers with an internal FET | `semiconductorRef` → a SAS device (CTAS owns only the driver/protection half; FET physics live in SAS), or, when no SAS record exists for a FET that lives only inside the controller, `onResistancePoints[]` (`{onResistance*` PEAS `dimensionWithTolerance` ohm, typical in `nominal` / bound in `maximum`, `junctionTemperature` °C, `gateDriveVoltage` V, `drainCurrent` A`}`, one row per printed condition; TPS92515: 290 mΩ typ / 500 mΩ max at V_BOOT 5 V, 25 °C, 200 mA). The two are mutually exclusive; `switchCount` |
+| `ledDriver` | `ledDriver` only (2026-12-05; the schema refuses it on any other category) | `regulatedQuantity` (`outputCurrent`), `dimmingMethods[]` (unique: `analog` / `pwm` / `shuntFet` / `none`), `currentSenseThreshold` (PEAS `dimensionWithTolerance`, V, at the full-scale setting), `analogDimmingGain` (V/V), `analogDimmingRange` (`dimensionWithTolerance`, V). The switching law stays in `function.modulation` / `intendedTopologies` / `electrical.oscillator` (TPS92515: `constantOffTime`, `buckConverter`) |
 
 ## Modelling rules worth knowing
 
@@ -148,7 +150,8 @@ pin's `function` is a gate-drive role (`gate`, `pwmOutput`, `gateHighSide`, `gat
 - **Digital-ness is implied** by `digitalInterface.digitalControl`, not by a `modulation = "digital"` value — a digital controller still names its underlying law (e.g. `peakCurrentMode`).
 - **PMBus `READ_*` commands map 1:1 onto `telemetry[]` flags**, so there is no free-string supported-command list.
 - **An LDO's input rail IS its supply rail.** The `linearRegulator` sub-object therefore carries no input-voltage field: the operating input range is the common `electrical.supplyVoltage` (abs-max input: `supplyVoltageAbsoluteMax`), the adjustable part's feedback reference is the common `electrical.referenceVoltage`/`referenceTolerance`, and ground/quiescent current is the common `electrical.quiescentCurrent`. Enable pin → `pins[]` (`enable`); current limit / thermal shutdown → `protections[]` (`ocp`/`otp`). Condition-qualified scalars carry their condition (`dropoutVoltage` + `dropoutVoltageTestCurrent`, `psrr` + `psrrFrequency`, `outputNoise` + `outputNoiseBand`). `dropoutVoltage` is a PEAS `dimensionWithTolerance` (as is the series-reference `voltageReference.dropoutVoltage`): `nominal` = the datasheet typical, `maximum` = the guaranteed maximum, `minimum` = the guaranteed minimum when one is printed — record only what the datasheet prints (TLV75733P: typical 0.3 V, maximum 0.425 V at 1 A, −40…85 °C). Consumers resolve it with `resolve_dimensional_values`; a check that needs the guarantee asks for the `maximum` end explicitly. Field set surveyed from TI TPS7A47 / TLV757P, ADI LT3045, onsemi NCP1117. `linearRegulator` is a switching-frequency-free category: the design seed does NOT require `topology`/`switchingFrequency` for it.
-- **GaN/Si power-stage FET physics are not duplicated** — `integratedPowerStage.semiconductorRef` points at the SAS record.
+- **GaN/Si power-stage FET physics are not duplicated** — `integratedPowerStage.semiconductorRef` points at the SAS record. Only when no SAS record exists (a FET that exists only inside the controller) does `integratedPowerStage.onResistancePoints[]` hold its printed R_DS(on), and nothing else: Qg, Coss, VDS stay in SAS, and a part that prints them gets a SAS record.
+- **`ledDriver`** is the category of a part that regulates a current into a string of LEDs (analog and/or PWM dimming). Only that category may carry `electrical.ledDriver`.
 - **`compliance` replaces the former (dangling) `business` block** the inline PEAS schema referenced; it reuses the shared `complianceTarget` primitive.
 
 ## Validation

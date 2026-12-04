@@ -343,6 +343,35 @@ def main():
         ("@root", True,  drv_in),   # gateDriver with inputPin
         ("@root", False, drv),      # gateDriver without inputPin
     ]
+    # 2026-12-05 (Alf): ledDriver category + block, integrated-FET R_DS(on) without a SAS record
+    led_blk = {"regulatedQuantity": "outputCurrent", "dimmingMethods": ["analog", "pwm", "shuntFet"],
+               "currentSenseThreshold": {"minimum": 0.224, "nominal": 0.24, "maximum": 0.251},
+               "analogDimmingGain": 0.1, "analogDimmingRange": {"minimum": 0.1, "maximum": 2.2}}
+    led_ok, led_wrong = (json.loads(json.dumps(part)) for _ in range(2))
+    led_ok["manufacturerInfo"]["datasheetInfo"]["function"]["category"] = "ledDriver"
+    for d in (led_ok, led_wrong):
+        d["manufacturerInfo"]["datasheetInfo"]["electrical"]["ledDriver"] = led_blk
+    led_cat = json.loads(json.dumps(part))
+    led_cat["manufacturerInfo"]["datasheetInfo"]["function"]["category"] = "ledDriver"
+    rds = {"onResistance": {"nominal": 0.29, "maximum": 0.5}, "junctionTemperature": 25,
+           "gateDriveVoltage": 5, "drainCurrent": 0.2}
+    cases += [
+        ("@root", True,  led_ok),      # ledDriver part with its block
+        ("@root", True,  led_cat),     # ledDriver part without the (optional) block
+        ("@root", False, led_wrong),   # llcController carrying a ledDriver block
+        ("ledDriver", False, {**led_blk, "dimmingMethods": ["pwm", "pwm"]}),
+        ("ledDriver", False, {**led_blk, "dimmingMethods": ["dali"]}),
+        ("ledDriver", False, {**led_blk, "regulatedQuantity": "outputVoltage"}),
+        ("ledDriver", False, {**led_blk, "currentSenseThreshold": 0.24}),
+        ("ledDriver", False, {**led_blk, "unit": "V"}),
+        ("integratedPowerStage", True,  {"switchCount": 1, "onResistancePoints": [rds]}),
+        ("integratedPowerStage", True,  {"switchCount": 1, "semiconductorRef": "EPC2045"}),
+        ("integratedPowerStage", False, {"semiconductorRef": "EPC2045", "onResistancePoints": [rds]}),
+        ("integratedPowerStage", False, {"onResistancePoints": []}),
+        ("integratedPowerStage", False, {"onResistancePoints": [{"junctionTemperature": 25}]}),
+        ("integratedPowerStage", False, {"onResistancePoints": [{**rds, "drainSourceVoltage": 40}]}),
+        ("integratedPowerStage", False, {"onResistancePoints": [{**rds, "onResistance": 0.29}]}),
+    ]
     for name, ok, inst in cases:
         ref = "https://psma.com/ctas/controller.json" if name == "@root" else C + name
         v = Draft202012Validator({"$ref": ref}, registry=registry)

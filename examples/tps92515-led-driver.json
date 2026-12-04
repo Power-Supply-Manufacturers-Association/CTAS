@@ -1,0 +1,224 @@
+{
+    "inputs": {
+        "designRequirements": {
+            "name": "Buck LED driver for a 2 A LED string, analog and PWM dimming",
+            "category": "ledDriver",
+            "topology": "buckConverter"
+        }
+    },
+    "controller": {
+        "manufacturerInfo": {
+            "name": "Texas Instruments",
+            "reference": "TPS92515DGQR",
+            "datasheetUrl": "https://www.ti.com/lit/ds/symlink/tps92515.pdf",
+            "datasheetInfo": {
+                "part": {
+                    "deviceType": "controller",
+                    "partNumber": "TPS92515DGQR",
+                    "series": "TPS92515",
+                    "case": "HVSSOP-10"
+                },
+                "function": {
+                    "category": "ledDriver",
+                    "intendedTopologies": [
+                        "buckConverter"
+                    ],
+                    "modulation": "constantOffTime",
+                    "channelCount": 1
+                },
+                "electrical": {
+                    "supplyVoltage": {
+                        "minimum": 5.5,
+                        "maximum": 42
+                    },
+                    "supplyVoltageAbsoluteMax": 45,
+                    "quiescentCurrent": 0.00085,
+                    "minOnTime": 1.95e-07,
+                    "uvlo": [
+                        {
+                            "stopThreshold": 4.9,
+                            "side": "input"
+                        }
+                    ],
+                    "ledDriver": {
+                        "regulatedQuantity": "outputCurrent",
+                        "dimmingMethods": [
+                            "analog",
+                            "pwm",
+                            "shuntFet"
+                        ],
+                        "currentSenseThreshold": {
+                            "minimum": 0.224,
+                            "nominal": 0.24,
+                            "maximum": 0.251
+                        },
+                        "analogDimmingGain": 0.1,
+                        "analogDimmingRange": {
+                            "minimum": 0.1,
+                            "maximum": 2.2
+                        }
+                    },
+                    "integratedPowerStage": {
+                        "switchCount": 1,
+                        "onResistancePoints": [
+                            {
+                                "onResistance": {
+                                    "nominal": 0.29,
+                                    "maximum": 0.5
+                                },
+                                "junctionTemperature": 25,
+                                "gateDriveVoltage": 5,
+                                "drainCurrent": 0.2
+                            },
+                            {
+                                "onResistance": {
+                                    "nominal": 0.29,
+                                    "maximum": 0.6
+                                },
+                                "junctionTemperature": 150,
+                                "gateDriveVoltage": 5,
+                                "drainCurrent": 0.2
+                            },
+                            {
+                                "onResistance": {
+                                    "nominal": 0.31,
+                                    "maximum": 0.5
+                                },
+                                "junctionTemperature": 25,
+                                "gateDriveVoltage": 3.5,
+                                "drainCurrent": 0.2
+                            },
+                            {
+                                "onResistance": {
+                                    "nominal": 0.31,
+                                    "maximum": 0.65
+                                },
+                                "junctionTemperature": 150,
+                                "gateDriveVoltage": 3.5,
+                                "drainCurrent": 0.2
+                            }
+                        ]
+                    }
+                },
+                "protections": [
+                    {
+                        "kind": "otp",
+                        "threshold": 175,
+                        "hysteresis": 10
+                    }
+                ],
+                "pins": [
+                    {
+                        "pin": "1",
+                        "name": "COFF",
+                        "function": "other"
+                    },
+                    {
+                        "pin": "2",
+                        "name": "VCC",
+                        "function": "vcc"
+                    },
+                    {
+                        "pin": "3",
+                        "name": "GND",
+                        "function": "ground"
+                    },
+                    {
+                        "pin": "4",
+                        "name": "BOOT",
+                        "function": "bootstrap"
+                    },
+                    {
+                        "pin": "5",
+                        "name": "SW",
+                        "function": "switchNode"
+                    },
+                    {
+                        "pin": "6",
+                        "name": "DRN",
+                        "function": "drain"
+                    },
+                    {
+                        "pin": "7",
+                        "name": "CSN",
+                        "function": "currentSenseNegative"
+                    },
+                    {
+                        "pin": "8",
+                        "name": "VIN",
+                        "function": "vin"
+                    },
+                    {
+                        "pin": "9",
+                        "name": "PWM",
+                        "function": "logicInput"
+                    },
+                    {
+                        "pin": "10",
+                        "name": "IADJ",
+                        "function": "other"
+                    }
+                ],
+                "thermal": {
+                    "operatingTemperature": {
+                        "minimum": -40,
+                        "maximum": 125
+                    },
+                    "maximumJunctionTemperature": 150,
+                    "thetaJA": 56.2,
+                    "thetaJC": 44.7
+                },
+                "mechanical": {
+                    "packageType": "HVSSOP-10",
+                    "assemblyType": "smt"
+                },
+                "compliance": {
+                    "moistureSensitivityLevel": "2"
+                },
+                "provenance": [
+                    {
+                        "source": "manufacturerDatasheet",
+                        "sourceName": "TI TPS92515x 2-A Buck LED Driver datasheet, SLUSBZ6A, August 2016",
+                        "sourceUrl": "https://www.ti.com/lit/ds/symlink/tps92515.pdf",
+                        "retrievedDate": "2026-12-04",
+                        "fields": [
+                            "part.partNumber",
+                            "function.intendedTopologies",
+                            "function.modulation",
+                            "electrical.supplyVoltage",
+                            "electrical.supplyVoltageAbsoluteMax",
+                            "electrical.quiescentCurrent",
+                            "electrical.minOnTime",
+                            "electrical.uvlo",
+                            "protections",
+                            "pins",
+                            "thermal.operatingTemperature",
+                            "thermal.maximumJunctionTemperature",
+                            "thermal.thetaJA",
+                            "thermal.thetaJC",
+                            "mechanical.packageType",
+                            "compliance.moistureSensitivityLevel"
+                        ],
+                        "verification": "partNamed",
+                        "verificationDate": "2026-12-04"
+                    },
+                    {
+                        "source": "manufacturerDatasheet",
+                        "sourceName": "TI TPS92515x 2-A Buck LED Driver datasheet, SLUSBZ6A, August 2016",
+                        "sourceUrl": "https://www.ti.com/lit/ds/symlink/tps92515.pdf",
+                        "retrievedDate": "2026-12-05",
+                        "fields": [
+                            "function.category",
+                            "electrical.ledDriver",
+                            "electrical.integratedPowerStage"
+                        ],
+                        "verification": "valuesReadFromSource",
+                        "verificationDate": "2026-12-05",
+                        "verificationMethod": "Title p.1 (2-A Buck LED Driver with Integrated N-channel FET, High-Side Current Sense, and Shunt FET PWM Dimming); section 7.5 p.5: V_CST at V_IADJ = V_CC 224/240/251 mV, A_ADJ 0.1 V/V for 0.1 <= V_IADJ <= 2.2 V, R_DS(on) at I_DRN-SW 200 mA by V_BOOT and T_J."
+                    }
+                ]
+            }
+        }
+    },
+    "outputs": []
+}

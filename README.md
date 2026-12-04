@@ -23,8 +23,9 @@ CTAS covers the whole control-IC space with **one** agnostic schema, discriminat
 | `isolatedAmplifier` | **deprecated** (0 rows; removal at the next major) — isolated amps / modulators (AMC1301, AMC1306) are AAS `differenceAmplifier` / `adc` with `electrical.isolation` |
 | `hotSwapController` / `eFuse` / `loadSwitch` | LM5066, TPS25940, TPS22918 |
 | `supervisor` | TPS3700, UCD9090, ADM1266 (sequencer / voltage-monitor / watchdog) |
+| `ledDriver` | TPS92515 (buck LED driver: regulated LED current, analog / PWM / shunt-FET dimming) |
 
-The trick that keeps the field count low without losing coverage: the parametric core (`function` + the common `electrical` scalars) is shared across every category, and the category-specific data lives in **optional, closed capability sub-objects** under `electrical` (`currentMode`, `gateDrive`, `uvlo[]`, `isolation`, `senseAmplifier`, `shuntReference`, `voltageReference`, `linearRegulator`, `hotSwap`, `syncRectifier`, `burstMode`, `brownOut`, `pfc`, `loadLine`, `synchronization`, `integratedPowerStage`). A TL431 carries `shuntReference` only; a UCC21520 carries `gateDrive` + `isolation` + `uvlo[]`; neither ever sees a field it cannot use.
+The trick that keeps the field count low without losing coverage: the parametric core (`function` + the common `electrical` scalars) is shared across every category, and the category-specific data lives in **optional, closed capability sub-objects** under `electrical` (`currentMode`, `gateDrive`, `uvlo[]`, `isolation`, `senseAmplifier`, `shuntReference`, `voltageReference`, `linearRegulator`, `hotSwap`, `syncRectifier`, `burstMode`, `brownOut`, `pfc`, `loadLine`, `synchronization`, `integratedPowerStage`, `ledDriver`). A TL431 carries `shuntReference` only; a UCC21520 carries `gateDrive` + `isolation` + `uvlo[]`; neither ever sees a field it cannot use.
 
 See [`docs/schema.md`](docs/schema.md) for the at-a-glance structure diagram and the full field-by-field reference.
 

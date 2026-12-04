@@ -54,6 +54,11 @@
             "else": {
                 "properties": { "behavioral": { "not": { "anyOf": [ { "required": [ "currentSense" ] }, { "required": [ "ramp" ] } ] } } }
             }
+        },
+        {
+            "description": "The electrical.ledDriver block exists only on a part whose function.category is ledDriver (2026-12-05).",
+            "if": { "required": [ "manufacturerInfo" ], "properties": { "manufacturerInfo": { "required": [ "datasheetInfo" ], "properties": { "datasheetInfo": { "required": [ "electrical" ], "properties": { "electrical": { "required": [ "ledDriver" ] } } } } } } },
+            "then": { "properties": { "manufacturerInfo": { "properties": { "datasheetInfo": { "required": [ "function" ], "properties": { "function": { "required": [ "category" ], "properties": { "category": { "const": "ledDriver" } } } } } } } } }
         }
     ],
     "$defs": {
@@ -740,6 +745,9 @@
                 },
                 "integratedPowerStage": {
                     "$ref": "#/$defs/integratedPowerStage"
+                },
+                "ledDriver": {
+                    "$ref": "#/$defs/ledDriver"
                 }
             }
         },
@@ -1495,7 +1503,7 @@
             }
         },
         "integratedPowerStage": {
-            "description": "Pointer to the integrated power FET(s) for GaN/Si power-stage ICs (driver + FET). CTAS owns only the driver/protection half; the FET physics (RDS(on), VDS, Coss, Qg, avalanche) live in SAS and are referenced, never duplicated.",
+            "description": "The integrated power FET(s) of a power-stage IC (driver + FET). CTAS owns only the driver/protection half; the FET physics (RDS(on), VDS, Coss, Qg, avalanche) live in SAS and are referenced, never duplicated. When no SAS record exists for a FET that exists only inside the controller, onResistancePoints carries its printed R_DS(on) and nothing else (Qg, Coss, VDS stay in SAS: a part that prints them gets a SAS record). semiconductorRef and onResistancePoints are mutually exclusive.",
             "type": "object",
             "additionalProperties": false,
             "properties": {
@@ -1507,6 +1515,83 @@
                     "description": "Number of integrated power switches (1 for a single GaN FET, 2 for a half-bridge stage).",
                     "type": "integer",
                     "minimum": 1
+                },
+                "onResistancePoints": {
+                    "description": "Printed on-resistance of the integrated FET when no SAS record exists for it: one row per printed condition (gate-drive voltage, junction temperature, drain current).",
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                            "onResistance": {
+                                "description": "Drain-source on-resistance R_DS(on), in ohms (typical in nominal, bound in maximum).",
+                                "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
+                            },
+                            "junctionTemperature": {
+                                "description": "Junction temperature of the row, in degrees Celsius.",
+                                "type": "number"
+                            },
+                            "gateDriveVoltage": {
+                                "description": "Gate-drive (bootstrap / VGS) voltage of the row, in V.",
+                                "type": "number"
+                            },
+                            "drainCurrent": {
+                                "description": "Drain current of the row, in A.",
+                                "type": "number"
+                            }
+                        },
+                        "required": [
+                            "onResistance"
+                        ]
+                    }
+                }
+            },
+            "not": {
+                "required": [
+                    "semiconductorRef",
+                    "onResistancePoints"
+                ]
+            }
+        },
+        "ledDriver": {
+            "description": "LED-driver characteristics (ledDriver category only): the part regulates a current delivered to a string of LEDs, with analog and/or PWM dimming.",
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "regulatedQuantity": {
+                    "description": "What the driver regulates. One value today; an enum so a constant-voltage / constant-power LED driver can be added without a type change.",
+                    "type": "string",
+                    "enum": [
+                        "outputCurrent"
+                    ]
+                },
+                "dimmingMethods": {
+                    "description": "Dimming methods the part supports: 'analog' = an adjust pin scales the regulated current; 'pwm' = a PWM input gates the current; 'shuntFet' = a FET across the LED string bypasses it (shunt-FET PWM dimming); 'none' = no dimming.",
+                    "type": "array",
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "analog",
+                            "pwm",
+                            "shuntFet",
+                            "none"
+                        ]
+                    }
+                },
+                "currentSenseThreshold": {
+                    "description": "Current-sense threshold voltage at the full-scale setting (e.g. TPS92515 V_CST = V_IN - V_CSN at V_IADJ = V_CC), in V.",
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
+                },
+                "analogDimmingGain": {
+                    "description": "Threshold change per volt on the analog adjust pin, in V/V (TPS92515 A_ADJ 0.1).",
+                    "type": "number"
+                },
+                "analogDimmingRange": {
+                    "description": "Analog adjust-pin voltage range over which analogDimmingGain applies, in V (minimum / maximum).",
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
                 }
             }
         },
