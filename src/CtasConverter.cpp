@@ -235,13 +235,42 @@ json sync_rect_vds(const std::string& name, double vH, double vL, double thr, do
     return leaf;
 }
 
-json lower_synchronous_rectifier(const json& b, const std::string& name) {
+[[noreturn]] void fail(CtasConversionReason reason, std::vector<std::string> missing,
+                       const std::string& message);
+std::string joined(const std::vector<std::string>& v);
+
+// The SR law the lowering realizes is the ONE-LEVEL form: a comparator at `threshold` with a
+// symmetric `hysteresis`. The two-level form (turnOnThreshold / turnOffThreshold) and the gate
+// timers (minimumOnTime / minimumOffTime), whether stated in the behavioral block or, on a
+// catalogue part, in electrical.syncRectifier (CTAS 2026-12-05), need two comparators + a latch +
+// one-shots that this emitter does not build yet: such a document is refused, typed, never
+// lowered as if it were the one-level law.
+json lower_synchronous_rectifier(const json& ctrl, const json& b, const std::string& name) {
+    static const char* const kTwoLevel[] = {"turnOnThreshold", "turnOffThreshold",
+                                            "minimumOnTime", "minimumOffTime"};
+    std::vector<std::string> unsupported;
+    for (const char* k : kTwoLevel)
+        if (b.contains(k)) unsupported.push_back(std::string("behavioral.") + k);
+    const json* ds = (ctrl.contains("manufacturerInfo") &&
+                      ctrl.at("manufacturerInfo").contains("datasheetInfo"))
+                         ? &ctrl.at("manufacturerInfo").at("datasheetInfo") : nullptr;
+    if (ds && ds->contains("electrical") && ds->at("electrical").contains("syncRectifier")) {
+        const json& sr = ds->at("electrical").at("syncRectifier");
+        for (const char* k : kTwoLevel)
+            if (sr.contains(k))
+                unsupported.push_back(std::string("manufacturerInfo.datasheetInfo.electrical.syncRectifier.") + k);
+    }
+    if (!unsupported.empty())
+        fail(CtasConversionReason::Unsupported, unsupported,
+             "synchronous rectifier '" + name + "' states the two-level law / gate timers (" +
+                 joined(unsupported) + "); only the one-level threshold + hysteresis law is "
+                 "lowered today");
     const std::string sensing = req_str(b, "sensing");
     const double vHigh = req_num(b, "driveHigh");
     const double vLow  = req_num(b, "driveLow");
-    // threshold: commutation point on the sensed signal; absent = 0 (sign crossing), matching
-    // the ideal-commutation semantics. hysteresis: schema documents "0 (or absent) is ideal".
-    const double thr   = b.value("threshold", 0.0);
+    // threshold: commutation point on the sensed signal. The schema documents no default for it,
+    // so an absent threshold throws. hysteresis: the schema documents "0 (or absent) is ideal".
+    const double thr   = req_num(b, "threshold");
     const double hyst  = b.value("hysteresis", 0.0);
     if (hyst < 0.0)
         throw std::runtime_error("ctas_to_cias: negative hysteresis");
@@ -1707,7 +1736,7 @@ static json lower_scheme(const json& peas, const std::string& name, const CtasCo
     auto sense = [&]() -> double {
         return currentSense ? part_form_internal_gain(ctrl, b) : req_num(b, "currentSenseGain");
     };
-    if (scheme == "synchronousRectifier")   return lower_synchronous_rectifier(b, name);
+    if (scheme == "synchronousRectifier")   return lower_synchronous_rectifier(ctrl, b, name);
     if (scheme == "voltageModePWM") {
         // Clock, then ramp: the order the behavioural lowering read switchingFrequency / rampAmplitude in.
         const double fsw = clock();

@@ -1,0 +1,57 @@
+{
+    "inputs": {
+        "designRequirements": {
+            "name": "VDS-sensing synchronous-rectifier controller for an LLC secondary",
+            "category": "syncRectifierController"
+        }
+    },
+    "controller": {
+        "manufacturerInfo": {
+            "name": "Texas Instruments",
+            "reference": "UCC24612-2",
+            "status": "production",
+            "datasheetUrl": "https://www.ti.com/lit/ds/symlink/ucc24612.pdf",
+            "datasheetInfo": {
+                "part": {
+                    "deviceType": "controller",
+                    "partNumber": "UCC24612-2",
+                    "series": "UCC24612",
+                    "case": "SOT-23-5"
+                },
+                "function": {
+                    "category": "syncRectifierController",
+                    "intendedTopologies": [ "flybackConverter", "llcResonantConverter" ]
+                },
+                "electrical": {
+                    "syncRectifier": {
+                        "turnOnThreshold": { "minimum": -0.3, "nominal": -0.24, "maximum": -0.175 },
+                        "turnOffThreshold": { "minimum": -0.02, "nominal": -0.009, "maximum": -0.002 },
+                        "rearmThreshold": { "minimum": 0.4, "nominal": 0.5, "maximum": 0.6 },
+                        "minimumOnTime": { "minimum": 3.5e-07, "nominal": 5.4e-07, "maximum": 6.7e-07 },
+                        "minimumOffTime": { "minimum": 1.6e-07, "nominal": 3.6e-07, "maximum": 5.45e-07 },
+                        "maximumOffBlankingTime": { "minimum": 2.65e-06, "nominal": 3.68e-06, "maximum": 4.65e-06 },
+                        "turnOnDelay": { "minimum": 1.2e-07, "nominal": 1.7e-07, "maximum": 2.25e-07 },
+                        "turnOffDelay": { "nominal": 1.6e-08, "maximum": 3.5e-08 }
+                    }
+                },
+                "pins": [
+                    { "pin": "1", "name": "VG", "function": "syncRectifierGate" },
+                    { "pin": "2", "name": "VS", "function": "vSense" },
+                    { "pin": "3", "name": "REG", "function": "other" },
+                    { "pin": "4", "name": "VDD", "function": "vdd" },
+                    { "pin": "5", "name": "VD", "function": "other" }
+                ],
+                "provenance": [
+                    {
+                        "source": "manufacturerDatasheet",
+                        "sourceName": "TI UCC24612 High Frequency Synchronous Rectifier Controller datasheet, SLUSCM5A, February 2018",
+                        "sourceUrl": "https://www.ti.com/lit/ds/symlink/ucc24612.pdf",
+                        "retrievedDate": "2026-12-05",
+                        "fields": [ "electrical.syncRectifier", "pins" ]
+                    }
+                ]
+            }
+        }
+    },
+    "outputs": []
+}

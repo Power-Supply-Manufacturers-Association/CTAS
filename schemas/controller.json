@@ -59,6 +59,19 @@
             "description": "The electrical.ledDriver block exists only on a part whose function.category is ledDriver (2026-12-05).",
             "if": { "required": [ "manufacturerInfo" ], "properties": { "manufacturerInfo": { "required": [ "datasheetInfo" ], "properties": { "datasheetInfo": { "required": [ "electrical" ], "properties": { "electrical": { "required": [ "ledDriver" ] } } } } } } },
             "then": { "properties": { "manufacturerInfo": { "properties": { "datasheetInfo": { "required": [ "function" ], "properties": { "function": { "required": [ "category" ], "properties": { "category": { "const": "ledDriver" } } } } } } } } }
+        },
+        {
+            "description": "A catalogue part whose electrical.syncRectifier states turnOnThreshold, turnOffThreshold, minimumOnTime or minimumOffTime may not repeat that value in its behavioral block: the lowering reads it from electrical (2026-12-05).",
+            "allOf": [
+                { "if": { "required": [ "manufacturerInfo" ], "properties": { "manufacturerInfo": { "required": [ "datasheetInfo" ], "properties": { "datasheetInfo": { "required": [ "electrical" ], "properties": { "electrical": { "required": [ "syncRectifier" ], "properties": { "syncRectifier": { "required": [ "turnOnThreshold" ] } } } } } } } } },
+                  "then": { "properties": { "behavioral": { "not": { "required": [ "turnOnThreshold" ] } } } } },
+                { "if": { "required": [ "manufacturerInfo" ], "properties": { "manufacturerInfo": { "required": [ "datasheetInfo" ], "properties": { "datasheetInfo": { "required": [ "electrical" ], "properties": { "electrical": { "required": [ "syncRectifier" ], "properties": { "syncRectifier": { "required": [ "turnOffThreshold" ] } } } } } } } } },
+                  "then": { "properties": { "behavioral": { "not": { "required": [ "turnOffThreshold" ] } } } } },
+                { "if": { "required": [ "manufacturerInfo" ], "properties": { "manufacturerInfo": { "required": [ "datasheetInfo" ], "properties": { "datasheetInfo": { "required": [ "electrical" ], "properties": { "electrical": { "required": [ "syncRectifier" ], "properties": { "syncRectifier": { "required": [ "minimumOnTime" ] } } } } } } } } },
+                  "then": { "properties": { "behavioral": { "not": { "required": [ "minimumOnTime" ] } } } } },
+                { "if": { "required": [ "manufacturerInfo" ], "properties": { "manufacturerInfo": { "required": [ "datasheetInfo" ], "properties": { "datasheetInfo": { "required": [ "electrical" ], "properties": { "electrical": { "required": [ "syncRectifier" ], "properties": { "syncRectifier": { "required": [ "minimumOffTime" ] } } } } } } } } },
+                  "then": { "properties": { "behavioral": { "not": { "required": [ "minimumOffTime" ] } } } } }
+            ]
         }
     ],
     "$defs": {
@@ -67,7 +80,7 @@
             "description": "Simulator-agnostic IDEAL behavioural model of the controller's CONTROL LAW, for circuit simulation — distinct from the datasheet `electrical` capability sub-objects (which describe a resolved real part). Present on an otherwise part-less document to describe an ideal control block that a simulator backend realises from behavioral atoms (AAS comparator/multiplier + TDAS oscillator/timer/latch, per PEAS-RFC 0001). A complete oneOf keyed by controlScheme: each scheme pins its discriminator with const and carries exactly the parameters its ctas_to_cias lowering consumes.",
             "oneOf": [
                 {
-                    "description": "Synchronous-rectifier commutation: comparator on the sensed signal drives the SR gates.",
+                    "description": "Synchronous-rectifier commutation: comparator on the sensed signal drives the SR gates. Either the one-level form (threshold + symmetric hysteresis) or the two-level form (turnOnThreshold + turnOffThreshold), never both; minimumOnTime / minimumOffTime time the gate in either form.",
                     "type": "object",
                     "additionalProperties": false,
                     "properties": {
@@ -87,7 +100,7 @@
                             "enum": [ "fullBridge", "halfBridge", "centerTapped" ]
                         },
                         "hysteresis": {
-                            "description": "Comparator hysteresis half-width on the sensed signal, in V. 0 (or absent) is an ideal zero-hysteresis commutation.",
+                            "description": "Comparator hysteresis half-width on the sensed signal, in V. 0 (or absent) is an ideal zero-hysteresis commutation. One-level form only.",
                             "type": "number",
                             "minimum": 0
                         },
@@ -100,11 +113,32 @@
                             "type": "number"
                         },
                         "threshold": {
-                            "description": "Commutation threshold on the sensed signal, in V.",
+                            "description": "Commutation threshold on the sensed signal, in V. One-level form only.",
                             "type": "number"
+                        },
+                        "turnOnThreshold": {
+                            "description": "Two-level form: the gate turns on when the sensed signal falls below this level, in V (a VDS-sensing SR: the body-diode level, e.g. -0.24 V). Stated together with turnOffThreshold, never with threshold / hysteresis.",
+                            "type": "number"
+                        },
+                        "turnOffThreshold": {
+                            "description": "Two-level form: the gate turns off when the sensed signal rises through this level, in V (a VDS-sensing SR: just below zero, e.g. -0.009 V, before the current reverses). Stated together with turnOnThreshold, never with threshold / hysteresis.",
+                            "type": "number"
+                        },
+                        "minimumOnTime": {
+                            "description": "Once on, the gate stays on for at least this long whatever the sensed signal does, in s. Absent = no minimum on-time.",
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                        },
+                        "minimumOffTime": {
+                            "description": "Once off, the gate stays off for at least this long, in s. Absent = no minimum off-time.",
+                            "type": "number",
+                            "exclusiveMinimum": 0
                         }
                     },
-                    "required": [ "controlScheme" ]
+                    "required": [ "controlScheme" ],
+                    "dependentRequired": { "turnOnThreshold": [ "turnOffThreshold" ], "turnOffThreshold": [ "turnOnThreshold" ] },
+                    "if": { "required": [ "turnOnThreshold" ] },
+                    "then": { "not": { "anyOf": [ { "required": [ "threshold" ] }, { "required": [ "hysteresis" ] } ] } }
                 },
                 {
                     "description": "Voltage-mode PWM: error amplifier vs a fixed-frequency sawtooth ramp (TDAS oscillator) into a comparator that drives the gate.",
@@ -1379,8 +1413,32 @@
                     "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
                 },
                 "turnOffThreshold": {
-                    "description": "VDS turn-off threshold, in volts (near 0, slightly negative).",
-                    "type": "number"
+                    "description": "VDS turn-off threshold, in volts (near 0, slightly negative; UCC24612 V_THVGOFF -20 / -9 / -2 mV at 25 C). As printed: typical in nominal, bounds in minimum / maximum.",
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
+                },
+                "rearmThreshold": {
+                    "description": "VDS re-arming threshold, in volts: after a turn-off the gate may not turn on again until VDS has risen above it (UCC24612 V_THARM 0.4 / 0.5 / 0.6 V).",
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
+                },
+                "minimumOnTime": {
+                    "description": "Minimum SR conduction time, in s: once on, the gate stays on for at least this long whatever VDS does (UCC24612-1 t_ON(min) 245 / 375 / 475 ns).",
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
+                },
+                "minimumOffTime": {
+                    "description": "Absolute minimum SR off-time, in s: once off, the gate stays off for at least this long (UCC24612-1 t_OFF_ABSMIN 200 / 400 / 595 ns).",
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
+                },
+                "maximumOffBlankingTime": {
+                    "description": "Maximum SR off-blanking time, in s (UCC24612 t_OFF_MAX 2.65 / 3.68 / 4.65 us).",
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
+                },
+                "turnOnDelay": {
+                    "description": "Gate turn-on propagation delay, VDS crossing the turn-on threshold to the gate rising, in s (UCC24612-1 t_dVGON 40 / 80 / 120 ns).",
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
+                },
+                "turnOffDelay": {
+                    "description": "Gate turn-off propagation delay, VDS crossing the turn-off threshold to the gate falling, in s (UCC24612 t_dVGOFF typ 16, max 35 ns).",
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
                 },
                 "proportionalGateDrive": {
                     "description": "True if the SR gate drive is proportional to conduction.",

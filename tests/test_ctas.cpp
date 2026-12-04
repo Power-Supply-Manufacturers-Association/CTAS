@@ -87,6 +87,56 @@ TEST_CASE("missing drive rails / sensing / controlScheme throw — no magic defa
     }
 }
 
+TEST_CASE("an absent SR threshold throws — the schema documents no default for it", "[ctas][sr]") {
+    json b = full_behavioral();
+    b.erase("threshold");
+    CHECK_THROWS_WITH(lower(b, "SRt"), ContainsSubstring("threshold"));
+}
+
+TEST_CASE("the two-level SR law / gate timers refuse with a typed Unsupported, never the one-level law",
+          "[ctas][sr]") {
+    // Behavioral two-level form (schema 2026-12-05). Values are test inputs.
+    json b = full_behavioral();
+    b.erase("threshold");
+    b.erase("hysteresis");
+    b["turnOnThreshold"] = -0.24;
+    b["turnOffThreshold"] = -0.009;
+    b["minimumOnTime"] = 375e-9;
+    try {
+        lower(b, "SR2L");
+        FAIL("a two-level SR document was lowered");
+    } catch (const CTAS::CtasConversionError& e) {
+        CHECK(e.reason() == CTAS::CtasConversionReason::Unsupported);
+        CHECK(e.missing() == std::vector<std::string>{"behavioral.turnOnThreshold",
+                                                      "behavioral.turnOffThreshold",
+                                                      "behavioral.minimumOnTime"});
+    }
+    // A timer alone on the one-level form is refused too.
+    json t = full_behavioral();
+    t["minimumOffTime"] = 400e-9;
+    try {
+        lower(t, "SRmo");
+        FAIL("an SR document with minimumOffTime was lowered");
+    } catch (const CTAS::CtasConversionError& e) {
+        CHECK(e.reason() == CTAS::CtasConversionReason::Unsupported);
+        CHECK(e.missing() == std::vector<std::string>{"behavioral.minimumOffTime"});
+    }
+    // A catalogue part stating the law in electrical.syncRectifier (rule C keeps it out of
+    // behavioral): the one-level behavioral block must not silently replace it.
+    json doc = ctrl_doc(full_behavioral());
+    doc["controller"]["manufacturerInfo"]["datasheetInfo"]["electrical"]["syncRectifier"] =
+        {{"turnOnThreshold", {{"nominal", -0.24}}}, {"turnOffThreshold", {{"nominal", -0.009}}}};
+    try {
+        CTAS::ctas_to_cias(doc, fid(), "SRp");
+        FAIL("a part stating the two-level SR law was lowered as the one-level law");
+    } catch (const CTAS::CtasConversionError& e) {
+        CHECK(e.reason() == CTAS::CtasConversionReason::Unsupported);
+        CHECK(e.missing() == std::vector<std::string>{
+                                 "manufacturerInfo.datasheetInfo.electrical.syncRectifier.turnOnThreshold",
+                                 "manufacturerInfo.datasheetInfo.electrical.syncRectifier.turnOffThreshold"});
+    }
+}
+
 TEST_CASE("negative hysteresis throws", "[ctas]") {
     json b = full_behavioral();
     b["hysteresis"] = -0.001;

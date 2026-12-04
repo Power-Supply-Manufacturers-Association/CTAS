@@ -377,6 +377,42 @@ def main():
         ("shuntReference", False, {"dynamicImpedance": 0.2}),
         ("shuntReference", False, {"dynamicImpedance": {"typical": 0.2}}),
     ]
+    # 2026-12-05 (Alf): SR two-level law + timers. Part side: dimensionWithTolerance fields;
+    # behavioural side: one-level (threshold/hysteresis) XOR two-level (turnOn/turnOffThreshold).
+    srp = {"turnOnThreshold": {"minimum": -0.3, "nominal": -0.24, "maximum": -0.175},
+           "turnOffThreshold": {"minimum": -0.02, "nominal": -0.009, "maximum": -0.002},
+           "rearmThreshold": {"minimum": 0.4, "nominal": 0.5, "maximum": 0.6},
+           "minimumOnTime": {"minimum": 245e-9, "nominal": 375e-9, "maximum": 475e-9},
+           "minimumOffTime": {"minimum": 200e-9, "nominal": 400e-9, "maximum": 595e-9},
+           "maximumOffBlankingTime": {"minimum": 2.65e-6, "nominal": 3.68e-6, "maximum": 4.65e-6},
+           "turnOnDelay": {"minimum": 40e-9, "nominal": 80e-9, "maximum": 120e-9},
+           "turnOffDelay": {"nominal": 16e-9, "maximum": 35e-9}}
+    sr1 = {"controlScheme": "synchronousRectifier", "sensing": "drainSource", "threshold": 0.0, "hysteresis": 0.005}
+    sr2 = {"controlScheme": "synchronousRectifier", "sensing": "drainSource",
+           "turnOnThreshold": -0.24, "turnOffThreshold": -0.009, "minimumOnTime": 375e-9, "minimumOffTime": 400e-9}
+    B = "behavioral"
+    sr_part = json.loads(json.dumps(part))
+    sr_part["manufacturerInfo"]["datasheetInfo"]["electrical"]["syncRectifier"] = srp
+    sr_ton = json.loads(json.dumps(part))
+    sr_ton["manufacturerInfo"]["datasheetInfo"]["electrical"]["syncRectifier"] = {"minimumOnTime": srp["minimumOnTime"]}
+    sr2_no_timers = {k: v for k, v in sr2.items() if k not in ("minimumOnTime", "minimumOffTime")}
+    cases += [
+        ("syncRectifier", True,  srp),
+        ("syncRectifier", False, {**srp, "turnOffThreshold": -0.009}),     # bare number: type changed
+        ("syncRectifier", False, {**srp, "minimumOnTime": 375e-9}),
+        (B, True,  sr1),
+        (B, True,  sr2),
+        (B, True,  {**sr1, "minimumOnTime": 375e-9}),                       # timers allowed with the one-level form
+        (B, False, {**sr2, "threshold": 0.0}),                              # both forms at once
+        (B, False, {**sr2, "hysteresis": 0.005}),
+        (B, False, {k: v for k, v in sr2.items() if k != "turnOffThreshold"}),   # turnOn without turnOff
+        (B, False, {k: v for k, v in sr2.items() if k != "turnOnThreshold"}),    # turnOff without turnOn
+        (B, False, {**sr2, "minimumOnTime": 0}),
+        ("@root", True,  {**sr_part, B: {"controlScheme": "synchronousRectifier", "sensing": "drainSource"}}),
+        ("@root", False, {**sr_part, B: sr2}),                              # part states them; behavioral repeats
+        ("@root", True,  {**sr_ton, B: {**sr2_no_timers, "minimumOffTime": 400e-9}}),  # only minimumOnTime stated
+        ("@root", False, {**sr_ton, B: {**sr2_no_timers, "minimumOnTime": 375e-9}}),
+    ]
     for name, ok, inst in cases:
         ref = "https://psma.com/ctas/controller.json" if name == "@root" else C + name
         v = Draft202012Validator({"$ref": ref}, registry=registry)
