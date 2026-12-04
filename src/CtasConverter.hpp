@@ -10,8 +10,12 @@
 // Supported controlScheme values and brick interfaces:
 //   - synchronousRectifier : AAS comparators commutate the SR gates. Two sensing modes:
 //       "current"     — two comparators on the tank-current sign; ports senseP/senseM/gA/gB.
+//                       Two-level form (turnOnThreshold/turnOffThreshold, optional minimumOnTime/
+//                       minimumOffTime): per diagonal a turn-on and a turn-off comparator, a TDAS
+//                       set/reset latch, a minimum-on one-shot masking reset, a re-arm flag and a
+//                       minimum-off one-shot masking set (see lower_sync_rect_two_level).
 //       "drainSource" — four comparators, per-switch body-diode emulation; ports
-//                       nodeC/nodeD/vSense/gSense + gE/gF/gG/gH.
+//                       nodeC/nodeD/vSense/gSense + gE/gF/gG/gH. One-level form only.
 //   - voltageModePWM       : TDAS sawtooth ramp + AAS comparator; ports errP/errM/gate.
 //                            maximumDutyCycle -> controlled min() clamp on the error.
 //                            Part form with ramp inputFeedForward: + ports rampInP/rampInM (input pin,
@@ -114,7 +118,9 @@ enum class CtasConversionReason {
                              // documents no default for (e.g. driveHigh / driveLow); missing() names it
     MissingSimulationSetting,  // the lowering needs a setting of the simulation that will run the leaf (the
                                // solver's voltage tolerance, CtasContext::solverVoltageTolerance) and none is given
-    InvalidSimulationSetting   // a simulation setting in the context cannot be realized (e.g. a tolerance <= 0)
+    InvalidSimulationSetting,  // a simulation setting in the context cannot be realized (e.g. a tolerance <= 0)
+    InvalidBehavioralValue     // a stated behavioral value cannot be realized (e.g. an SR minimumOnTime <= 0);
+                               // missing() names the fields
 };
 
 class CtasConversionError : public std::runtime_error {

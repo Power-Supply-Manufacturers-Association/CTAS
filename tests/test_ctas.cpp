@@ -93,18 +93,19 @@ TEST_CASE("an absent SR threshold throws — the schema documents no default for
     CHECK_THROWS_WITH(lower(b, "SRt"), ContainsSubstring("threshold"));
 }
 
-TEST_CASE("the two-level SR law / gate timers refuse with a typed Unsupported, never the one-level law",
+TEST_CASE("the SR laws this lowering does not realize refuse with a typed Unsupported, never the one-level law",
           "[ctas][sr]") {
-    // Behavioral two-level form (schema 2026-12-05). Values are test inputs.
+    // Two-level form with sensing drainSource (schema 2026-12-05). Values are test inputs.
     json b = full_behavioral();
     b.erase("threshold");
     b.erase("hysteresis");
+    b["sensing"] = "drainSource";
     b["turnOnThreshold"] = -0.24;
     b["turnOffThreshold"] = -0.009;
     b["minimumOnTime"] = 375e-9;
     try {
         lower(b, "SR2L");
-        FAIL("a two-level SR document was lowered");
+        FAIL("a two-level drainSource SR document was lowered");
     } catch (const CTAS::CtasConversionError& e) {
         CHECK(e.reason() == CTAS::CtasConversionReason::Unsupported);
         CHECK(e.missing() == std::vector<std::string>{"behavioral.turnOnThreshold",
@@ -134,6 +135,63 @@ TEST_CASE("the two-level SR law / gate timers refuse with a typed Unsupported, n
         CHECK(e.missing() == std::vector<std::string>{
                                  "manufacturerInfo.datasheetInfo.electrical.syncRectifier.turnOnThreshold",
                                  "manufacturerInfo.datasheetInfo.electrical.syncRectifier.turnOffThreshold"});
+    }
+}
+
+namespace {
+json two_level(bool minOn, bool minOff) {
+    json b = full_behavioral();
+    b.erase("threshold");
+    b.erase("hysteresis");
+    b["turnOnThreshold"] = -1e-4;     // test inputs, on the drain-source-like sensed signal [V]
+    b["turnOffThreshold"] = -0.009;
+    if (minOn) b["minimumOnTime"] = 540e-9;
+    if (minOff) b["minimumOffTime"] = 360e-9;
+    return b;
+}
+int count_kind(const json& leaf, const char* family, const char* kind) {
+    int n = 0;
+    for (const auto& c : leaf.at("components")) {
+        const json& d = c.at("data");
+        if (d.contains(family) && d.at(family).contains(kind)) ++n;
+    }
+    return n;
+}
+} // namespace
+
+TEST_CASE("the two-level current-sensed SR law lowers to comparators, latches and one-shots per diagonal",
+          "[ctas][sr][sr-two-level]") {
+    const json leaf = lower(two_level(true, true), "SR2");
+    CHECK(leaf.at("ports").size() == 4);                     // senseP / senseM / gA / gB, as the one-level form
+    CHECK(count_kind(leaf, "analog", "comparator") == 4);    // On + Off per diagonal
+    CHECK(count_kind(leaf, "timeBase", "latch") == 4);       // gate G + arm flag F per diagonal
+    CHECK(count_kind(leaf, "timeBase", "timer") == 4);       // tON(min) + off-blanking per diagonal
+    const std::string net = emit_checked(leaf);
+    // Turn-on of A: v(senseP, senseM) > 1e-4 (the signal of A, v(senseM, senseP), below -1e-4); turn-off of A:
+    // v(senseM, senseP) > -0.009.
+    CHECK_THAT(net, ContainsSubstring("senseP senseM CMP_OnA"));
+    CHECK_THAT(net, ContainsSubstring("CMP_OnA SW(Vt=0.0001"));
+    CHECK_THAT(net, ContainsSubstring("senseM senseP CMP_OffA"));
+    CHECK_THAT(net, ContainsSubstring("CMP_OffA SW(Vt=-0.009"));
+    CHECK_THAT(net, ContainsSubstring("senseM senseP CMP_OnB"));
+    CHECK_THAT(net, ContainsSubstring("5.4e-07"));
+    CHECK_THAT(net, ContainsSubstring("3.6e-07"));
+    // Without timers: no one-shot at all.
+    const json bare = lower(two_level(false, false), "SR2b");
+    CHECK(count_kind(bare, "timeBase", "timer") == 0);
+    CHECK(count_kind(bare, "timeBase", "latch") == 4);
+    emit_checked(bare);
+}
+
+TEST_CASE("a two-level SR law with a non-positive timer is refused, typed", "[ctas][sr]") {
+    json b = two_level(true, true);
+    b["minimumOnTime"] = 0.0;
+    try {
+        lower(b, "SRbad");
+        FAIL("an SR law with minimumOnTime 0 was lowered");
+    } catch (const CTAS::CtasConversionError& e) {
+        CHECK(e.reason() == CTAS::CtasConversionReason::InvalidBehavioralValue);
+        CHECK(e.missing() == std::vector<std::string>{"behavioral.minimumOnTime"});
     }
 }
 

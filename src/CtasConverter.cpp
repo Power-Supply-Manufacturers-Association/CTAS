@@ -239,18 +239,126 @@ json sync_rect_vds(const std::string& name, double vH, double vL, double thr, do
                        const std::string& message);
 std::string joined(const std::vector<std::string>& v);
 
-// The SR law the lowering realizes is the ONE-LEVEL form: a comparator at `threshold` with a
-// symmetric `hysteresis`. The two-level form (turnOnThreshold / turnOffThreshold) and the gate
-// timers (minimumOnTime / minimumOffTime), whether stated in the behavioral block or, on a
-// catalogue part, in electrical.syncRectifier (CTAS 2026-12-05), need two comparators + a latch +
-// one-shots that this emitter does not build yet: such a document is refused, typed, never
-// lowered as if it were the one-level law.
+// Two-level SR law, current sensing (CTAS a6c6deb behavioral form; UCC24612 SLUSCM5A pp. 6-7 and 7.3.3 is the
+// worked example). Each diagonal X has its own law on a drain-source-like signal: for sensing "current" the
+// sensed signal of diagonal A is v(senseM, senseP) and of diagonal B v(senseP, senseM), so it is NEGATIVE while
+// that diagonal carries forward current, as a conducting SR's VDS is. The levels read on that signal:
+//   turn-on   : the gate turns on when the signal falls below turnOnThreshold          (comparator OnX)
+//   turn-off  : the gate turns off when the signal rises through turnOffThreshold      (comparator OffX)
+//   tON(min)  : a one-shot (TonX, minimumOnTime) fired by the gate's rising edge masks the reset: the gate stays on
+//               for at least minimumOnTime whatever the signal does (turn-on ringing cannot turn it off).
+//   re-arm    : after a turn-off the gate may turn on again only once the controller is re-armed. UCC24612 7.3.3.3:
+//               "armed ... only after TOFFBLANK expires; the TOFFBLANK timer only starts after VD rises 500 mV above
+//               VS", i.e. after the switch has STOPPED conducting. The behavioral form states no re-arm level, so the
+//               lowering takes "stopped conducting" from the law's own turn-on comparator: the off-blanking one-shot
+//               (ToffX, minimumOffTime) fires when the gate is off AND OnX has released (the signal is back above
+//               turnOnThreshold) AND the controller is not armed yet; the arm flag FX (a reset-dominant latch) is set
+//               by that one-shot and cleared by the gate turning on; set is masked while ToffX runs. No minimumOffTime
+//               -> the arm flag is set directly by that condition (no blanking).
+//   set       : OnX AND FX AND NOT ToffX, into a SET-dominant latch GX (a turn-on below the turn-off level must win
+//               for tON(min) to mean anything: the minimum-on one-shot fires only once the gate is up).
+//   reset     : OffX AND NOT TonX.
+// All internal logic is 0/1; the gate ports are driveLow + (driveHigh - driveLow) * GX.
+// Only sensing "current" is realized: the drainSource leaf has four per-switch comparators, and a two-level law for
+// it is refused (Unsupported) until it is built. The levels are stated on the sensed signal; mapping a part's VDS
+// levels onto a current-sense signal needs the circuit (sense resistance, R_DS(on), body diode), which the caller
+// does (it is not done here).
+json lower_sync_rect_two_level(const json& b, const std::string& name) {
+    const double vHigh = req_num(b, "driveHigh");
+    const double vLow  = req_num(b, "driveLow");
+    const double on    = req_num(b, "turnOnThreshold");
+    const double off   = req_num(b, "turnOffThreshold");
+    const std::optional<double> minOn  = opt_num(b, "minimumOnTime");
+    const std::optional<double> minOff = opt_num(b, "minimumOffTime");
+    // No order is imposed on the two levels: on a VDS the turn-on level lies below the turn-off level (UCC24612
+    // -240 mV / -9 mV), but on a current-sense signal it maps ABOVE it (the turn-on level is a body-diode voltage, a
+    // near-zero current; the turn-off level is i * R_DS(on), a finite current). The latch and re-arm logic below hold
+    // for either order.
+    if (minOn && !(*minOn > 0.0))
+        fail(CtasConversionReason::InvalidBehavioralValue, {"behavioral.minimumOnTime"},
+             "synchronous rectifier '" + name + "': minimumOnTime must be > 0");
+    if (minOff && !(*minOff > 0.0))
+        fail(CtasConversionReason::InvalidBehavioralValue, {"behavioral.minimumOffTime"},
+             "synchronous rectifier '" + name + "': minimumOffTime must be > 0");
+
+    json leaf; leaf["name"] = name;
+    leaf["ports"] = json::array({port("senseP"), port("senseM"), port("gA"), port("gB")});
+    json comps = json::array();
+    json conns = json::array();
+    json senseP = json::array({P("senseP")});
+    json senseM = json::array({P("senseM")});
+    json gnd = json::array();
+    for (const char x : {'A', 'B'}) {
+        const std::string X(1, x);
+        auto nm = [&](const char* base) { return std::string(base) + X; };
+        // Signal of this diagonal: A reads v(senseM, senseP), B reads v(senseP, senseM).
+        json& sigHi = (x == 'A') ? senseM : senseP;   // the node the drain-source-like signal is measured AT
+        json& sigLo = (x == 'A') ? senseP : senseM;   // ... and FROM
+        // OnX: high while signal < on  <=>  v(sigLo, sigHi) > -on.
+        comps.push_back(comp(nm("On").c_str(),  comparator_atom(1.0, 0.0, -on)));
+        sigLo.push_back(json{{"component", nm("On")}, {"pin", "inPlus"}});
+        sigHi.push_back(json{{"component", nm("On")}, {"pin", "inMinus"}});
+        // OffX: high while signal > off.
+        comps.push_back(comp(nm("Off").c_str(), comparator_atom(1.0, 0.0, off)));
+        sigHi.push_back(json{{"component", nm("Off")}, {"pin", "inPlus"}});
+        sigLo.push_back(json{{"component", nm("Off")}, {"pin", "inMinus"}});
+        comps.push_back(comp(nm("G").c_str(),   latch_atom(0.5, 0.5, 1.0, 0.0, "set")));
+        comps.push_back(comp(nm("F").c_str(),   latch_atom(0.5, 0.5, 1.0, 0.0, "reset")));
+        comps.push_back(comp(nm("Drv").c_str(), controlled_v_atom(
+            "(" + num(vLow) + ")+(" + num(vHigh - vLow) + ")*v(q,ref)")));
+        comps.push_back(comp(nm("SetL").c_str(), controlled_v_atom(
+            minOff ? "v(on,ref)*v(f,ref)*(1-v(blk,ref))" : "v(on,ref)*v(f,ref)")));
+        comps.push_back(comp(nm("RstL").c_str(), controlled_v_atom(
+            minOn ? "v(off,ref)*(1-v(mon,ref))" : "v(off,ref)")));
+        comps.push_back(comp(nm("ArmL").c_str(), controlled_v_atom("(1-v(q,ref))*(1-v(on,ref))*(1-v(f,ref))")));
+        auto c = [&](const char* base, const char* pin) { return json{{"component", nm(base)}, {"pin", pin}}; };
+        auto net = [&](const char* base, std::vector<json> eps) { return json{{"name", nm(base)}, {"endpoints", eps}}; };
+        json qEps = {c("G", "outPlus"), c("Drv", "q"), c("ArmL", "q"), c("F", "resetPlus")};
+        if (minOn) {
+            comps.push_back(comp(nm("Ton").c_str(), monostable_atom(1.0, 0.0, 0.5, "risingEdge", *minOn)));
+            qEps.push_back(c("Ton", "trgPlus"));
+            conns.push_back(net("mon", {c("Ton", "outPlus"), c("RstL", "mon")}));
+            gnd.push_back(c("Ton", "trgMinus")); gnd.push_back(c("Ton", "outMinus"));
+        }
+        conns.push_back(net("q", qEps));
+        conns.push_back(net("on",  {c("On", "out"), c("SetL", "on"), c("ArmL", "on")}));
+        conns.push_back(net("off", {c("Off", "out"), c("RstL", "off")}));
+        conns.push_back(net("set", {c("SetL", "out"), c("G", "setPlus")}));
+        conns.push_back(net("rst", {c("RstL", "out"), c("G", "resetPlus")}));
+        conns.push_back(net("f",   {c("F", "outPlus"), c("SetL", "f"), c("ArmL", "f")}));
+        if (minOff) {
+            comps.push_back(comp(nm("Toff").c_str(), monostable_atom(1.0, 0.0, 0.5, "risingEdge", *minOff)));
+            conns.push_back(net("arm", {c("ArmL", "out"), c("Toff", "trgPlus")}));
+            conns.push_back(net("blk", {c("Toff", "outPlus"), c("F", "setPlus"), c("SetL", "blk")}));
+            gnd.push_back(c("Toff", "trgMinus")); gnd.push_back(c("Toff", "outMinus"));
+        } else {
+            conns.push_back(net("arm", {c("ArmL", "out"), c("F", "setPlus")}));
+        }
+        conns.push_back(json{{"name", std::string("g") + X},
+                             {"endpoints", {c("Drv", "out"), P(x == 'A' ? "gA" : "gB")}}});
+        for (const char* l : {"G", "F"}) {
+            gnd.push_back(c(l, "setMinus")); gnd.push_back(c(l, "resetMinus")); gnd.push_back(c(l, "outMinus"));
+        }
+        for (const char* l : {"Drv", "SetL", "RstL", "ArmL"}) gnd.push_back(c(l, "ref"));
+    }
+    conns.push_back(cn("senseP", senseP));
+    conns.push_back(cn("senseM", senseM));
+    conns.push_back(json{{"name", "0"}, {"endpoints", gnd}});
+    leaf["components"] = comps;
+    leaf["connections"] = conns;
+    return leaf;
+}
+
+// The SR law: the ONE-LEVEL form (a comparator at `threshold` with a symmetric `hysteresis`, either sensing) or the
+// TWO-LEVEL form (turnOnThreshold / turnOffThreshold with optional minimumOnTime / minimumOffTime, sensing
+// "current" only; lower_sync_rect_two_level). Still refused, typed (Unsupported, paths in missing()), never lowered
+// as another law: the gate timers on the one-level form, the two-level form with sensing "drainSource", and a
+// catalogue part stating the law in electrical.syncRectifier (its levels are VDS levels; mapping them onto the sensed
+// signal needs the circuit, which this lowering does not have).
 json lower_synchronous_rectifier(const json& ctrl, const json& b, const std::string& name) {
     static const char* const kTwoLevel[] = {"turnOnThreshold", "turnOffThreshold",
                                             "minimumOnTime", "minimumOffTime"};
     std::vector<std::string> unsupported;
-    for (const char* k : kTwoLevel)
-        if (b.contains(k)) unsupported.push_back(std::string("behavioral.") + k);
     const json* ds = (ctrl.contains("manufacturerInfo") &&
                       ctrl.at("manufacturerInfo").contains("datasheetInfo"))
                          ? &ctrl.at("manufacturerInfo").at("datasheetInfo") : nullptr;
@@ -260,12 +368,20 @@ json lower_synchronous_rectifier(const json& ctrl, const json& b, const std::str
             if (sr.contains(k))
                 unsupported.push_back(std::string("manufacturerInfo.datasheetInfo.electrical.syncRectifier.") + k);
     }
+    const bool twoLevel = b.contains("turnOnThreshold") || b.contains("turnOffThreshold");
+    const std::string sensing = req_str(b, "sensing");
+    if (twoLevel && sensing != "current")
+        for (const char* k : kTwoLevel)
+            if (b.contains(k)) unsupported.push_back(std::string("behavioral.") + k);
+    if (!twoLevel)
+        for (const char* k : {"minimumOnTime", "minimumOffTime"})
+            if (b.contains(k)) unsupported.push_back(std::string("behavioral.") + k);
     if (!unsupported.empty())
         fail(CtasConversionReason::Unsupported, unsupported,
-             "synchronous rectifier '" + name + "' states the two-level law / gate timers (" +
-                 joined(unsupported) + "); only the one-level threshold + hysteresis law is "
-                 "lowered today");
-    const std::string sensing = req_str(b, "sensing");
+             "synchronous rectifier '" + name + "' states a law this lowering does not realize (" +
+                 joined(unsupported) + "); realized: the one-level threshold + hysteresis law, and the two-level "
+                 "law with its timers for sensing 'current'");
+    if (twoLevel) return lower_sync_rect_two_level(b, name);
     const double vHigh = req_num(b, "driveHigh");
     const double vLow  = req_num(b, "driveLow");
     // threshold: commutation point on the sensed signal. The schema documents no default for it,
