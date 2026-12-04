@@ -47,7 +47,7 @@
 // a datasheet realization exists, and refuse with a typed CtasConversionError otherwise:
 //   - shuntRegulator (TL431 class): leaf ports cathode / anode / ref. One controlled current sink
 //     across cathode->anode, I_k = max(0, (V(ref,anode) - V_ref) / Z_ka), V_ref = the resolved
-//     electrical.referenceVoltage, Z_ka = electrical.shuntReference.dynamicImpedance.
+//     electrical.referenceVoltage, Z_ka = the resolved electrical.shuntReference.dynamicImpedance.
 //   - gateDriver (singleLow / singleHigh): leaf ports in / out / vdd / gnd. A TDAS latch is set
 //     above V_IH and reset below V_IL (thresholds scaled by V(vdd,gnd)/inputThresholdSupplyVoltage
 //     for inputLogic 'vddReferenced'), delayed by propagationDelay, and the output FOLLOWS the

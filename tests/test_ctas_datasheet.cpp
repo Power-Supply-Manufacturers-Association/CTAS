@@ -98,6 +98,15 @@ TEST_CASE("TL431 record lowers to a shunt leaf: I_k = min(max(0,(V(ref,anode)-Vr
                                              "max(0,(V(cathode,anode)-(0))/(0.2)))"));
 }
 
+TEST_CASE("a shunt record stating only a maximum Zka lowers with that bound (resolve_dimensional_values)",
+          "[ctas][shunt]") {
+    json d = fixture("tl431.json");
+    electrical(d)["shuntReference"]["dynamicImpedance"] = json{{"maximum", 0.75}};   // test input (LM431A form)
+    const json leaf = CTAS::ctas_to_cias(d, ds_fid(), "U4");
+    CHECK_THAT(emit(leaf), ContainsSubstring("BIka cathode anode I=min(max(0,(V(ref,anode)-(2.495))/(0.75)),"
+                                             "max(0,(V(cathode,anode)-(0))/(0.75)))"));
+}
+
 TEST_CASE("a stated adjustableRange.minimum is the shunt's cathode compliance floor",
           "[ctas][abt2705][shunt]") {
     json d = fixture("tl431.json");
@@ -125,7 +134,7 @@ TEST_CASE("LMV431 record (no dynamicImpedance) refuses with MissingDatasheetFiel
 
 TEST_CASE("a shunt record stating Zka = 0 refuses with InvalidDatasheetValue", "[ctas][abt2705][shunt]") {
     json d = fixture("tl431.json");
-    electrical(d)["shuntReference"]["dynamicImpedance"] = 0.0;   // test input
+    electrical(d)["shuntReference"]["dynamicImpedance"] = json{{"nominal", 0.0}};   // test input
     const auto e = typed_error([&] { CTAS::ctas_to_cias(d, ds_fid(), "U4"); });
     CHECK(e.reason() == CtasConversionReason::InvalidDatasheetValue);
 }

@@ -371,6 +371,11 @@ def main():
         ("integratedPowerStage", False, {"onResistancePoints": [{"junctionTemperature": 25}]}),
         ("integratedPowerStage", False, {"onResistancePoints": [{**rds, "drainSourceVoltage": 40}]}),
         ("integratedPowerStage", False, {"onResistancePoints": [{**rds, "onResistance": 0.29}]}),
+        # shuntReference.dynamicImpedance is a dimensionWithTolerance (typ in nominal, bound in maximum)
+        ("shuntReference", True,  {"dynamicImpedance": {"nominal": 0.2}}),
+        ("shuntReference", True,  {"dynamicImpedance": {"maximum": 0.75}}),
+        ("shuntReference", False, {"dynamicImpedance": 0.2}),
+        ("shuntReference", False, {"dynamicImpedance": {"typical": 0.2}}),
     ]
     for name, ok, inst in cases:
         ref = "https://psma.com/ctas/controller.json" if name == "@root" else C + name

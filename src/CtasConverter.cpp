@@ -665,7 +665,7 @@ json lower_shunt_regulator(const json& ctrl, const std::string& name) {
         fail(CtasConversionReason::MissingDatasheetField, missing,
              "shunt regulator '" + name + "' cannot be lowered: the record lacks " + joined(missing));
     const double vref = PEAS::resolve_dimensional_values(el->at("referenceVoltage"));
-    const double zka = el->at("shuntReference").at("dynamicImpedance").get<double>();
+    const double zka = PEAS::resolve_dimensional_values(el->at("shuntReference").at("dynamicImpedance"));
     if (!(zka > 0.0))
         fail(CtasConversionReason::InvalidDatasheetValue,
              {std::string(kDs) + "electrical.shuntReference.dynamicImpedance"},

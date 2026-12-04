@@ -1192,9 +1192,8 @@
                     "minimum": 0
                 },
                 "dynamicImpedance": {
-                    "description": "Cathode dynamic impedance, in ohms (TL431 ~0.2 ohm).",
-                    "type": "number",
-                    "minimum": 0
+                    "description": "Cathode dynamic impedance, in ohms, as printed (typical in nominal, bound in maximum). TL431 |Z_KA| typ 0.2 ohm; LM431A max 0.75 ohm.",
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
                 },
                 "adjustableRange": {
                     "description": "Programmable output (cathode) voltage range, in volts.",

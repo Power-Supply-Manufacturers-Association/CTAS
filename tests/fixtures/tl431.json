@@ -64,7 +64,9 @@
      "shuntReference": {
       "minCathodeCurrent": 0.001,
       "maxCathodeCurrent": 0.1,
-      "dynamicImpedance": 0.2,
+      "dynamicImpedance": {
+       "nominal": 0.2
+      },
       "adjustableRange": {
        "maximum": 36.0
       }
