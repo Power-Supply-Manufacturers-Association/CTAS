@@ -20,6 +20,10 @@
             "name": "Texas Instruments",
             "reference": "UCC21520",
             "status": "production",
+            "orderableCodes": [
+                {"code": "UCC21520DWR"},
+                {"code": "UCC21520ADWR"}
+            ],
             "datasheetUrl": "https://www.ti.com/lit/ds/symlink/ucc21520.pdf",
             "datasheetInfo": {
                 "part": {
@@ -113,7 +117,15 @@
                 "compliance": {
                     "aecQGrade": "Q100-G1",
                     "rohsCompliant": true
-                }
+                },
+                "provenance": [
+                    {
+                        "source": "manufacturerParametric",
+                        "sourceName": "TI parametric API",
+                        "retrievedDate": "2026-10-18",
+                        "fields": ["manufacturerInfo.orderableCodes"]
+                    }
+                ]
             }
         }
     },

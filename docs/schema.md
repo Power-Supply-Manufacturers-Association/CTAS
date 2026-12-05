@@ -29,6 +29,7 @@ CTAS  (https://psma.com/ctas/CTAS.json)   { inputs, controller, outputs }
 │
 ├─ controller
 │   ├─ manufacturerInfo            (PEAS shared identity fields)
+│   │   ├─ orderableCodes[]    → PEAS orderableCode {code*, packing, quantity, package, status}
 │   │   └─ datasheetInfo           ◄── the parametric catalog block
 │   │       ├─ part        → datasheetInfoPartBase + {deviceType, technology}
 │   │       ├─ function*   { category*, intendedTopologies[], modulation, conductionMode, channelCount,
