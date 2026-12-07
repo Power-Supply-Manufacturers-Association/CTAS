@@ -413,6 +413,54 @@ def main():
         ("@root", True,  {**sr_ton, B: {**sr2_no_timers, "minimumOffTime": 400e-9}}),  # only minimumOnTime stated
         ("@root", False, {**sr_ton, B: {**sr2_no_timers, "minimumOnTime": 375e-9}}),
     ]
+    # DRAFT 2026-12-07: chargePump / idealDiodeController / pmic / motorDriver / wirelessPowerController blocks,
+    # each allowed only on its own category; hotSwap.currentSenseRatio for protected high-side switches
+    def with_cat(cat, blk=None, val=None):
+        d = json.loads(json.dumps(part))
+        if cat:
+            d["manufacturerInfo"]["datasheetInfo"]["function"]["category"] = cat
+        if blk:
+            d["manufacturerInfo"]["datasheetInfo"]["electrical"][blk] = val
+        return d
+    cp = {"conversionRatios": [-1], "regulation": "unregulated", "maxOutputCurrent": 0.06,
+          "outputResistance": {"nominal": 12.0}, "flyingCapacitorCount": 1}
+    idd = {"forwardRegulationVoltage": {"nominal": 0.02}, "reverseTurnOffThreshold": {"nominal": -0.011},
+           "reverseTurnOffDelay": {"nominal": 0.45e-6}}
+    rails = [{"regulator": "switching", "topology": "buckConverter", "outputVoltage": {"minimum": 0.6, "maximum": 3.3},
+              "maxOutputCurrent": 2.0}, {"regulator": "linear", "outputVoltage": {"nominal": 1.8}, "maxOutputCurrent": 0.3}]
+    mot = {"motorTypes": ["brushedDc"], "outputStage": "hBridge", "outputStageCount": 1, "maxOutputCurrent": 3.6}
+    wpc = {"role": "receiver", "standards": ["qi"], "maxPower": 15.0}
+    cases += [
+        ("@root", True,  with_cat("chargePump", "chargePump", cp)),
+        ("@root", True,  with_cat("chargePump")),
+        ("@root", False, with_cat(None, "chargePump", cp)),                  # llcController carrying a chargePump block
+        ("chargePump", False, {**cp, "conversionRatios": [0]}),
+        ("chargePump", False, {**cp, "conversionRatios": []}),
+        ("chargePump", False, {**cp, "conversionRatios": [2, 2]}),
+        ("chargePump", False, {**cp, "regulation": "ldo"}),
+        ("chargePump", False, {**cp, "outputResistance": 12.0}),
+        ("chargePump", False, {**cp, "inductance": 1e-6}),
+        ("@root", True,  with_cat("idealDiodeController", "idealDiode", idd)),
+        ("@root", False, with_cat("eFuse", "idealDiode", idd)),
+        ("idealDiode", False, {**idd, "forwardRegulationVoltage": 0.02}),
+        ("@root", True,  with_cat("pmic", "rails", rails)),
+        ("@root", False, with_cat("pwmController", "rails", rails)),
+        ("@root", False, with_cat("pmic", "rails", [])),
+        ("pmicRail", False, {"regulator": "linear", "topology": "buckConverter"}),   # topology only on switching rails
+        ("pmicRail", False, {"topology": "buckConverter"}),                            # regulator required
+        ("pmicRail", False, {"regulator": "switching", "topology": "chargePump"}),     # not a PEAS topology
+        ("@root", True,  with_cat("motorDriver", "motorDriver", mot)),
+        ("@root", False, with_cat("gateDriver", "motorDriver", mot)),
+        ("motorDriver", False, {**mot, "motorTypes": ["stepper", "stepper"]}),
+        ("motorDriver", False, {**mot, "outputStage": "fullBridge"}),
+        ("@root", True,  with_cat("wirelessPowerController", "wirelessPower", wpc)),
+        ("@root", False, with_cat("pwmController", "wirelessPower", wpc)),
+        ("wirelessPower", False, {**wpc, "role": "both"}),
+        ("@root", True,  with_cat("highSideSwitch", "hotSwap", {"currentLimit": 7.0, "currentSenseRatio": {"nominal": 1250}})),
+        ("@root", True,  with_cat("powerMux", "hotSwap", {"currentLimit": 4.5, "reverseBlocking": True})),
+        ("@root", True,  with_cat("powerStage")),
+        ("hotSwap", False, {"currentSenseRatio": 1250}),
+    ]
     for name, ok, inst in cases:
         ref = "https://psma.com/ctas/controller.json" if name == "@root" else C + name
         v = Draft202012Validator({"$ref": ref}, registry=registry)

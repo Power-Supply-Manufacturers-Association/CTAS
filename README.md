@@ -24,8 +24,16 @@ CTAS covers the whole control-IC space with **one** agnostic schema, discriminat
 | `hotSwapController` / `eFuse` / `loadSwitch` | LM5066, TPS25940, TPS22918 |
 | `supervisor` | TPS3700, UCD9090, ADM1266 (sequencer / voltage-monitor / watchdog) |
 | `ledDriver` | TPS92515 (buck LED driver: regulated LED current, analog / PWM / shunt-FET dimming) |
+| `chargePump` | TPS60403-Q1, LM2662, REG710 (switched-capacitor DC/DC: conversion ratio instead of an inductor) |
+| `idealDiodeController` | LM74700-Q1, LM5050 (ideal-diode / ORing pass-FET controllers) |
+| `highSideSwitch` | BTS7008, TPS1H100 (protected high-side power switch: integrated FET, current limit, sense output) |
+| `powerMux` | TPS2121, TPS2116 (selects one of several input rails) |
+| `powerStage` | CSD95490, LMG3422, ZSPM9060 (DrMOS / Si or GaN driver + FETs, PWM-input) |
+| `pmic` | TPS65218, TPS6594-Q1 (multi-rail power-management IC; rails in `electrical.rails[]`) |
+| `motorDriver` | DRV8871, DRV8889-Q1, DRV8323 (brushed-DC / stepper / BLDC / solenoid drivers and pre-drivers) |
+| `wirelessPowerController` | P9415-R, P9242-R (inductive wireless-power receiver / transmitter) |
 
-The trick that keeps the field count low without losing coverage: the parametric core (`function` + the common `electrical` scalars) is shared across every category, and the category-specific data lives in **optional, closed capability sub-objects** under `electrical` (`currentMode`, `gateDrive`, `uvlo[]`, `isolation`, `senseAmplifier`, `shuntReference`, `voltageReference`, `linearRegulator`, `hotSwap`, `syncRectifier`, `burstMode`, `brownOut`, `pfc`, `loadLine`, `synchronization`, `integratedPowerStage`, `ledDriver`). A TL431 carries `shuntReference` only; a UCC21520 carries `gateDrive` + `isolation` + `uvlo[]`; neither ever sees a field it cannot use.
+The trick that keeps the field count low without losing coverage: the parametric core (`function` + the common `electrical` scalars) is shared across every category, and the category-specific data lives in **optional, closed capability sub-objects** under `electrical` (`currentMode`, `gateDrive`, `uvlo[]`, `isolation`, `senseAmplifier`, `shuntReference`, `voltageReference`, `linearRegulator`, `hotSwap`, `syncRectifier`, `burstMode`, `brownOut`, `pfc`, `loadLine`, `synchronization`, `integratedPowerStage`, `ledDriver`, `chargePump`, `idealDiode`, `rails[]`, `motorDriver`, `wirelessPower`). A TL431 carries `shuntReference` only; a UCC21520 carries `gateDrive` + `isolation` + `uvlo[]`; neither ever sees a field it cannot use.
 
 See [`docs/schema.md`](docs/schema.md) for the at-a-glance structure diagram and the full field-by-field reference.
 
@@ -46,6 +54,7 @@ examples/
   ucc256301-llc-resonant.json       hybrid-hysteretic LLC controller, both tiers
   ucc21520-isolated-gate-driver.json reinforced dual gate driver (isolation + dual UVLO)
   tlv75733p-ldo.json                 1 A fixed-output LDO (the linearRegulator capability sub-object)
+  tps60403-q1-charge-pump-inverter.json 60 mA unregulated inverting charge pump (the chargePump capability sub-object)
 docs/
   schema.md                structure diagram + field reference
 scripts/

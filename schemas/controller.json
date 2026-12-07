@@ -3,7 +3,7 @@
     "$id": "https://psma.com/ctas/controller.json",
     "$comment": "SPDX-License-Identifier: MIT",
     "title": "controller",
-    "description": "Controller (control IC) component payload. ONE agnostic schema for every power-electronics control IC: PWM / multiphase / LLC-resonant / PFC / dual / phase-shift / sync-rectifier controllers, isolated & non-isolated gate drivers, digital/PMBus controllers, secondary-side & opto feedback, shunt regulators, voltage references, current-sense & isolated amplifiers, and hot-swap / eFuse controllers. function.category is the required discriminator; `electrical` is partitioned into optional CLOSED capability sub-objects that appear ONLY for the categories that use them (a TL431 carries shuntReference, never slopeCompensation) — this satisfies 'fewest fields / no redundancy / cover all cases' without a per-category oneOf explosion. The root is the unwrapped payload that PEAS references for its `controller` branch and that TAS validates each controllers.ndjson record against. An empty `{}` is a valid pre-librarian seed; a resolved part carries manufacturerInfo (which itself carries datasheetInfo). Field list derived from a datasheet survey of TI / Analog Devices / onsemi / Infineon / ST / Renesas / Power Integrations parts.",
+    "description": "Controller (control IC) component payload. ONE agnostic schema for every power-electronics control IC: PWM / multiphase / LLC-resonant / PFC / dual / phase-shift / sync-rectifier controllers, isolated & non-isolated gate drivers, digital/PMBus controllers, secondary-side & opto feedback, shunt regulators, voltage references, current-sense & isolated amplifiers, hot-swap / eFuse controllers, load / high-side switches and power muxes, ideal-diode controllers, charge pumps, power stages, PMICs, motor drivers and wireless-power ICs. function.category is the required discriminator; `electrical` is partitioned into optional CLOSED capability sub-objects that appear ONLY for the categories that use them (a TL431 carries shuntReference, never slopeCompensation) — this satisfies 'fewest fields / no redundancy / cover all cases' without a per-category oneOf explosion. The root is the unwrapped payload that PEAS references for its `controller` branch and that TAS validates each controllers.ndjson record against. An empty `{}` is a valid pre-librarian seed; a resolved part carries manufacturerInfo (which itself carries datasheetInfo). Field list derived from a datasheet survey of TI / Analog Devices / onsemi / Infineon / ST / Renesas / Power Integrations parts.",
     "type": "object",
     "additionalProperties": false,
     "properties": {
@@ -54,6 +54,31 @@
             "else": {
                 "properties": { "behavioral": { "not": { "anyOf": [ { "required": [ "currentSense" ] }, { "required": [ "ramp" ] } ] } } }
             }
+        },
+        {
+            "description": "The electrical.chargePump block exists only on a part whose function.category is chargePump (DRAFT 2026-12-07).",
+            "if": { "required": [ "manufacturerInfo" ], "properties": { "manufacturerInfo": { "required": [ "datasheetInfo" ], "properties": { "datasheetInfo": { "required": [ "electrical" ], "properties": { "electrical": { "required": [ "chargePump" ] } } } } } } },
+            "then": { "properties": { "manufacturerInfo": { "properties": { "datasheetInfo": { "required": [ "function" ], "properties": { "function": { "required": [ "category" ], "properties": { "category": { "const": "chargePump" } } } } } } } } }
+        },
+        {
+            "description": "The electrical.idealDiode block exists only on a part whose function.category is idealDiodeController (DRAFT 2026-12-07).",
+            "if": { "required": [ "manufacturerInfo" ], "properties": { "manufacturerInfo": { "required": [ "datasheetInfo" ], "properties": { "datasheetInfo": { "required": [ "electrical" ], "properties": { "electrical": { "required": [ "idealDiode" ] } } } } } } },
+            "then": { "properties": { "manufacturerInfo": { "properties": { "datasheetInfo": { "required": [ "function" ], "properties": { "function": { "required": [ "category" ], "properties": { "category": { "const": "idealDiodeController" } } } } } } } } }
+        },
+        {
+            "description": "The electrical.rails block exists only on a part whose function.category is pmic (DRAFT 2026-12-07).",
+            "if": { "required": [ "manufacturerInfo" ], "properties": { "manufacturerInfo": { "required": [ "datasheetInfo" ], "properties": { "datasheetInfo": { "required": [ "electrical" ], "properties": { "electrical": { "required": [ "rails" ] } } } } } } },
+            "then": { "properties": { "manufacturerInfo": { "properties": { "datasheetInfo": { "required": [ "function" ], "properties": { "function": { "required": [ "category" ], "properties": { "category": { "const": "pmic" } } } } } } } } }
+        },
+        {
+            "description": "The electrical.motorDriver block exists only on a part whose function.category is motorDriver (DRAFT 2026-12-07).",
+            "if": { "required": [ "manufacturerInfo" ], "properties": { "manufacturerInfo": { "required": [ "datasheetInfo" ], "properties": { "datasheetInfo": { "required": [ "electrical" ], "properties": { "electrical": { "required": [ "motorDriver" ] } } } } } } },
+            "then": { "properties": { "manufacturerInfo": { "properties": { "datasheetInfo": { "required": [ "function" ], "properties": { "function": { "required": [ "category" ], "properties": { "category": { "const": "motorDriver" } } } } } } } } }
+        },
+        {
+            "description": "The electrical.wirelessPower block exists only on a part whose function.category is wirelessPowerController (DRAFT 2026-12-07).",
+            "if": { "required": [ "manufacturerInfo" ], "properties": { "manufacturerInfo": { "required": [ "datasheetInfo" ], "properties": { "datasheetInfo": { "required": [ "electrical" ], "properties": { "electrical": { "required": [ "wirelessPower" ] } } } } } } },
+            "then": { "properties": { "manufacturerInfo": { "properties": { "datasheetInfo": { "required": [ "function" ], "properties": { "function": { "required": [ "category" ], "properties": { "category": { "const": "wirelessPowerController" } } } } } } } } }
         },
         {
             "description": "The electrical.ledDriver block exists only on a part whose function.category is ledDriver (2026-12-05).",
@@ -785,6 +810,26 @@
                 },
                 "ledDriver": {
                     "$ref": "#/$defs/ledDriver"
+                },
+                "chargePump": {
+                    "$ref": "#/$defs/chargePump"
+                },
+                "idealDiode": {
+                    "$ref": "#/$defs/idealDiode"
+                },
+                "rails": {
+                    "description": "Output rails of a multi-rail power-management IC (pmic category only), one row per rail as the datasheet lists them.",
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                        "$ref": "#/$defs/pmicRail"
+                    }
+                },
+                "motorDriver": {
+                    "$ref": "#/$defs/motorDriver"
+                },
+                "wirelessPower": {
+                    "$ref": "#/$defs/wirelessPower"
                 }
             }
         },
@@ -1342,7 +1387,7 @@
             }
         },
         "hotSwap": {
-            "description": "Hot-swap / eFuse front-end characteristics (hotSwapController, eFuse). Carries the fast circuit-breaker, the slow SOA power limit, and the fault-response variant axis that a protections[] OCP row cannot express together.",
+            "description": "Hot-swap / eFuse / protected-switch front-end characteristics (hotSwapController, eFuse, highSideSwitch, powerMux, and the load-disconnect side of an idealDiodeController). Carries the fast circuit-breaker, the slow SOA power limit, and the fault-response variant axis that a protections[] OCP row cannot express together.",
             "type": "object",
             "additionalProperties": false,
             "properties": {
@@ -1403,6 +1448,10 @@
                     "description": "External-FET VDS-sense overcurrent threshold, in volts (smart-driver / hot-swap FET protection).",
                     "type": "number",
                     "minimum": 0
+                },
+                "currentSenseRatio": {
+                    "description": "Ratio of load current to the current a sense output sources (k_ILIS = I_LOAD / I_SENSE, dimensionless; protected high-side switches): typical in nominal, bounds in minimum / maximum. A current-OUTPUT sense pin; a voltage-output monitor is currentMonitorGain (V/A).",
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
                 }
             }
         },
@@ -1652,6 +1701,205 @@
                 "analogDimmingRange": {
                     "description": "Analog adjust-pin voltage range over which analogDimmingGain applies, in V (minimum / maximum).",
                     "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
+                }
+            }
+        },
+        "chargePump": {
+            "description": "Switched-capacitor DC/DC converter (charge pump) characteristics (chargePump category only). The part moves charge through flying capacitors instead of an inductor, so its ideal unloaded output is a fixed multiple of its input: the conversion ratio stands where an inductor-based part names its topology (function.intendedTopologies stays absent: the PEAS topology vocabulary mirrors MAS's magnetic topologies, and a charge pump has no magnetic). Everything else reuses the shared blocks: the input rail IS the supply rail (electrical.supplyVoltage), the pump clock is electrical.switchingFrequencyMin/Max (+ electrical.oscillator), quiescent current is electrical.quiescentCurrent, and current limit / thermal shutdown are protections[] rows (ocp / otp).",
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "conversionRatios": {
+                    "description": "Ideal unloaded output-to-input voltage ratios V_OUT / V_IN the pump operates at, signed: -1 = inverter, 2 = doubler, 0.5 = 2:1 step-down. Several values for a multi-mode part (1, 1.5, 2 for a fractional-mode pump; 2 and -1 for a doubling inverter with two outputs). A regulated part lists the ratios of its pump stage.",
+                    "type": "array",
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": {
+                        "type": "number",
+                        "not": {
+                            "const": 0
+                        }
+                    }
+                },
+                "regulation": {
+                    "description": "'unregulated' = the output follows ratio x V_IN less the drop across outputResistance (TPS6040x); 'regulated' = the output is held at a set voltage, by modulating the pump or by an on-die post-regulator (REG710, TPS60500, LM27761).",
+                    "type": "string",
+                    "enum": [
+                        "unregulated",
+                        "regulated"
+                    ]
+                },
+                "outputVoltage": {
+                    "description": "Factory-set output voltage of a fixed regulated part, in V (negative for an inverting output).",
+                    "type": "number"
+                },
+                "adjustableRange": {
+                    "description": "Programmable output-voltage range of an adjustable regulated part, in V (TPS60500 0.8..3.3 V).",
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
+                },
+                "maxOutputCurrent": {
+                    "description": "Rated continuous output current, in A.",
+                    "type": "number",
+                    "minimum": 0
+                },
+                "outputResistance": {
+                    "description": "Equivalent output resistance of an unregulated pump, in ohm (V_OUT = ratio x V_IN - I_OUT x R_OUT): typical in nominal, bound in maximum, at the sheet's stated conditions.",
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
+                },
+                "flyingCapacitorCount": {
+                    "description": "Number of external flying capacitors the part needs (input and output capacitors not counted).",
+                    "type": "integer",
+                    "minimum": 1
+                }
+            }
+        },
+        "idealDiode": {
+            "description": "Ideal-diode / ORing controller characteristics (idealDiodeController only). The part drives a pass FET so that it conducts like a diode with a small forward drop and turns it off on reverse current. The pass FET is external (its drive is electrical.gateDrive) or integrated (electrical.integratedPowerStage); a load-disconnect / inrush function of the same part uses electrical.hotSwap.",
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "forwardRegulationVoltage": {
+                    "description": "Forward drop V_IN - V_OUT the controller regulates across the pass FET at light load, in V (typical in nominal).",
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
+                },
+                "reverseTurnOffThreshold": {
+                    "description": "V_IN - V_OUT (negative) at which the controller turns the pass FET off to block reverse current, in V.",
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
+                },
+                "reverseTurnOffDelay": {
+                    "description": "Delay from a reverse-voltage step to the pass FET being off, in s, at the sheet's stated overdrive.",
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
+                }
+            }
+        },
+        "pmicRail": {
+            "description": "One output rail of a pmic. regulator says how the rail is made; topology (the shared PEAS converter topology) is stated for switching rails only.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "regulator"
+            ],
+            "properties": {
+                "regulator": {
+                    "description": "How the rail is produced: 'switching' = an inductor-based converter (name it in topology); 'linear' = an LDO; 'chargePump' = a switched-capacitor stage; 'loadSwitch' = a switched copy of an input.",
+                    "type": "string",
+                    "enum": [
+                        "switching",
+                        "linear",
+                        "chargePump",
+                        "loadSwitch"
+                    ]
+                },
+                "topology": {
+                    "description": "Converter topology of a switching rail.",
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/topology"
+                },
+                "outputVoltage": {
+                    "description": "Output voltage of the rail, in V: a fixed rail in nominal, an adjustable rail as minimum / maximum.",
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
+                },
+                "maxOutputCurrent": {
+                    "description": "Rated continuous output current of the rail, in A.",
+                    "type": "number",
+                    "minimum": 0
+                }
+            },
+            "if": {
+                "properties": {
+                    "regulator": {
+                        "not": {
+                            "const": "switching"
+                        }
+                    }
+                }
+            },
+            "then": {
+                "not": {
+                    "required": [
+                        "topology"
+                    ]
+                }
+            }
+        },
+        "motorDriver": {
+            "description": "Motor / solenoid driver characteristics (motorDriver only). On-die bridge FETs are electrical.integratedPowerStage; a pre-driver for external FETs carries electrical.gateDrive instead.",
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "motorTypes": {
+                    "description": "Loads the part is specified to drive.",
+                    "type": "array",
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "brushedDc",
+                            "stepper",
+                            "bldc",
+                            "solenoid"
+                        ]
+                    }
+                },
+                "outputStage": {
+                    "description": "Arrangement of one output stage: 'halfBridge', 'hBridge' (full bridge, two half-bridges), 'threePhaseBridge', or 'lowSide' (a low-side sink for a solenoid / relay / unipolar coil).",
+                    "type": "string",
+                    "enum": [
+                        "halfBridge",
+                        "hBridge",
+                        "threePhaseBridge",
+                        "lowSide"
+                    ]
+                },
+                "outputStageCount": {
+                    "description": "Number of independent output stages of that arrangement (2 for a dual H-bridge stepper driver).",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "maxOutputCurrent": {
+                    "description": "Rated continuous (RMS) output current per output stage, in A.",
+                    "type": "number",
+                    "minimum": 0
+                },
+                "peakOutputCurrent": {
+                    "description": "Peak output current per output stage, in A.",
+                    "type": "number",
+                    "minimum": 0
+                }
+            }
+        },
+        "wirelessPower": {
+            "description": "Inductive wireless-power IC characteristics (wirelessPowerController only). The coil is a MAS magnetic; the IC's inverter (transmitter) or rectifier (receiver) FETs are electrical.integratedPowerStage when on-die.",
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "role": {
+                    "description": "Side of the inductive link the part serves; 'transceiver' = a part that can do either (reverse charging).",
+                    "type": "string",
+                    "enum": [
+                        "transmitter",
+                        "receiver",
+                        "transceiver"
+                    ]
+                },
+                "standards": {
+                    "description": "Interoperability standards the part states compliance with; 'proprietary' = a vendor-specific link.",
+                    "type": "array",
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "qi",
+                            "airFuel",
+                            "proprietary"
+                        ]
+                    }
+                },
+                "maxPower": {
+                    "description": "Rated power delivered (transmitter) or received (receiver), in W.",
+                    "type": "number",
+                    "minimum": 0
                 }
             }
         },

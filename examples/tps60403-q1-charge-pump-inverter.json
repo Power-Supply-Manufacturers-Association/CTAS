@@ -1,0 +1,74 @@
+{
+    "inputs": {
+        "designRequirements": {
+            "name": "Negative rail from 5 V for an op-amp bias, no inductor",
+            "category": "chargePump",
+            "supplyVoltageAvailable": {
+                "minimum": 4.5,
+                "maximum": 5.5
+            }
+        }
+    },
+    "controller": {
+        "manufacturerInfo": {
+            "name": "Texas Instruments",
+            "reference": "TPS60403-Q1",
+            "status": "production",
+            "datasheetInfo": {
+                "part": {
+                    "partNumber": "TPS60403-Q1",
+                    "case": "SOT-23-5",
+                    "description": "Automotive Unregulated 60mA Charge Pump Voltage Inverter with 250kHz Fixed Frequency"
+                },
+                "function": {
+                    "category": "chargePump",
+                    "channelCount": 1
+                },
+                "electrical": {
+                    "supplyVoltage": {
+                        "minimum": 1.6,
+                        "maximum": 5.25
+                    },
+                    "switchingFrequencyMin": 250000.0,
+                    "switchingFrequencyMax": 250000.0,
+                    "chargePump": {
+                        "conversionRatios": [
+                            -1
+                        ],
+                        "regulation": "unregulated",
+                        "maxOutputCurrent": 0.06
+                    }
+                },
+                "thermal": {
+                    "operatingTemperature": {
+                        "minimum": -40.0,
+                        "maximum": 125.0
+                    }
+                },
+                "provenance": [
+                    {
+                        "source": "manufacturerParametric",
+                        "sourceName": "Texas Instruments parametric search",
+                        "sourceUrl": "https://www.ti.com/selectionmodel/api/gpn/result-list?destinationId=399852&destinationType=GPT&mode=parametric&locale=en-US",
+                        "retrievedDate": "2026-11-07",
+                        "fields": [
+                            "datasheetInfo.electrical.chargePump.conversionRatios",
+                            "datasheetInfo.electrical.chargePump.maxOutputCurrent",
+                            "datasheetInfo.electrical.chargePump.regulation",
+                            "datasheetInfo.electrical.supplyVoltage",
+                            "datasheetInfo.electrical.switchingFrequencyMax",
+                            "datasheetInfo.electrical.switchingFrequencyMin",
+                            "datasheetInfo.part.description",
+                            "datasheetInfo.thermal.operatingTemperature",
+                            "manufacturerInfo.status"
+                        ],
+                        "verification": "valuesReadFromSource",
+                        "verificationDate": "2026-11-07",
+                        "verificationMethod": "Vin, Ioutmax, the Unregulated feature flag and the temperature range read from the generic part entry; the inverter ratio (-1) and the 250 kHz fixed frequency read from the same entry's title."
+                    }
+                ]
+            }
+        }
+    },
+    "outputs": []
+}
