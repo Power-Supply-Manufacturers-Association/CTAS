@@ -56,27 +56,27 @@
             }
         },
         {
-            "description": "The electrical.chargePump block exists only on a part whose function.category is chargePump (DRAFT 2026-12-07).",
+            "description": "The electrical.chargePump block exists only on a part whose function.category is chargePump.",
             "if": { "required": [ "manufacturerInfo" ], "properties": { "manufacturerInfo": { "required": [ "datasheetInfo" ], "properties": { "datasheetInfo": { "required": [ "electrical" ], "properties": { "electrical": { "required": [ "chargePump" ] } } } } } } },
             "then": { "properties": { "manufacturerInfo": { "properties": { "datasheetInfo": { "required": [ "function" ], "properties": { "function": { "required": [ "category" ], "properties": { "category": { "const": "chargePump" } } } } } } } } }
         },
         {
-            "description": "The electrical.idealDiode block exists only on a part whose function.category is idealDiodeController (DRAFT 2026-12-07).",
+            "description": "The electrical.idealDiode block exists only on a part whose function.category is idealDiodeController.",
             "if": { "required": [ "manufacturerInfo" ], "properties": { "manufacturerInfo": { "required": [ "datasheetInfo" ], "properties": { "datasheetInfo": { "required": [ "electrical" ], "properties": { "electrical": { "required": [ "idealDiode" ] } } } } } } },
             "then": { "properties": { "manufacturerInfo": { "properties": { "datasheetInfo": { "required": [ "function" ], "properties": { "function": { "required": [ "category" ], "properties": { "category": { "const": "idealDiodeController" } } } } } } } } }
         },
         {
-            "description": "The electrical.rails block exists only on a part whose function.category is pmic (DRAFT 2026-12-07).",
+            "description": "The electrical.rails block exists only on a part whose function.category is pmic.",
             "if": { "required": [ "manufacturerInfo" ], "properties": { "manufacturerInfo": { "required": [ "datasheetInfo" ], "properties": { "datasheetInfo": { "required": [ "electrical" ], "properties": { "electrical": { "required": [ "rails" ] } } } } } } },
             "then": { "properties": { "manufacturerInfo": { "properties": { "datasheetInfo": { "required": [ "function" ], "properties": { "function": { "required": [ "category" ], "properties": { "category": { "const": "pmic" } } } } } } } } }
         },
         {
-            "description": "The electrical.motorDriver block exists only on a part whose function.category is motorDriver (DRAFT 2026-12-07).",
+            "description": "The electrical.motorDriver block exists only on a part whose function.category is motorDriver.",
             "if": { "required": [ "manufacturerInfo" ], "properties": { "manufacturerInfo": { "required": [ "datasheetInfo" ], "properties": { "datasheetInfo": { "required": [ "electrical" ], "properties": { "electrical": { "required": [ "motorDriver" ] } } } } } } },
             "then": { "properties": { "manufacturerInfo": { "properties": { "datasheetInfo": { "required": [ "function" ], "properties": { "function": { "required": [ "category" ], "properties": { "category": { "const": "motorDriver" } } } } } } } } }
         },
         {
-            "description": "The electrical.wirelessPower block exists only on a part whose function.category is wirelessPowerController (DRAFT 2026-12-07).",
+            "description": "The electrical.wirelessPower block exists only on a part whose function.category is wirelessPowerController.",
             "if": { "required": [ "manufacturerInfo" ], "properties": { "manufacturerInfo": { "required": [ "datasheetInfo" ], "properties": { "datasheetInfo": { "required": [ "electrical" ], "properties": { "electrical": { "required": [ "wirelessPower" ] } } } } } } },
             "then": { "properties": { "manufacturerInfo": { "properties": { "datasheetInfo": { "required": [ "function" ], "properties": { "function": { "required": [ "category" ], "properties": { "category": { "const": "wirelessPowerController" } } } } } } } } }
         },
