@@ -1,0 +1,107 @@
+{
+    "inputs": {
+        "designRequirements": {
+            "name": "IEEE 802.3at Type 1 PoE powered device with an isolated flyback converter",
+            "category": "poePdController"
+        }
+    },
+    "controller": {
+        "manufacturerInfo": {
+            "name": "Texas Instruments",
+            "reference": "TPS23753APW",
+            "datasheetUrl": "https://www.ti.com/lit/ds/symlink/tps23753a.pdf",
+            "datasheetInfo": {
+                "part": {
+                    "partNumber": "TPS23753APW",
+                    "case": "TSSOP-14",
+                    "description": "IEEE 802.3 PoE Interface and Converter Controller with Enhanced ESD Immunity"
+                },
+                "function": {
+                    "category": "poePdController",
+                    "intendedTopologies": [
+                        "flybackConverter"
+                    ],
+                    "modulation": "peakCurrentMode",
+                    "channelCount": 1,
+                    "isolation": "primarySide"
+                },
+                "electrical": {
+                    "maxDutyCycle": 0.785,
+                    "uvlo": [
+                        {
+                            "startThreshold": 35.0,
+                            "side": "input"
+                        }
+                    ],
+                    "integratedPowerStage": {
+                        "switchCount": 1,
+                        "onResistancePoints": [
+                            {
+                                "onResistance": {
+                                    "nominal": 0.7,
+                                    "maximum": 1.2
+                                }
+                            }
+                        ]
+                    },
+                    "poePd": {
+                        "poeTypes": [
+                            "type1"
+                        ],
+                        "maxPowerClass": 3,
+                        "maxPower": 12.95,
+                        "dcDcController": true,
+                        "detectionSignature": "externalResistor",
+                        "classProgramming": "externalResistor",
+                        "currentLimit": {
+                            "minimum": 0.405,
+                            "nominal": 0.45,
+                            "maximum": 0.505
+                        },
+                        "inrushCurrentLimit": {
+                            "minimum": 0.1,
+                            "nominal": 0.14,
+                            "maximum": 0.18
+                        }
+                    }
+                },
+                "protections": [
+                    {
+                        "kind": "otp",
+                        "threshold": 145.0,
+                        "hysteresis": 20.0
+                    }
+                ],
+                "thermal": {
+                    "operatingTemperature": {
+                        "minimum": -40.0,
+                        "maximum": 125.0
+                    },
+                    "thetaJA": 106.6
+                },
+                "provenance": [
+                    {
+                        "source": "manufacturerDatasheet",
+                        "sourceName": "Texas Instruments TPS23753A datasheet SLVS933D",
+                        "sourceUrl": "https://www.ti.com/lit/ds/symlink/tps23753a.pdf",
+                        "retrievedDate": "2026-12-09",
+                        "fields": [
+                            "datasheetInfo.part",
+                            "datasheetInfo.function",
+                            "datasheetInfo.electrical.maxDutyCycle",
+                            "datasheetInfo.electrical.uvlo",
+                            "datasheetInfo.electrical.integratedPowerStage",
+                            "datasheetInfo.electrical.poePd",
+                            "datasheetInfo.protections",
+                            "datasheetInfo.thermal"
+                        ],
+                        "verification": "valuesReadFromSource",
+                        "verificationDate": "2026-12-09",
+                        "verificationMethod": "Electrical Characteristics at VDD-VSS 48 V, -40..125 C junction, typicals at 25 C: pass-device on-resistance 0.7 typ / 1.2 max ohm, current limit 405/450/505 mA at VRTN 1.5 V, inrush limit 100/140/180 mA at VRTN 2 V, PoE UVLO rising 35 V, DMAX 78.5 % typ, thermal shutdown 145 C typ with 20 C hysteresis; Table 8-1: Type 1 PD, classes 0-3, 12.95 W maximum at the PD; RthJA 106.6 C/W (PW)."
+                    }
+                ]
+            }
+        }
+    },
+    "outputs": []
+}

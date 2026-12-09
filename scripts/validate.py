@@ -461,6 +461,36 @@ def main():
         ("@root", True,  with_cat("powerStage")),
         ("hotSwap", False, {"currentSenseRatio": 1250}),
     ]
+    # PoE PD / PSE and USB charging-port controllers: each block allowed only on its own category
+    pd = {"poeTypes": ["type1"], "maxPowerClass": 3, "maxPower": 12.95, "dcDcController": True, "detectionSignature": "externalResistor",
+          "classProgramming": "externalResistor", "currentLimit": {"minimum": 0.405, "nominal": 0.45, "maximum": 0.505},
+          "inrushCurrentLimit": {"minimum": 0.1, "nominal": 0.14, "maximum": 0.18}}
+    pse = {"poeTypes": ["type1", "type2"], "pairSets": ["twoPairAlternativeA"], "disconnectMethod": "dcDisconnect",
+           "passFet": "external"}
+    ucp = {"chargingSchemes": ["dividerDp2V0Dm2V7", "dividerDp2V7Dm2V0", "bc12Dcp", "ydt1591Shorted",
+                               "dividerDp1V2Dm1V2"], "autoDetect": True}
+    cases += [
+        ("@root", True,  with_cat("poePdController", "poePd", pd)),
+        ("@root", True,  with_cat("poePdController")),
+        ("@root", False, with_cat("hotSwapController", "poePd", pd)),
+        ("@root", False, with_cat("poePseController", "poePd", pd)),         # a PSE carrying the PD block
+        ("poePd", False, {**pd, "poeTypes": []}),
+        ("poePd", False, {**pd, "poeTypes": ["type1", "type1"]}),
+        ("poePd", False, {**pd, "poeTypes": ["802.3af"]}),
+        ("poePd", False, {**pd, "maxPowerClass": 9}),
+        ("poePd", False, {**pd, "dcDcController": "yes"}),
+        ("poePd", False, {**pd, "currentLimit": 0.45}),                    # bare number: dimensionWithTolerance
+        ("poePd", False, {**pd, "pairSets": ["fourPair"]}),                 # a PSE field on the PD block
+        ("@root", True,  with_cat("poePseController", "poePse", pse)),
+        ("@root", False, with_cat("poePdController", "poePse", pse)),
+        ("poePse", False, {**pse, "passFet": "none"}),
+        ("poePse", False, {**pse, "detectionSignature": "internal"}),       # a PD field on the PSE block
+        ("@root", True,  with_cat("usbChargePortController", "usbChargePort", ucp)),
+        ("@root", False, with_cat("loadSwitch", "usbChargePort", ucp)),
+        ("usbChargePort", False, {**ucp, "chargingSchemes": []}),
+        ("usbChargePort", False, {**ucp, "chargingSchemes": ["qc3"]}),
+        ("usbChargePort", False, {**ucp, "currentLimit": 2.4}),             # the VBUS switch is electrical.hotSwap
+    ]
     for name, ok, inst in cases:
         ref = "https://psma.com/ctas/controller.json" if name == "@root" else C + name
         v = Draft202012Validator({"$ref": ref}, registry=registry)

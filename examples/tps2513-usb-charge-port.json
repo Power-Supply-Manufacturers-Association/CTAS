@@ -1,0 +1,80 @@
+{
+    "inputs": {
+        "designRequirements": {
+            "name": "Two-port USB dedicated charging port signature controller on a 5 V rail",
+            "category": "usbChargePortController",
+            "channelCount": 2,
+            "supplyVoltageAvailable": {
+                "minimum": 4.5,
+                "maximum": 5.5
+            }
+        }
+    },
+    "controller": {
+        "manufacturerInfo": {
+            "name": "Texas Instruments",
+            "reference": "TPS2513DBVR",
+            "datasheetUrl": "https://www.ti.com/lit/ds/symlink/tps2513.pdf",
+            "datasheetInfo": {
+                "part": {
+                    "partNumber": "TPS2513DBVR",
+                    "case": "SOT-23-6",
+                    "description": "USB Dedicated Charging Port Controller"
+                },
+                "function": {
+                    "category": "usbChargePortController",
+                    "channelCount": 2
+                },
+                "electrical": {
+                    "supplyVoltage": {
+                        "minimum": 4.5,
+                        "maximum": 5.5
+                    },
+                    "supplyVoltageAbsoluteMax": 7.0,
+                    "quiescentCurrent": 0.000155,
+                    "uvlo": [
+                        {
+                            "startThreshold": 4.1,
+                            "side": "input"
+                        }
+                    ],
+                    "usbChargePort": {
+                        "chargingSchemes": [
+                            "dividerDp2V0Dm2V7",
+                            "dividerDp2V7Dm2V0",
+                            "bc12Dcp",
+                            "ydt1591Shorted",
+                            "dividerDp1V2Dm1V2"
+                        ],
+                        "autoDetect": true
+                    }
+                },
+                "thermal": {
+                    "operatingTemperature": {
+                        "minimum": -40.0,
+                        "maximum": 125.0
+                    },
+                    "thetaJA": 179.9
+                },
+                "provenance": [
+                    {
+                        "source": "manufacturerDatasheet",
+                        "sourceName": "Texas Instruments TPS2513/TPS2514 datasheet SLVSBY8D",
+                        "sourceUrl": "https://www.ti.com/lit/ds/symlink/tps2513.pdf",
+                        "retrievedDate": "2026-12-09",
+                        "fields": [
+                            "datasheetInfo.part",
+                            "datasheetInfo.function",
+                            "datasheetInfo.electrical",
+                            "datasheetInfo.thermal"
+                        ],
+                        "verification": "valuesReadFromSource",
+                        "verificationDate": "2026-12-09",
+                        "verificationMethod": "IN 4.5..5.5 V recommended, 7 V absolute maximum; IN supply current 155 uA typ (200 max) over 4.5..5.5 V; UVLO rising 4.1 V typ; dual-port part (TPS2513); schemes 1, 2, 4, 5 and 6 of the Description list apply to TPS2513 (scheme 3, 2.7 V / 2.7 V, is TPS2513A); auto-detect of the attached device; TJ -40..125 C; RthJA 179.9 C/W (DBV)."
+                    }
+                ]
+            }
+        }
+    },
+    "outputs": []
+}

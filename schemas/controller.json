@@ -86,6 +86,21 @@
             "then": { "properties": { "manufacturerInfo": { "properties": { "datasheetInfo": { "required": [ "function" ], "properties": { "function": { "required": [ "category" ], "properties": { "category": { "const": "ledDriver" } } } } } } } } }
         },
         {
+            "description": "The electrical.poePd block exists only on a part whose function.category is poePdController.",
+            "if": { "required": [ "manufacturerInfo" ], "properties": { "manufacturerInfo": { "required": [ "datasheetInfo" ], "properties": { "datasheetInfo": { "required": [ "electrical" ], "properties": { "electrical": { "required": [ "poePd" ] } } } } } } },
+            "then": { "properties": { "manufacturerInfo": { "properties": { "datasheetInfo": { "required": [ "function" ], "properties": { "function": { "required": [ "category" ], "properties": { "category": { "const": "poePdController" } } } } } } } } }
+        },
+        {
+            "description": "The electrical.poePse block exists only on a part whose function.category is poePseController.",
+            "if": { "required": [ "manufacturerInfo" ], "properties": { "manufacturerInfo": { "required": [ "datasheetInfo" ], "properties": { "datasheetInfo": { "required": [ "electrical" ], "properties": { "electrical": { "required": [ "poePse" ] } } } } } } },
+            "then": { "properties": { "manufacturerInfo": { "properties": { "datasheetInfo": { "required": [ "function" ], "properties": { "function": { "required": [ "category" ], "properties": { "category": { "const": "poePseController" } } } } } } } } }
+        },
+        {
+            "description": "The electrical.usbChargePort block exists only on a part whose function.category is usbChargePortController.",
+            "if": { "required": [ "manufacturerInfo" ], "properties": { "manufacturerInfo": { "required": [ "datasheetInfo" ], "properties": { "datasheetInfo": { "required": [ "electrical" ], "properties": { "electrical": { "required": [ "usbChargePort" ] } } } } } } },
+            "then": { "properties": { "manufacturerInfo": { "properties": { "datasheetInfo": { "required": [ "function" ], "properties": { "function": { "required": [ "category" ], "properties": { "category": { "const": "usbChargePortController" } } } } } } } } }
+        },
+        {
             "description": "A catalogue part whose electrical.syncRectifier states turnOnThreshold, turnOffThreshold, minimumOnTime or minimumOffTime may not repeat that value in its behavioral block: the lowering reads it from electrical (2026-12-05).",
             "allOf": [
                 { "if": { "required": [ "manufacturerInfo" ], "properties": { "manufacturerInfo": { "required": [ "datasheetInfo" ], "properties": { "datasheetInfo": { "required": [ "electrical" ], "properties": { "electrical": { "required": [ "syncRectifier" ], "properties": { "syncRectifier": { "required": [ "turnOnThreshold" ] } } } } } } } } },
@@ -830,6 +845,15 @@
                 },
                 "wirelessPower": {
                     "$ref": "#/$defs/wirelessPower"
+                },
+                "poePd": {
+                    "$ref": "#/$defs/poePd"
+                },
+                "poePse": {
+                    "$ref": "#/$defs/poePse"
+                },
+                "usbChargePort": {
+                    "$ref": "#/$defs/usbChargePort"
                 }
             }
         },
@@ -1900,6 +1924,146 @@
                     "description": "Rated power delivered (transmitter) or received (receiver), in W.",
                     "type": "number",
                     "minimum": 0
+                }
+            }
+        },
+        "poePd": {
+            "description": "Power over Ethernet powered-device (PD) characteristics (poePdController only). The PD's integrated pass (hot-swap) FET states its on-resistance in electrical.integratedPowerStage.onResistancePoints; UVLO on the PoE input is an electrical.uvlo[] row; thermal shutdown is a protections[] otp row. A part with an on-die DC/DC controller carries the shared PWM fields (function.intendedTopologies / modulation, switchingFrequencyMin/Max, maxDutyCycle, uvlo[] of its bias rail) as any pwmController would.",
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "poeTypes": {
+                    "description": "IEEE PoE types the PD is designed for, as the maker lists them.",
+                    "type": "array",
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": {
+                        "$ref": "./utils.json#/$defs/poeType"
+                    }
+                },
+                "maxPowerClass": {
+                    "description": "Highest IEEE 802.3 power class the PD can request (0..8).",
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 8
+                },
+                "maxPower": {
+                    "description": "Highest power available at the PD input that the sheet states for the part, in W (13 / 25.5 / 51 / 71.3 W at the IEEE classes; a non-standard mode may state more).",
+                    "type": "number",
+                    "minimum": 0
+                },
+                "dcDcController": {
+                    "description": "True if the part also contains a DC/DC converter controller (TI 'PD and DC/DC'); false for a PD interface only (TI 'PD only'). When true and the sheet names the topology, function.intendedTopologies / modulation say which.",
+                    "type": "boolean"
+                },
+                "detectionSignature": {
+                    "description": "How the 25 kOhm detection signature is presented: 'externalResistor' = a resistor on a signature pin (TI DEN, 24.9 kOhm); 'internal' = on-die.",
+                    "type": "string",
+                    "enum": [
+                        "externalResistor",
+                        "internal"
+                    ]
+                },
+                "classProgramming": {
+                    "description": "How the classification current (the requested class) is set: 'externalResistor' = one or more class-programming resistors (TI CLS, CLSA/CLSB); 'fixed' = factory-set class.",
+                    "type": "string",
+                    "enum": [
+                        "externalResistor",
+                        "fixed"
+                    ]
+                },
+                "currentLimit": {
+                    "description": "Operating current limit of the pass FET once powered, in A (minimum / typical / maximum as printed; TI 'PoE current limit').",
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
+                },
+                "inrushCurrentLimit": {
+                    "description": "Current limit of the pass FET while the input capacitance charges (inrush), in A (minimum / typical / maximum as printed).",
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
+                }
+            }
+        },
+        "poePse": {
+            "description": "Power over Ethernet power-sourcing-equipment (PSE) characteristics (poePseController only). Ports = function.channelCount; a host interface (I2C) is datasheetInfo.digitalInterface; the supply range is electrical.supplyVoltage.",
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "poeTypes": {
+                    "description": "IEEE PoE types the PSE can power, as the maker lists them.",
+                    "type": "array",
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": {
+                        "$ref": "./utils.json#/$defs/poeType"
+                    }
+                },
+                "maxPowerClass": {
+                    "description": "Highest IEEE 802.3 power class the PSE can grant on one port (0..8).",
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 8
+                },
+                "maxPowerPerPort": {
+                    "description": "Highest power the sheet states the PSE can source on one port, in W.",
+                    "type": "number",
+                    "minimum": 0
+                },
+                "pairSets": {
+                    "description": "Cable pair sets the PSE powers: 'twoPairAlternativeA' (data pairs), 'twoPairAlternativeB' (spare pairs), 'fourPair' (both).",
+                    "type": "array",
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "twoPairAlternativeA",
+                            "twoPairAlternativeB",
+                            "fourPair"
+                        ]
+                    }
+                },
+                "disconnectMethod": {
+                    "description": "How the PSE detects that the PD has gone (maintain-power-signature monitoring): 'dcDisconnect' = DC current below a threshold; 'acDisconnect' = AC impedance.",
+                    "type": "string",
+                    "enum": [
+                        "dcDisconnect",
+                        "acDisconnect"
+                    ]
+                },
+                "passFet": {
+                    "description": "Whether the per-port power FETs are on-die ('integrated', then electrical.integratedPowerStage) or external ('external').",
+                    "type": "string",
+                    "enum": [
+                        "integrated",
+                        "external"
+                    ]
+                }
+            }
+        },
+        "usbChargePort": {
+            "description": "USB charging-port controller characteristics (usbChargePortController only). Ports = function.channelCount. The part presents data-line signatures; when the part also integrates the VBUS power switch, its current limit and on-resistance are electrical.hotSwap. The input rail is electrical.supplyVoltage.",
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "chargingSchemes": {
+                    "description": "Dedicated-charging-port signatures the part can present on D+ / D-: 'bc12Dcp' = D+ shorted to D- per USB Battery Charging 1.2; 'ydt1591Shorted' = D+ shorted to D- per Chinese telecom standard YD/T 1591-2009; 'dividerDp2V0Dm2V7' = 2.0 V on D+ and 2.7 V on D-; 'dividerDp2V7Dm2V0' = 2.7 V on D+ and 2.0 V on D-; 'dividerDp2V7Dm2V7' = 2.7 V on both; 'dividerDp1V2Dm1V2' = 1.2 V on both.",
+                    "type": "array",
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "bc12Dcp",
+                            "ydt1591Shorted",
+                            "dividerDp2V0Dm2V7",
+                            "dividerDp2V7Dm2V0",
+                            "dividerDp2V7Dm2V7",
+                            "dividerDp1V2Dm1V2"
+                        ]
+                    }
+                },
+                "autoDetect": {
+                    "description": "True if the part detects the attached device and switches to the signature it needs; false if one signature is fixed.",
+                    "type": "boolean"
                 }
             }
         },

@@ -44,7 +44,8 @@ CTAS  (https://psma.com/ctas/CTAS.json)   { inputs, controller, outputs }
 │   │       │                currentMode, errorAmplifier, gateDrive, uvlo[], isolation, senseAmplifier,
 │   │       │                shuntReference, voltageReference, linearRegulator, hotSwap, syncRectifier,
 │   │       │                burstMode, brownOut, pfc, loadLine, synchronization, integratedPowerStage,
-│   │       │                ledDriver, chargePump, idealDiode, rails[], motorDriver, wirelessPower }
+│   │       │                ledDriver, chargePump, idealDiode, rails[], motorDriver, wirelessPower,
+│   │       │                poePd, poePse, usbChargePort }
 │   │       ├─ protections[] { kind*, threshold, hysteresis, mode, restartDelay, responseTime, rail }
 │   │       ├─ pins[]       { pin*, name*, function* }         (slim map for stencil wiring; the shared PEAS pin base — designator is the string `pin`, vocabulary is PEAS `pinFunction`, hoisted from CTAS controllerPinFunction 2026-08)
 │   │       ├─ digitalInterface { kind, maxClock, revision, address{}, configurableViaNvm,
@@ -145,6 +146,9 @@ pin's `function` is a gate-drive role (`gate`, `pwmOutput`, `gateHighSide`, `gat
 | `rails[]` | `pmic` only | one row per output rail: `regulator*` (`switching` / `linear` / `chargePump` / `loadSwitch`), `topology` (PEAS topology, switching rails only — the schema refuses it on any other rail), `outputVoltage` (`dimensionWithTolerance`, V), `maxOutputCurrent` (A) |
 | `motorDriver` | `motorDriver` only | `motorTypes[]` (`brushedDc` / `stepper` / `bldc` / `solenoid`), `outputStage` (`halfBridge` / `hBridge` / `threePhaseBridge` / `lowSide`), `outputStageCount`, `maxOutputCurrent`, `peakOutputCurrent` (A, per stage). On-die FETs: `integratedPowerStage`; pre-driver: `gateDrive` |
 | `wirelessPower` | `wirelessPowerController` only | `role` (`transmitter` / `receiver` / `transceiver`), `standards[]` (`qi` / `airFuel` / `proprietary`), `maxPower` (W). The coil is a MAS magnetic |
+| `poePd` | `poePdController` only (refused on any other category) | `poeTypes[]` (CTAS `poeType`: `type1` 802.3af / at Type 1, `type2` 802.3at, `type3` / `type4` 802.3bt; unique), `maxPowerClass` (0..8), `maxPower` (W at the PD input), `dcDcController` (on-die DC/DC controller or interface only), `detectionSignature` (`externalResistor` / `internal`), `classProgramming` (`externalResistor` / `fixed`), `currentLimit` and `inrushCurrentLimit` (PEAS `dimensionWithTolerance`, A, as printed). Pass-FET R_DS(on): `integratedPowerStage.onResistancePoints`; PoE-input UVLO: `uvlo[]`; an on-die DC/DC controller uses the shared PWM fields |
+| `poePse` | `poePseController` only | `poeTypes[]`, `maxPowerClass` (0..8, per port), `maxPowerPerPort` (W), `pairSets[]` (`twoPairAlternativeA` / `twoPairAlternativeB` / `fourPair`), `disconnectMethod` (`dcDisconnect` / `acDisconnect`), `passFet` (`integrated` / `external`). Ports = `function.channelCount`; I2C host = `digitalInterface` |
+| `usbChargePort` | `usbChargePortController` only | `chargingSchemes[]` (`bc12Dcp`, `ydt1591Shorted`, `dividerDp2V0Dm2V7`, `dividerDp2V7Dm2V0`, `dividerDp2V7Dm2V7`, `dividerDp1V2Dm1V2`; unique), `autoDetect`. Ports = `function.channelCount`; an integrated VBUS switch is `hotSwap` (`currentLimit`, `onResistance`) |
 
 ## Modelling rules worth knowing
 
@@ -161,6 +165,7 @@ pin's `function` is a gate-drive role (`gate`, `pwmOutput`, `gateHighSide`, `gat
 - **`ledDriver`** is the category of a part that regulates a current into a string of LEDs (analog and/or PWM dimming). Only that category may carry `electrical.ledDriver`.
 - **A charge pump has no inductor topology.** `chargePump` parts leave `function.intendedTopologies` absent (the PEAS topology enum mirrors MAS's magnetic topologies) and state their conversion ratio(s) in `electrical.chargePump.conversionRatios` instead. Inductor-based buck-boost parts are NOT charge pumps: non-inverting (4-switch / H-bridge) buck-boost is `fourSwitchBuckBoostConverter`, inverting is `invertingBuckBoostConverter`.
 - **Switch categories, by what the part does to the load:** `loadSwitch` connects a load to a rail with controlled inrush and no current limit; `eFuse` protects an input rail (current limit / circuit breaker, integrated FET); `hotSwapController` does the same with an external FET; `highSideSwitch` drives a load (lamp, solenoid, heater) through an integrated protected FET with a current-sense output; `powerMux` picks one of several input rails (`channelCount` = number of inputs); `idealDiodeController` makes a pass FET act as a diode.
+- **PoE and USB charging ports.** `poePdController` is the powered-device side of Power over Ethernet (detection signature, class, inrush-limited pass FET); a PD with an on-die DC/DC controller (TPS23753A) stays `poePdController` and carries `intendedTopologies` / `modulation` and the PWM scalars beside `electrical.poePd`. `poePseController` powers PD ports (`electrical.poePse`). `usbChargePortController` presents dedicated-charging-port signatures on D+ / D- (`electrical.usbChargePort`); the VBUS power switch is a separate part (a `loadSwitch` / `eFuse`) unless integrated, when it is `hotSwap`.
 - **`powerStage` is a driver plus its FETs**, commanded by an external PWM signal: the FETs are `integratedPowerStage`, the switching law belongs to the external controller. A driver without FETs stays `gateDriver`.
 - **`compliance` replaces the former (dangling) `business` block** the inline PEAS schema referenced; it reuses the shared `complianceTarget` primitive.
 
