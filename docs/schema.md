@@ -45,7 +45,8 @@ CTAS  (https://psma.com/ctas/CTAS.json)   { inputs, controller, outputs }
 │   │       │                shuntReference, voltageReference, linearRegulator, hotSwap, syncRectifier,
 │   │       │                burstMode, brownOut, pfc, loadLine, synchronization, integratedPowerStage,
 │   │       │                ledDriver, chargePump, idealDiode, rails[], motorDriver, wirelessPower,
-│   │       │                poePd, poePse, usbChargePort }
+│   │       │                poePd, poePse, usbChargePort, softStart, averageCurrentLimit, biasRegulator,
+│   │       │                modeStrap, frequencyDither }
 │   │       ├─ protections[] { kind*, threshold, hysteresis, mode, restartDelay, responseTime, rail }
 │   │       ├─ pins[]       { pin*, name*, function* }         (slim map for stencil wiring; the shared PEAS pin base — designator is the string `pin`, vocabulary is PEAS `pinFunction`, hoisted from CTAS controllerPinFunction 2026-08)
 │   │       ├─ digitalInterface { kind, maxClock, revision, address{}, configurableViaNvm,
@@ -75,6 +76,7 @@ Separate from the datasheet `electrical` capability sub-objects (which describe 
 - **`valleyCurrentConstantOnTime`** (ABT #3541 Part 5; TPS61240-Q1 SLVSAO4C p9) — `onTimeLaw` (optional: the sheet says the on-time is predicted from V_IN/V_OUT without printing the law). The valley threshold is the synchronous switch's `currentLimits` `valley` row.
 - **`frequencyControl`** (LLC/resonant FM) — `centerFrequency`* (Hz), `vcoGain`* (Hz/V), `minimumFrequency`/`maximumFrequency` (clamps), `deadTime` (s), `driveHigh`/`driveLow`.
 - **`pfcAverageCurrentMode`** — `switchingFrequency`* (Hz), `currentSenseGain`* (V/A), `driveHigh`/`driveLow`.
+- **`fourSwitchBuckBoost`** (ABT #3543; LM5175 class) — part form only, see "Four-switch buck-boost controllers" below.
 - **`quasiResonant`** (valley-switching offline flyback: LM5023, NCP1342 class) — `currentSenseGain`* (V/A), `maximumFrequency`* (Hz clamp), `valleyDetectThreshold`* (V, falling crossing on the auxiliary-winding sense triggers turn-on), `blankingTime` (s), `maximumDutyCycle`, `driveHigh`/`driveLow`. No clock, so no `switchingFrequency`.
 
 **Part form vs behavioural form (2026-12-01).** In `peakCurrentMode`, `pfcAverageCurrentMode` and `quasiResonant`,
@@ -152,6 +154,46 @@ pin's `function` is a gate-drive role (`gate`, `pwmOutput`, `gateHighSide`, `gat
   (LM5160 FPWM low = diode emulation, high = forced PWM). Resistor-coded configuration pins are not this form.
 - `validate.py` additionally checks the switch counts above, and that `drainPin` / `sourcePin`, the on/off-time law pins,
   `modeSelect.pin` and `fixedOutput.sensePin` name a pin of the part.
+
+**Four-switch buck-boost controllers (ABT #3543, Alf approved 2026-12-10; LM5175 SNVSA37A, LM5175-Q1 SNVSAD9, LM5176 SNVSAI1D).**
+- `behavioral.fourSwitchBuckBoost` (PART form only: a part-less block is refused, it has no behavioural form yet). One PWM
+  comparator runs two modulators on one inductor. All fields required, the block closed:
+  - `buckModulation` / `boostModulation`: `valleyCurrentMode` | `peakCurrentMode` (LM5175: buck valley, boost peak, p14).
+  - `modeSelection` `{kind: inputVersusOutput, inputSensePin, outputSensePin}`: buck while V(input) > V(output) (LM5175 `VISNS`,
+    `VOSNS`, p12). A transition mode near V_IN = V_OUT that the sheet does not print is not described.
+  - `currentSense` `{pin, returnPin, internalGain}`: the comparator sees internalGain × V(pin, returnPin) (LM5175 `CS`, `CSG`,
+    A_CS = 5, p13). The simulator finds the shunt between the two pins' nets.
+  - `comparatorOffset` (V): the constant of the comparator law, LM5175 eq.7/9 p18: buck V_COMP = 1.6 V + A_CS·R_S·i_L(valley)
+    − V_slope, boost V_COMP = 1.6 V + A_CS·R_S·i_L(peak) + V_slope.
+  - `slopeCompensation` `{kind: adaptiveCapacitor, pin, transconductance, buckOffsetCurrent, boostOffsetCurrent}`:
+    I = gm·|V_in − V_out| + offset charges the design's C_SLOPE from each clock edge (LM5175 2 µS, 6 µA, 5 µA; p7, eq.7/9).
+  - `gateOutputs` `{buckHighSide, buckLowSide, boostHighSide, boostLowSide}`: pin names; each the `output.pin` of exactly one
+    `gateDrive.outputLevels` entry (`validate.py`).
+  - Design values (R_T, C_SLOPE, R_SENSE, the MODE strap, C_SS, R_SNS, C_DITH, the EN divider) come from the circuit; the
+    closed block cannot carry them.
+- `electrical.oscillator.frequencyEquation` form `reciprocalLinearR` `{a, b, validRange}`: f = 1/(a·R + b), `a` in s/Ω, `b` in s
+  (LM5175 eq.5 p16: a = 37e-12, b = 200e-9, 100–600 kHz). Allowed with `programming: resistor`.
+- `electrical.gateDrive.deadTimes[].edge` gains `highSideOffToLowSideOn` and `lowSideOffToHighSideOn` (synchronous half-bridge
+  legs; LM5175 tDT1 / tDT2 55 ns typ, p8). `electrical.gateDrive.bootstrap` `{uvloThreshold*, uvloHysteresis*,
+  refreshThreshold}` in V across BOOT–SW (LM5175 2.73 V, 0.28 V, refresh 4.45 V; LM5176 prints no refresh threshold).
+- `electrical.currentMode.valleyLimitVoltage` (V, signed, measured as V(currentSense.pin) − V(currentSense.returnPin); LM5175
+  −0.076 V). `maxThresholdVoltage` keeps the peak limit in the same convention (LM5175 +0.170 V).
+- `electrical.softStart` `{pin*, chargeCurrent*, clampVoltage, referenceOffset, reference*: lowerOfSoftStartAndReference}`:
+  the amplifier regulates to min(referenceVoltage, V(SS) + referenceOffset) (LM5175 5.65 µA, 1.27 V, −15 mV, p6).
+- `electrical.averageCurrentLimit` `{positivePin, negativePin, threshold, transconductance, action: dischargeSoftStart}`, all
+  required (LM5175 `ISNS(+)` / `ISNS(–)`, 43/50/57 mV, 1 mS, p7).
+- `electrical.biasRegulator` `{outputPin*, inputPin*, regulationVoltage*, currentLimit, dropoutResistance, auxiliaryInput
+  {pin, switchoverVoltage}}` (LM5175 VCC from VIN 6.95/7.35/7.88 V, ≥ 65 mA, 9.3 Ω typ; BIAS above 7.25/8/8.75 V; p6).
+- `electrical.modeStrap` `{pin, sourceCurrent, levels[]}`, all required: a resistor-strapped mode pin; each level
+  `{fromVoltage, lightLoad: ccm | diodeEmulation, overload: hiccup | cycleByCycle}`. Only the first level may have
+  `fromVoltage: null` (from 0 V), and need not (LM5176 prints nothing below 1.18 V, so a voltage below its first level is
+  unprinted). Ascending order is checked by `validate.py`. Distinct from `modeSelect` (logic-level pins).
+- `electrical.frequencyDither` `{pin, current, upperThreshold, lowerThreshold, deviation}`, all required: a triangle on the
+  design's capacitor modulates f_SW by ± `deviation` (LM5175 10.5 µA, 1.27 / 1.16 V, 0.05; p7, p17). LM5176's "10 %" is
+  ambiguous (± or peak to peak) and stays unfilled.
+- `validate.py` checks that every pin these blocks name is a pin of the part, the `gateOutputs` rule above, ascending
+  `modeStrap.levels[]` and `frequencyDither.upperThreshold` > `lowerThreshold`. Example:
+  `examples/lm5175-four-switch-buck-boost.json`.
 
 (`*` = required in that branch.) A document may carry `behavioral` **without** `manufacturerInfo` (an ideal block, not a catalog part). See `examples/ideal-sync-rectifier-behavioral.json` and `examples/ideal-voltage-mode-pwm-behavioral.json`. The mirrors on the atom side are `AAS comparator.behavioral` and the TDAS behavioral blocks.
 

@@ -18,6 +18,10 @@ Four gates:
      one synchronous switch per regulation channel; converterChannel present on every switch when
      function.channelCount > 1 and within 1..channelCount; drainPin / sourcePin / onTimeLaw / offTimeLaw / modeSelect /
      fixedOutput pins name a pin of the part (part of pin_problems).
+  7. four-switch buck-boost (ABT #3543): every pin the fourSwitchBuckBoost block and the softStart /
+     averageCurrentLimit / biasRegulator / modeStrap / frequencyDither blocks name is a pin of the part; each
+     gateOutputs pin is the output.pin of exactly one gateDrive.outputLevels entry and the four are distinct;
+     modeStrap.levels[] ascend by fromVoltage; frequencyDither upperThreshold > lowerThreshold (fbb_problems).
 """
 import glob
 import json
@@ -71,7 +75,7 @@ def pin_problems(c):
     el = dsi.get("electrical", {})
     wanted = []
     cs = c.get("behavioral", {}).get("currentSense")
-    if cs:
+    if cs and "pin" in cs:
         wanted.append(("behavioral.currentSense.pin", cs["pin"]))
     osc = el.get("oscillator", {})
     if "programmingPin" in osc:
@@ -116,6 +120,56 @@ def pin_problems(c):
         if len(inputs) != len(set(inputs)):
             problems.append(f"gateDriver outputLevels entries share an inputPin: {inputs}")
     problems += switch_problems(c)
+    problems += fbb_problems(c)
+    return problems
+
+
+def _nominal(d):
+    """Scalar of a dimensionWithTolerance for ordering checks: nominal, else mid of min/max, else the one bound."""
+    if "nominal" in d:
+        return d["nominal"]
+    if "minimum" in d and "maximum" in d:
+        return (d["minimum"] + d["maximum"]) / 2
+    return d.get("maximum", d.get("minimum"))
+
+
+def fbb_problems(c):
+    """Four-switch buck-boost rules the schema cannot express (ABT #3543). Returns a list of problem strings."""
+    dsi = c.get("manufacturerInfo", {}).get("datasheetInfo", {})
+    names = {p.get("name") for p in dsi.get("pins", [])}
+    el = dsi.get("electrical", {})
+    beh = c.get("behavioral", {})
+    problems, wanted = [], []
+    if beh.get("controlScheme") == "fourSwitchBuckBoost":
+        for blk, keys in (("modeSelection", ("inputSensePin", "outputSensePin")), ("currentSense", ("returnPin",)),
+                          ("slopeCompensation", ("pin",))):
+            for k in keys:
+                if k in beh.get(blk, {}):
+                    wanted.append((f"behavioral.{blk}.{k}", beh[blk][k]))
+        go = beh.get("gateOutputs", {})
+        level_outputs = [lv.get("output", {}).get("pin") for lv in el.get("gateDrive", {}).get("outputLevels", [])]
+        for role, pin in go.items():
+            wanted.append((f"behavioral.gateOutputs.{role}", pin))
+            if level_outputs.count(pin) != 1:
+                problems.append(f"behavioral.gateOutputs.{role} = {pin!r} is the output.pin of {level_outputs.count(pin)} "
+                                f"gateDrive.outputLevels entries (exactly one)")
+        if len(set(go.values())) != len(go):
+            problems.append(f"behavioral.gateOutputs names a pin twice: {go}")
+    for blk, keys in (("softStart", ("pin",)), ("averageCurrentLimit", ("positivePin", "negativePin")),
+                      ("biasRegulator", ("outputPin", "inputPin")), ("modeStrap", ("pin",)), ("frequencyDither", ("pin",))):
+        for k in keys:
+            if k in el.get(blk, {}):
+                wanted.append((f"electrical.{blk}.{k}", el[blk][k]))
+    aux = el.get("biasRegulator", {}).get("auxiliaryInput", {})
+    if "pin" in aux:
+        wanted.append(("electrical.biasRegulator.auxiliaryInput.pin", aux["pin"]))
+    froms = [_nominal(lv["fromVoltage"]) for lv in el.get("modeStrap", {}).get("levels", []) if lv.get("fromVoltage")]
+    if froms != sorted(froms) or len(set(froms)) != len(froms):
+        problems.append(f"electrical.modeStrap.levels[] fromVoltage not strictly ascending: {froms}")
+    fd = el.get("frequencyDither", {})
+    if "upperThreshold" in fd and not fd["upperThreshold"] > fd.get("lowerThreshold", float("inf")):
+        problems.append(f"electrical.frequencyDither: upperThreshold {fd['upperThreshold']} <= lowerThreshold {fd.get('lowerThreshold')}")
+    problems += [f"{where} = {pin!r} is not in datasheetInfo.pins[].name" for where, pin in wanted if pin not in names]
     return problems
 
 
@@ -595,6 +649,65 @@ def main():
         ("usbChargePort", False, {**ucp, "chargingSchemes": ["qc3"]}),
         ("usbChargePort", False, {**ucp, "currentLimit": 2.4}),             # the VBUS switch is electrical.hotSwap
     ]
+    # 2026-12-10 (Alf, ABT #3543): four-switch buck-boost part form + its datasheet blocks
+    fbb = {"controlScheme": "fourSwitchBuckBoost", "buckModulation": "valleyCurrentMode", "boostModulation": "peakCurrentMode",
+           "modeSelection": {"kind": "inputVersusOutput", "inputSensePin": "VISNS", "outputSensePin": "VOSNS"},
+           "currentSense": {"pin": "CS", "returnPin": "CSG", "internalGain": 5}, "comparatorOffset": 1.6,
+           "slopeCompensation": {"kind": "adaptiveCapacitor", "pin": "SLOPE", "transconductance": 2e-6,
+                                 "buckOffsetCurrent": 6e-6, "boostOffsetCurrent": 5e-6},
+           "gateOutputs": {"buckHighSide": "HDRV1", "buckLowSide": "LDRV1", "boostHighSide": "HDRV2", "boostLowSide": "LDRV2"}}
+    dwt = {"minimum": 0.6, "nominal": 0.7, "maximum": 0.76}
+    ms = {"pin": "MODE", "sourceCurrent": {"nominal": 20e-6}, "levels": [
+        {"fromVoltage": None, "lightLoad": "diodeEmulation", "overload": "cycleByCycle"},
+        {"fromVoltage": dwt, "lightLoad": "diodeEmulation", "overload": "hiccup"}]}
+    cases += [
+        (B, True,  fbb),
+        ("@root", True,  {**part, B: fbb}),
+        ("@root", False, {B: fbb}),                                                   # part form only
+        (B, False, {**fbb, "switchingFrequency": 3e5}),                               # a design value in the block
+        (B, False, {**fbb, "slopeCompensation": {**fbb["slopeCompensation"], "capacitance": 100e-12}}),  # C_SLOPE
+        (B, False, {**fbb, "currentSense": {"pin": "CS", "internalGain": 5}}),        # returnPin missing
+        (B, False, {**fbb, "buckModulation": "constantOnTime"}),
+        (B, False, {**fbb, "modeSelection": {**fbb["modeSelection"], "kind": "modePin"}}),
+        (B, False, {k: v for k, v in fbb.items() if k != "gateOutputs"}),
+        (B, False, {k: v for k, v in fbb.items() if k != "comparatorOffset"}),
+        ("oscillator", True,  {"programming": "resistor", "programmingPin": "RT/SYNC",
+                               "frequencyEquation": {"form": "reciprocalLinearR", "a": 37e-12, "b": 200e-9,
+                                                     "validRange": {"minimum": 1e5, "maximum": 6e5}}}),
+        ("oscillator", False, {"programming": "capacitor",
+                               "frequencyEquation": {"form": "reciprocalLinearR", "a": 37e-12, "b": 200e-9,
+                                                     "validRange": {"minimum": 1e5, "maximum": 6e5}}}),
+        ("oscillator", False, {"programming": "resistor", "frequencyEquation": {"form": "reciprocalLinearR", "a": 37e-12,
+                                                                                "validRange": {"minimum": 1e5, "maximum": 6e5}}}),
+        ("oscillator", False, {"programming": "resistor", "frequencyEquation": {"form": "reciprocalQuadraticR", "a": 1, "b": 1,
+                                                                                "validRange": {"minimum": 1e5, "maximum": 6e5}}}),
+        ("gateDrive", True,  {"deadTimes": [{"edge": "highSideOffToLowSideOn", "value": {"nominal": 55e-9}},
+                                            {"edge": "lowSideOffToHighSideOn", "value": {"nominal": 55e-9}}],
+                              "bootstrap": {"uvloThreshold": 2.73, "uvloHysteresis": 0.28, "refreshThreshold": 4.45}}),
+        ("gateDrive", True,  {"bootstrap": {"uvloThreshold": 3.4, "uvloHysteresis": 0.15}}),
+        ("gateDrive", False, {"bootstrap": {"uvloThreshold": 3.4}}),
+        ("gateDrive", False, {"deadTimes": [{"edge": "highToLow", "value": {"nominal": 55e-9}}]}),
+        ("currentMode", True,  {"maxThresholdVoltage": 0.17, "valleyLimitVoltage": -0.076}),
+        ("softStart", True,  {"pin": "SS", "chargeCurrent": {"minimum": 4.3e-6, "nominal": 5.65e-6, "maximum": 7.25e-6},
+                              "clampVoltage": 1.27, "referenceOffset": -0.015, "reference": "lowerOfSoftStartAndReference"}),
+        ("softStart", False, {"pin": "SS", "chargeCurrent": 5.65e-6, "reference": "lowerOfSoftStartAndReference"}),
+        ("softStart", False, {"pin": "SS", "chargeCurrent": {"nominal": 5.65e-6}, "reference": "sumOfSoftStartAndReference"}),
+        ("averageCurrentLimit", True,  {"positivePin": "ISNS(+)", "negativePin": "ISNS(-)", "threshold": {"nominal": 0.05},
+                                        "transconductance": 1e-3, "action": "dischargeSoftStart"}),
+        ("averageCurrentLimit", False, {"positivePin": "ISNS(+)", "negativePin": "ISNS(-)", "threshold": {"nominal": 0.05},
+                                        "transconductance": 1e-3, "action": "limitPeak"}),
+        ("biasRegulator", True,  {"outputPin": "VCC", "inputPin": "VIN", "regulationVoltage": {"nominal": 7.35},
+                                  "currentLimit": 0.065, "dropoutResistance": 9.3,
+                                  "auxiliaryInput": {"pin": "BIAS", "switchoverVoltage": {"nominal": 8}}}),
+        ("biasRegulator", False, {"outputPin": "VCC", "inputPin": "VIN", "regulationVoltage": 7.35}),
+        ("modeStrap", True,  ms),
+        ("modeStrap", True,  {**ms, "levels": ms["levels"][1:]}),                     # null not required on level 1
+        ("modeStrap", False, {**ms, "levels": [ms["levels"][1], ms["levels"][0]]}),   # null only on the first level
+        ("modeStrap", False, {**ms, "levels": []}),
+        ("modeStrap", False, {**ms, "levels": [{**ms["levels"][1], "lightLoad": "pfm"}]}),
+        ("frequencyDither", True,  {"pin": "DITH", "current": 10.5e-6, "upperThreshold": 1.27, "lowerThreshold": 1.16, "deviation": 0.05}),
+        ("frequencyDither", False, {"pin": "DITH", "current": 10.5e-6, "upperThreshold": 1.27, "lowerThreshold": 1.16, "deviation": 5}),
+    ]
     for name, ok, inst in cases:
         ref = "https://psma.com/ctas/controller.json" if name == "@root" else C + name
         v = Draft202012Validator({"$ref": ref}, registry=registry)
@@ -670,6 +783,31 @@ def main():
         (False, mks([{**hs, "converterChannel": 1}, {**hs, "sourcePin": "SW2", "converterChannel": 1}], 2, 2)),  # two mains in ch 1
         (False, mks([{**hs, "converterChannel": 1}, {**ls}], 2, 2)),                  # converterChannel missing
         (False, mks([{**hs, "converterChannel": 3}], 1, 2)),                          # channel out of range
+    ]
+    # 2026-12-10 (Alf, ABT #3543): four-switch buck-boost pins and gateOutputs
+    fpins = [{"pin": str(i + 1), "name": n, "function": f} for i, (n, f) in enumerate([
+        ("VISNS", "vSense"), ("VOSNS", "vSense"), ("CS", "currentSensePositive"), ("CSG", "currentSenseNegative"),
+        ("SLOPE", "slopeCompensation"), ("HDRV1", "gateHighSide"), ("LDRV1", "gateLowSide"), ("HDRV2", "gateHighSide"),
+        ("LDRV2", "gateLowSide"), ("BOOT1", "bootstrap"), ("SW1", "switchNode"), ("BOOT2", "bootstrap"),
+        ("SW2", "switchNode"), ("VCC", "vcc"), ("PGND", "pgnd"), ("SS", "softStart"), ("MODE", "modeSelect")])]
+    def lvl(pin, hi, lo):
+        return {"kind": "railToRail", "highPin": hi, "lowPin": lo, "onLevel": "high", "output": {"kind": "single", "pin": pin}}
+    flv = [lvl("HDRV1", "BOOT1", "SW1"), lvl("LDRV1", "VCC", "PGND"), lvl("HDRV2", "BOOT2", "SW2"), lvl("LDRV2", "VCC", "PGND")]
+    def mkf(beh=fbb, levels=flv, p=fpins, extra=None):
+        c = mk(p, {"gateDrive": {"outputLevels": levels}, **(extra or {})})
+        c["behavioral"] = beh
+        return c
+    pin_cases += [
+        (True,  mkf()),
+        (True,  mkf(extra={"softStart": {"pin": "SS"}, "modeStrap": ms})),
+        (False, mkf(levels=flv[:3])),                                                         # LDRV2 has no entry
+        (False, mkf(beh={**fbb, "gateOutputs": {**fbb["gateOutputs"], "boostLowSide": "LDRV1"}})),  # pin used twice
+        (False, mkf(beh={**fbb, "currentSense": {**fbb["currentSense"], "returnPin": "CSN"}})),     # returnPin not listed
+        (False, mkf(beh={**fbb, "slopeCompensation": {**fbb["slopeCompensation"], "pin": "RAMP"}})),
+        (False, mkf(p=[p for p in fpins if p["name"] != "VOSNS"])),
+        (False, mkf(extra={"softStart": {"pin": "SS2"}})),
+        (False, mkf(extra={"modeStrap": {**ms, "levels": [ms["levels"][0], ms["levels"][1], {**ms["levels"][1], "fromVoltage": {"nominal": 0.5}}]}})),
+        (False, mkf(extra={"frequencyDither": {"pin": "MODE", "current": 1e-5, "upperThreshold": 1.1, "lowerThreshold": 1.2, "deviation": 0.05}})),
     ]
     for ok, c in pin_cases:
         got = not pin_problems(c)

@@ -559,6 +559,65 @@
                         { "description": "Behavioural form: the block carries the design values.", "required": [ "currentSenseGain" ], "not": { "required": [ "currentSense" ] } },
                         { "description": "Part form: the circuit sets them (see currentSense and electrical.oscillator).", "required": [ "currentSense" ], "not": { "anyOf": [ { "required": [ "currentSenseGain" ] } ] } }
                     ]
+                },
+                {
+                    "description": "Four-switch buck-boost current-mode controller (ABT #3543, Alf approved 2026-12-10; LM5175 SNVSA37A p12-p18, LM5176 SNVSAI1D p13-p19). One PWM comparator runs two modulators on one inductor: in buck mode (V(modeSelection.inputSensePin) > V(modeSelection.outputSensePin)) the buck leg switches under buckModulation while the boost high side is held on; in boost mode the boost leg switches under boostModulation while the buck high side is held on. Comparator law (LM5175 eq.7/9 p18): buck V_COMP = comparatorOffset + internalGain x V(sense) - V_slope at the current valley; boost V_COMP = comparatorOffset + internalGain x V(sense) + V_slope at the current peak, V(sense) = V(currentSense.pin, currentSense.returnPin). Any transition mode near V_IN = V_OUT that a sheet does not print is not described here. PART form only: a catalogue part (manufacturerInfo present); the design values (R_T, C_SLOPE, R_SENSE, MODE strap, C_SS, R_SNS, C_DITH, EN divider) come from the circuit and may not appear in this block.",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "controlScheme": { "type": "string", "const": "fourSwitchBuckBoost" },
+                        "buckModulation": { "description": "Current-mode law of the buck leg (LM5175: valleyCurrentMode, the clock turns the buck high side off and the comparator turns it on at the inductor-current valley).", "type": "string", "enum": [ "valleyCurrentMode", "peakCurrentMode" ] },
+                        "boostModulation": { "description": "Current-mode law of the boost leg (LM5175: peakCurrentMode, the clock turns the boost low side on and the comparator turns it off at the inductor-current peak).", "type": "string", "enum": [ "peakCurrentMode", "valleyCurrentMode" ] },
+                        "modeSelection": {
+                            "description": "How the part picks the leg. inputVersusOutput: buck while V(inputSensePin) > V(outputSensePin), boost otherwise.",
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [ "kind", "inputSensePin", "outputSensePin" ],
+                            "properties": {
+                                "kind": { "const": "inputVersusOutput" },
+                                "inputSensePin": { "description": "Name of the part pin, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 },
+                                "outputSensePin": { "description": "Name of the part pin, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 }
+                            }
+                        },
+                        "currentSense": {
+                            "description": "Differential external shunt sense: the comparator sees internalGain x V(pin, returnPin). The simulator finds the shunt between the two pins' nets in the design.",
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [ "pin", "returnPin", "internalGain" ],
+                            "properties": {
+                                "pin": { "description": "Name of the part pin, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 },
+                                "returnPin": { "description": "Name of the part pin, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 },
+                                "internalGain": { "description": "Sense-pair voltage to comparator-voltage gain, V/V, as printed or drawn (LM5175 A_CS = 5, block diagram p13).", "type": "number", "exclusiveMinimum": 0 }
+                            }
+                        },
+                        "comparatorOffset": { "description": "The constant inside the PWM comparator law, in V (LM5175: 1.6 V, eq.7/9 p18).", "type": "number" },
+                        "slopeCompensation": {
+                            "description": "The printed slope-compensation law. adaptiveCapacitor: a current I = transconductance x |V(inputSensePin) - V(outputSensePin)| + offset (buckOffsetCurrent in buck mode, boostOffsetCurrent in boost mode) charges the design's capacitor on pin from each clock edge; V_slope is that capacitor's voltage.",
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [ "kind", "pin", "transconductance", "buckOffsetCurrent", "boostOffsetCurrent" ],
+                            "properties": {
+                                "kind": { "const": "adaptiveCapacitor" },
+                                "pin": { "description": "Name of the part pin, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 },
+                                "transconductance": { "description": "In S (LM5175: 2 uS).", "type": "number", "exclusiveMinimum": 0 },
+                                "buckOffsetCurrent": { "description": "In A (LM5175: 6 uA).", "type": "number", "minimum": 0 },
+                                "boostOffsetCurrent": { "description": "In A (LM5175: 5 uA).", "type": "number", "minimum": 0 }
+                            }
+                        },
+                        "gateOutputs": {
+                            "description": "Which gate-drive pin drives which switch. Each pin is the output.pin of exactly one electrical.gateDrive.outputLevels entry (checked outside the schema).",
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [ "buckHighSide", "buckLowSide", "boostHighSide", "boostLowSide" ],
+                            "properties": {
+                                "buckHighSide": { "description": "Name of the part pin, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 },
+                                "buckLowSide": { "description": "Name of the part pin, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 },
+                                "boostHighSide": { "description": "Name of the part pin, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 },
+                                "boostLowSide": { "description": "Name of the part pin, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 }
+                            }
+                        }
+                    },
+                    "required": [ "controlScheme", "buckModulation", "boostModulation", "modeSelection", "currentSense", "comparatorOffset", "slopeCompensation", "gateOutputs" ]
                 }
             ]
         },
@@ -1015,6 +1074,21 @@
                 },
                 "usbChargePort": {
                     "$ref": "#/$defs/usbChargePort"
+                },
+                "softStart": {
+                    "$ref": "#/$defs/softStart"
+                },
+                "averageCurrentLimit": {
+                    "$ref": "#/$defs/averageCurrentLimit"
+                },
+                "biasRegulator": {
+                    "$ref": "#/$defs/biasRegulator"
+                },
+                "modeStrap": {
+                    "$ref": "#/$defs/modeStrap"
+                },
+                "frequencyDither": {
+                    "$ref": "#/$defs/frequencyDither"
                 }
             }
         },
@@ -1025,6 +1099,10 @@
             "properties": {
                 "maxThresholdVoltage": {
                     "description": "Maximum current-sense comparator threshold (peak CS clamp), in volts. SIGNED, following the datasheet's own polarity: positive when the sense element is in the source/high side so the CS pin swings up with current (UC384x 1.0 V, NCP1250 0.8 V, UCC28950 2.0 V); negative when the sense element is in the return path so the CS pin swings down with current (UCC28060/28061/28065 -0.2 V, ICE3PCS01G -0.2 V). Never store a magnitude in place of a negative datasheet value.",
+                    "type": "number"
+                },
+                "valleyLimitVoltage": {
+                    "description": "Valley current-limit threshold, in V, SIGNED and measured as V(currentSense.pin) - V(currentSense.returnPin) of a part whose behavioral currentSense is a differential pair (ABT #3543; LM5175 -0.076 V, p7, p16: the part skips a cycle when the sensed voltage does not fall below it during the off time). maxThresholdVoltage keeps the peak limit in the same convention.",
                     "type": "number"
                 }
             }
@@ -1142,7 +1220,9 @@
                         { "description": "f = k / C", "additionalProperties": false, "required": [ "form", "k", "validRange" ],
                           "properties": { "form": { "const": "inverseC" }, "k": { "description": "Printed constant k, in Hz*F.", "type": "number", "exclusiveMinimum": 0 }, "validRange": { "$ref": "#/$defs/frequencyRange" } } },
                         { "description": "f = k * R^(-n)", "additionalProperties": false, "required": [ "form", "k", "n", "validRange" ],
-                          "properties": { "form": { "const": "powerR" }, "k": { "description": "Printed constant k, in Hz*ohm^n.", "type": "number", "exclusiveMinimum": 0 }, "n": { "description": "Printed exponent n.", "type": "number", "exclusiveMinimum": 0 }, "validRange": { "$ref": "#/$defs/frequencyRange" } } }
+                          "properties": { "form": { "const": "powerR" }, "k": { "description": "Printed constant k, in Hz*ohm^n.", "type": "number", "exclusiveMinimum": 0 }, "n": { "description": "Printed exponent n.", "type": "number", "exclusiveMinimum": 0 }, "validRange": { "$ref": "#/$defs/frequencyRange" } } },
+                        { "description": "f = 1 / (a * R + b) (LM5175 eq.5 p16: a = 37e-12 s/ohm, b = 200e-9 s)", "additionalProperties": false, "required": [ "form", "a", "b", "validRange" ],
+                          "properties": { "form": { "const": "reciprocalLinearR" }, "a": { "description": "Printed slope a, in s/ohm.", "type": "number", "exclusiveMinimum": 0 }, "b": { "description": "Printed offset b, in s.", "type": "number", "minimum": 0 }, "validRange": { "$ref": "#/$defs/frequencyRange" } } }
                     ]
                 }
             },
@@ -1165,7 +1245,7 @@
                     "if": { "required": [ "frequencyEquation" ] },
                     "then": { "anyOf": [
                         { "properties": { "programming": { "const": "resistorCapacitor" }, "frequencyEquation": { "properties": { "form": { "const": "inverseRC" } } } } },
-                        { "properties": { "programming": { "const": "resistor" }, "frequencyEquation": { "properties": { "form": { "enum": [ "inverseR", "powerR" ] } } } } },
+                        { "properties": { "programming": { "const": "resistor" }, "frequencyEquation": { "properties": { "form": { "enum": [ "inverseR", "powerR", "reciprocalLinearR" ] } } } } },
                         { "properties": { "programming": { "const": "capacitor" }, "frequencyEquation": { "properties": { "form": { "const": "inverseC" } } } } }
                     ] }
                 }
@@ -1318,13 +1398,26 @@
                                     "legCD",
                                     "leadingEdge",
                                     "trailingEdge",
-                                    "primaryToSyncRectifier"
+                                    "primaryToSyncRectifier",
+                                    "highSideOffToLowSideOn",
+                                    "lowSideOffToHighSideOn"
                                 ]
                             },
                             "value": {
                                 "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
                             }
                         }
+                    }
+                },
+                "bootstrap": {
+                    "description": "Printed bootstrap (BOOT-to-SW) supervision of the high-side drivers, in V across BOOT-SW (ABT #3543). uvloThreshold: the high-side driver is held off below it; it is released at uvloThreshold + uvloHysteresis. refreshThreshold: below it the part forces a low-side pulse to recharge the bootstrap capacitor of a held-on high side; absent = not printed.",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [ "uvloThreshold", "uvloHysteresis" ],
+                    "properties": {
+                        "uvloThreshold": { "type": "number", "exclusiveMinimum": 0 },
+                        "uvloHysteresis": { "type": "number", "minimum": 0 },
+                        "refreshThreshold": { "type": "number", "exclusiveMinimum": 0 }
                     }
                 },
                 "adaptiveDeadTime": {
@@ -1339,6 +1432,105 @@
                     "description": "True if output slew rate is adjustable (GaN smart drivers, RDRV).",
                     "type": "boolean"
                 }
+            }
+        },
+        "softStart": {
+            "description": "Printed soft-start of a part with a soft-start pin (ABT #3543). chargeCurrent flows into the design's capacitor on pin until clampVoltage; reference lowerOfSoftStartAndReference: the error amplifier regulates to the lower of electrical.referenceVoltage and V(pin) + referenceOffset (LM5175 p6, block diagram p13: 5.65 uA, clamp 1.27 V, V_FB - V_SS = -15 mV).",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [ "pin", "chargeCurrent", "reference" ],
+            "properties": {
+                "pin": { "description": "Soft-start pin, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 },
+                "chargeCurrent": { "description": "In A.", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" },
+                "clampVoltage": { "description": "Voltage the soft-start pin is clamped to, in V. Absent = not printed.", "type": "number", "exclusiveMinimum": 0 },
+                "referenceOffset": { "description": "V(feedback) - V(soft-start pin) while soft start is in control, in V. Absent = not printed.", "type": "number" },
+                "reference": { "const": "lowerOfSoftStartAndReference" }
+            }
+        },
+        "averageCurrentLimit": {
+            "description": "Printed average-current loop (ABT #3543; LM5175 p7, p16): a transconductance amplifier on V(positivePin, negativePin) against threshold; above the threshold it sinks transconductance x (V - threshold) from the soft-start capacitor (action dischargeSoftStart), which lowers the regulation reference.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [ "positivePin", "negativePin", "threshold", "transconductance", "action" ],
+            "properties": {
+                "positivePin": { "type": "string", "minLength": 1 },
+                "negativePin": { "type": "string", "minLength": 1 },
+                "threshold": { "description": "In V.", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" },
+                "transconductance": { "description": "In S.", "type": "number", "exclusiveMinimum": 0 },
+                "action": { "const": "dischargeSoftStart" }
+            }
+        },
+        "biasRegulator": {
+            "description": "Printed internal bias (VCC) regulator (ABT #3543; LM5175 p6, p14). V(outputPin) = min(regulationVoltage, V(source) - dropoutResistance x I), I limited to currentLimit; source = auxiliaryInput.pin while its voltage is above auxiliaryInput.switchoverVoltage, else inputPin.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [ "outputPin", "inputPin", "regulationVoltage" ],
+            "properties": {
+                "outputPin": { "type": "string", "minLength": 1 },
+                "inputPin": { "type": "string", "minLength": 1 },
+                "regulationVoltage": { "description": "In V.", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" },
+                "currentLimit": { "description": "Printed current limit, in A (LM5175 prints a minimum, 65 mA). Absent = not printed.", "type": "number", "exclusiveMinimum": 0 },
+                "dropoutResistance": { "description": "Printed dropout resistance, in ohm (LM5175 9.3 ohm typ at 3.5 V in, 30 mA). Absent = not printed.", "type": "number", "exclusiveMinimum": 0 },
+                "auxiliaryInput": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [ "pin", "switchoverVoltage" ],
+                    "properties": {
+                        "pin": { "type": "string", "minLength": 1 },
+                        "switchoverVoltage": { "description": "In V.", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" }
+                    }
+                }
+            }
+        },
+        "modeStrapLevel": {
+            "description": "One printed level of a resistor-strapped mode pin: from fromVoltage up to the next level's fromVoltage the part runs lightLoad / overload.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [ "fromVoltage", "lightLoad", "overload" ],
+            "properties": {
+                "fromVoltage": { "description": "Printed threshold voltage, in V.", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" },
+                "lightLoad": { "type": "string", "enum": [ "ccm", "diodeEmulation" ] },
+                "overload": { "type": "string", "enum": [ "hiccup", "cycleByCycle" ] }
+            }
+        },
+        "modeStrapFirstLevel": {
+            "description": "The first modeStrap level: as modeStrapLevel, but fromVoltage may be null (= from 0 V).",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [ "fromVoltage", "lightLoad", "overload" ],
+            "properties": {
+                "fromVoltage": { "oneOf": [ { "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" }, { "type": "null" } ] },
+                "lightLoad": { "$ref": "#/$defs/modeStrapLevel/properties/lightLoad" },
+                "overload": { "$ref": "#/$defs/modeStrapLevel/properties/overload" }
+            }
+        },
+        "modeStrap": {
+            "description": "Resistor-strapped mode pin (ABT #3543; LM5175 p7, p19): the pin sources sourceCurrent into the design's strap resistor (or is tied to a rail) and the resulting voltage selects a level. levels[] ascending by fromVoltage; only the first level may have fromVoltage null (= from 0 V), and it need not: a part that prints nothing below its first threshold starts there (a voltage below it is unprinted). Ascending order is checked outside the schema.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [ "pin", "sourceCurrent", "levels" ],
+            "properties": {
+                "pin": { "type": "string", "minLength": 1 },
+                "sourceCurrent": { "description": "In A.", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" },
+                "levels": {
+                    "type": "array",
+                    "minItems": 1,
+                    "prefixItems": [ { "$ref": "#/$defs/modeStrapFirstLevel" } ],
+                    "items": { "$ref": "#/$defs/modeStrapLevel" }
+                }
+            }
+        },
+        "frequencyDither": {
+            "description": "Printed frequency dither (ABT #3543; LM5175 p7, p17): current charges and discharges the design's capacitor on pin between lowerThreshold and upperThreshold; the triangle modulates the switching frequency by +/- deviation (a fraction of the nominal).",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [ "pin", "current", "upperThreshold", "lowerThreshold", "deviation" ],
+            "properties": {
+                "pin": { "type": "string", "minLength": 1 },
+                "current": { "description": "In A.", "type": "number", "exclusiveMinimum": 0 },
+                "upperThreshold": { "description": "In V.", "type": "number" },
+                "lowerThreshold": { "description": "In V.", "type": "number" },
+                "deviation": { "description": "Fraction of the nominal frequency, +/-.", "type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1 }
             }
         },
         "uvlo": {

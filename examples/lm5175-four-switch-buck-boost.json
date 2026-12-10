@@ -1,0 +1,460 @@
+{
+  "inputs": {
+    "designRequirements": {
+      "name": "Four-switch buck-boost controller, closed loop",
+      "category": "pwmController",
+      "topology": "fourSwitchBuckBoostConverter",
+      "modulation": "peakCurrentMode",
+      "switchingFrequency": {
+        "nominal": 384000.0
+      }
+    }
+  },
+  "controller": {
+    "manufacturerInfo": {
+      "name": "Texas Instruments",
+      "reference": "LM5175",
+      "status": "production",
+      "datasheetUrl": "https://www.ti.com/lit/ds/symlink/lm5175.pdf",
+      "datasheetInfo": {
+        "part": {
+          "deviceType": "controller",
+          "partNumber": "LM5175"
+        },
+        "function": {
+          "category": "pwmController",
+          "intendedTopologies": [
+            "fourSwitchBuckBoostConverter"
+          ]
+        },
+        "electrical": {
+          "supplyVoltage": {
+            "minimum": 3.5,
+            "maximum": 42.0
+          },
+          "switchingFrequencyMin": 100000.0,
+          "switchingFrequencyMax": 600000.0,
+          "oscillator": {
+            "programming": "resistor",
+            "programmingPin": "RT/SYNC",
+            "frequencyEquation": {
+              "form": "reciprocalLinearR",
+              "a": 3.7e-11,
+              "b": 2e-07,
+              "validRange": {
+                "minimum": 100000.0,
+                "maximum": 600000.0
+              }
+            }
+          },
+          "referenceVoltage": {
+            "minimum": 0.788,
+            "nominal": 0.8,
+            "maximum": 0.812
+          },
+          "currentMode": {
+            "maxThresholdVoltage": 0.17,
+            "valleyLimitVoltage": -0.076
+          },
+          "errorAmplifier": {
+            "type": "transconductance",
+            "transconductance": 0.00127,
+            "gainBandwidth": 2000000.0,
+            "outputSourceCurrent": 0.00028,
+            "outputSinkCurrent": 0.00028,
+            "outputLevels": {
+              "low": {
+                "referencePin": "AGND",
+                "level": {
+                  "nominal": 0.3
+                }
+              },
+              "high": {
+                "referencePin": "AGND",
+                "level": {
+                  "nominal": 3.0
+                }
+              }
+            }
+          },
+          "gateDrive": {
+            "sourceCurrentPeak": 1.8,
+            "sinkCurrentPeak": 2.2,
+            "outputLevels": [
+              {
+                "kind": "railToRail",
+                "highPin": "BOOT1",
+                "lowPin": "SW1",
+                "onLevel": "high",
+                "output": {
+                  "kind": "single",
+                  "pin": "HDRV1",
+                  "pullUpResistance": {
+                    "nominal": 1.9
+                  },
+                  "pullDownResistance": {
+                    "nominal": 1.3
+                  }
+                }
+              },
+              {
+                "kind": "railToRail",
+                "highPin": "VCC",
+                "lowPin": "PGND",
+                "onLevel": "high",
+                "output": {
+                  "kind": "single",
+                  "pin": "LDRV1",
+                  "pullUpResistance": {
+                    "nominal": 2.0
+                  },
+                  "pullDownResistance": {
+                    "nominal": 1.5
+                  }
+                }
+              },
+              {
+                "kind": "railToRail",
+                "highPin": "BOOT2",
+                "lowPin": "SW2",
+                "onLevel": "high",
+                "output": {
+                  "kind": "single",
+                  "pin": "HDRV2",
+                  "pullUpResistance": {
+                    "nominal": 1.9
+                  },
+                  "pullDownResistance": {
+                    "nominal": 1.3
+                  }
+                }
+              },
+              {
+                "kind": "railToRail",
+                "highPin": "VCC",
+                "lowPin": "PGND",
+                "onLevel": "high",
+                "output": {
+                  "kind": "single",
+                  "pin": "LDRV2",
+                  "pullUpResistance": {
+                    "nominal": 2.0
+                  },
+                  "pullDownResistance": {
+                    "nominal": 1.5
+                  }
+                }
+              }
+            ],
+            "deadTimes": [
+              {
+                "edge": "highSideOffToLowSideOn",
+                "value": {
+                  "nominal": 5.5e-08
+                }
+              },
+              {
+                "edge": "lowSideOffToHighSideOn",
+                "value": {
+                  "nominal": 5.5e-08
+                }
+              }
+            ],
+            "bootstrap": {
+              "uvloThreshold": 2.73,
+              "uvloHysteresis": 0.28,
+              "refreshThreshold": 4.45
+            }
+          },
+          "uvlo": [
+            {
+              "startThreshold": 3.27,
+              "stopThreshold": 3.11,
+              "side": "input"
+            }
+          ],
+          "softStart": {
+            "pin": "SS",
+            "chargeCurrent": {
+              "minimum": 4.3e-06,
+              "nominal": 5.65e-06,
+              "maximum": 7.25e-06
+            },
+            "clampVoltage": 1.27,
+            "referenceOffset": -0.015,
+            "reference": "lowerOfSoftStartAndReference"
+          },
+          "averageCurrentLimit": {
+            "positivePin": "ISNS(+)",
+            "negativePin": "ISNS(–)",
+            "threshold": {
+              "minimum": 0.043,
+              "nominal": 0.05,
+              "maximum": 0.057
+            },
+            "transconductance": 0.001,
+            "action": "dischargeSoftStart"
+          },
+          "biasRegulator": {
+            "outputPin": "VCC",
+            "inputPin": "VIN",
+            "regulationVoltage": {
+              "minimum": 6.95,
+              "nominal": 7.35,
+              "maximum": 7.88
+            },
+            "currentLimit": 0.065,
+            "dropoutResistance": 9.3,
+            "auxiliaryInput": {
+              "pin": "BIAS",
+              "switchoverVoltage": {
+                "minimum": 7.25,
+                "nominal": 8.0,
+                "maximum": 8.75
+              }
+            }
+          },
+          "modeStrap": {
+            "pin": "MODE",
+            "sourceCurrent": {
+              "minimum": 1.7e-05,
+              "nominal": 2e-05,
+              "maximum": 2.3e-05
+            },
+            "levels": [
+              {
+                "fromVoltage": null,
+                "lightLoad": "diodeEmulation",
+                "overload": "cycleByCycle"
+              },
+              {
+                "fromVoltage": {
+                  "minimum": 0.6,
+                  "nominal": 0.7,
+                  "maximum": 0.76
+                },
+                "lightLoad": "diodeEmulation",
+                "overload": "hiccup"
+              },
+              {
+                "fromVoltage": {
+                  "minimum": 1.18,
+                  "nominal": 1.28,
+                  "maximum": 1.38
+                },
+                "lightLoad": "ccm",
+                "overload": "hiccup"
+              },
+              {
+                "fromVoltage": {
+                  "minimum": 2.22,
+                  "nominal": 2.4,
+                  "maximum": 2.6
+                },
+                "lightLoad": "ccm",
+                "overload": "cycleByCycle"
+              }
+            ]
+          },
+          "frequencyDither": {
+            "pin": "DITH",
+            "current": 1.05e-05,
+            "upperThreshold": 1.27,
+            "lowerThreshold": 1.16,
+            "deviation": 0.05
+          }
+        },
+        "protections": [
+          {
+            "kind": "ovp",
+            "threshold": 0.86,
+            "hysteresis": 0.021,
+            "rail": "output"
+          },
+          {
+            "kind": "otp",
+            "threshold": 165,
+            "hysteresis": 15
+          }
+        ],
+        "pins": [
+          {
+            "pin": "1",
+            "name": "EN/UVLO",
+            "function": "enable"
+          },
+          {
+            "pin": "2",
+            "name": "VIN",
+            "function": "vin"
+          },
+          {
+            "pin": "3",
+            "name": "VISNS",
+            "function": "vSense"
+          },
+          {
+            "pin": "4",
+            "name": "MODE",
+            "function": "modeSelect"
+          },
+          {
+            "pin": "5",
+            "name": "DITH",
+            "function": "frequencySet"
+          },
+          {
+            "pin": "6",
+            "name": "RT/SYNC",
+            "function": "rt"
+          },
+          {
+            "pin": "7",
+            "name": "SLOPE",
+            "function": "slopeCompensation"
+          },
+          {
+            "pin": "8",
+            "name": "SS",
+            "function": "softStart"
+          },
+          {
+            "pin": "9",
+            "name": "COMP",
+            "function": "compensation"
+          },
+          {
+            "pin": "10",
+            "name": "AGND",
+            "function": "agnd"
+          },
+          {
+            "pin": "11",
+            "name": "FB",
+            "function": "feedback"
+          },
+          {
+            "pin": "12",
+            "name": "VOSNS",
+            "function": "vSense"
+          },
+          {
+            "pin": "13",
+            "name": "ISNS(–)",
+            "function": "currentSenseNegative"
+          },
+          {
+            "pin": "14",
+            "name": "ISNS(+)",
+            "function": "currentSensePositive"
+          },
+          {
+            "pin": "15",
+            "name": "CSG",
+            "function": "currentSenseNegative"
+          },
+          {
+            "pin": "16",
+            "name": "CS",
+            "function": "currentSensePositive"
+          },
+          {
+            "pin": "17",
+            "name": "PGOOD",
+            "function": "powerGood"
+          },
+          {
+            "pin": "18",
+            "name": "SW2",
+            "function": "switchNode"
+          },
+          {
+            "pin": "19",
+            "name": "HDRV2",
+            "function": "gateHighSide"
+          },
+          {
+            "pin": "20",
+            "name": "BOOT2",
+            "function": "bootstrap"
+          },
+          {
+            "pin": "21",
+            "name": "LDRV2",
+            "function": "gateLowSide"
+          },
+          {
+            "pin": "22",
+            "name": "PGND",
+            "function": "pgnd"
+          },
+          {
+            "pin": "23",
+            "name": "VCC",
+            "function": "vcc"
+          },
+          {
+            "pin": "24",
+            "name": "BIAS",
+            "function": "vbias"
+          },
+          {
+            "pin": "25",
+            "name": "LDRV1",
+            "function": "gateLowSide"
+          },
+          {
+            "pin": "26",
+            "name": "BOOT1",
+            "function": "bootstrap"
+          },
+          {
+            "pin": "27",
+            "name": "HDRV1",
+            "function": "gateHighSide"
+          },
+          {
+            "pin": "28",
+            "name": "SW1",
+            "function": "switchNode"
+          },
+          {
+            "pin": "PAD",
+            "name": "PowerPAD",
+            "function": "thermalPad"
+          }
+        ]
+      }
+    },
+    "behavioral": {
+      "controlScheme": "fourSwitchBuckBoost",
+      "buckModulation": "valleyCurrentMode",
+      "boostModulation": "peakCurrentMode",
+      "modeSelection": {
+        "kind": "inputVersusOutput",
+        "inputSensePin": "VISNS",
+        "outputSensePin": "VOSNS"
+      },
+      "currentSense": {
+        "pin": "CS",
+        "returnPin": "CSG",
+        "internalGain": 5
+      },
+      "comparatorOffset": 1.6,
+      "slopeCompensation": {
+        "kind": "adaptiveCapacitor",
+        "pin": "SLOPE",
+        "transconductance": 2e-06,
+        "buckOffsetCurrent": 6e-06,
+        "boostOffsetCurrent": 5e-06
+      },
+      "gateOutputs": {
+        "buckHighSide": "HDRV1",
+        "buckLowSide": "LDRV1",
+        "boostHighSide": "HDRV2",
+        "boostLowSide": "LDRV2"
+      }
+    }
+  },
+  "outputs": []
+}
