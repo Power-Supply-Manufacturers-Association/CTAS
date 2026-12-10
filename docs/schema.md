@@ -69,7 +69,10 @@ Separate from the datasheet `electrical` capability sub-objects (which describe 
 - **`synchronousRectifier`** — `sensing` (`current` = secondary/tank-current sign via a sense element — the robust choice for resonant converters; `drainSource` = per-switch Vds body-diode emulation), `topology` (fullBridge/halfBridge/centerTapped), `driveHigh`/`driveLow` (gate-drive rails), then ONE of two forms: the one-level `threshold` + `hysteresis` (half-width on the sensed signal), or (2026-12-05) the two-level `turnOnThreshold` + `turnOffThreshold` (V; both or neither, and never with `threshold`/`hysteresis`). Either form may add `minimumOnTime` / `minimumOffTime` (s, > 0): once on (off), the gate stays on (off) at least that long. A catalogue part whose `electrical.syncRectifier` states any of these four may not repeat it in `behavioral` (the lowering reads it from `electrical`). `ctas_to_cias` lowers only the one-level form; `threshold` is required there (no default), and a document stating the two-level form or a timer, in `behavioral` or in `electrical.syncRectifier`, is refused with `CtasConversionReason::Unsupported` until the two-comparator + latch + one-shot emitter exists.
 - **`voltageModePWM`** — `switchingFrequency`* (Hz), `rampAmplitude`* (V; modulator gain = 1/Vramp), `maximumDutyCycle`, `driveHigh`/`driveLow`. Part form (catalogue controller, 2026-12-02): `ramp` instead of `switchingFrequency`/`rampAmplitude`: `{kind: "fixed", amplitude}` (printed V) or `{kind: "inputFeedForward", fractionOfInput, inputPin}` (TPS40200: VDD/10); the frequency comes from `electrical.oscillator`.
 - **`peakCurrentMode`** — `switchingFrequency`* (Hz), `currentSenseGain`* (V/A), `slopeCompensation` (V/s; absent = none), `maximumDutyCycle`, `driveHigh`/`driveLow`. Lowered as a real PWM latch: EDGE-SET (once per oscillator cycle, at the clock's rising crossing of its logic midpoint) and RESET-DOMINANT (after a current-sense or max-duty reset the gate stays off until the next cycle's edge); `driveHigh` must differ from `driveLow` (the edge logic reads the gate's on/off state from the swing).
-- **`constantOnTime`** — `onTime`* (s), `minimumOffTime` (s; absent = no blanking), `driveHigh`/`driveLow`.
+- **`constantOnTime`** — behavioural form: `onTime`* (s), `minimumOffTime` (s; absent = no blanking), `driveHigh`/`driveLow`. Part form (ABT #3541): `onTimeLaw`*, `feedbackReference`, `rippleSource` (see below).
+- **`constantOffTime`** (ABT #3541 Part 5; TPS61089 adaptive constant-off-time peak-current boost) — `currentSense`* (internal form `{switch: main, transresistance}` only), `offTimeLaw`* (`{form: boostFrequencyResistor, k, capacitance, delay, programmingPin, inputPin, outputPin}`: R = k (1/f_SW − delay·V_OUT/V_IN)/capacitance, SLVSD38C p14 Eq 3 with k = 4, C_FREQ = 24 pF, t_DELAY = 86 ns; in CCM t_off = (C·R/k)·V_IN/V_OUT + delay).
+- **`hystereticCurrentMode`** (ABT #3541 Part 5; TPS61099 SLVSD88M p10) — `currentRipple`* (PEAS `dimensionWithTolerance`, A peak-to-peak; 300 mA typ). The error amplifier sets the band's offset; that law is not printed.
+- **`valleyCurrentConstantOnTime`** (ABT #3541 Part 5; TPS61240-Q1 SLVSAO4C p9) — `onTimeLaw` (optional: the sheet says the on-time is predicted from V_IN/V_OUT without printing the law). The valley threshold is the synchronous switch's `currentLimits` `valley` row.
 - **`frequencyControl`** (LLC/resonant FM) — `centerFrequency`* (Hz), `vcoGain`* (Hz/V), `minimumFrequency`/`maximumFrequency` (clamps), `deadTime` (s), `driveHigh`/`driveLow`.
 - **`pfcAverageCurrentMode`** — `switchingFrequency`* (Hz), `currentSenseGain`* (V/A), `driveHigh`/`driveLow`.
 - **`quasiResonant`** (valley-switching offline flyback: LM5023, NCP1342 class) — `currentSenseGain`* (V/A), `maximumFrequency`* (Hz clamp), `valleyDetectThreshold`* (V, falling crossing on the auxiliary-winding sense triggers turn-on), `blankingTime` (s), `maximumDutyCycle`, `driveHigh`/`driveLow`. No clock, so no `switchingFrequency`.
@@ -116,6 +119,40 @@ pin's `function` is a gate-drive role (`gate`, `pwmOutput`, `gateHighSide`, `gat
 `sourcePin` ≠ `sinkPin`, no pin is the output of two entries, a `regulatedCappedBySupply` entry's `supplyPin` ≠
 `referencePin`, and a gateDriver's entries do not share an `inputPin`.
 
+**Converter ICs with integrated switches (ABT #3541, Alf approved 2026-12-10).**
+- `electrical.integratedPowerStage.switches[]` (≥ 1): each integrated power switch, closed, `{role*, drainPin*, sourcePin*,
+  channelType, converterChannel, onResistancePoints | semiconductorRef, currentLimits[], bodyDiode, offStateLeakage}`.
+  `role` `main` = the switch the control law turns on (buck high side, boost / flyback low side), `synchronous` = the
+  complementary rectifier. `drainPin` / `sourcePin` name `pins[]` (buck HS `VIN`/`SW`, LS `SW`/`PGND`; boost LS `SW`/`GND`,
+  rectifier `VOUT`/`SW`). `channelType` `nChannel` | `pChannel`. `converterChannel` (1 .. `function.channelCount`) is required
+  when `channelCount` > 1. `onResistancePoints` rows have the CTAS 533e1e8 shape. `currentLimits[]` `{kind*, current*,
+  conditions}`: `peak` (main only: ends the on-time cycle by cycle), `valley` (synchronous: holds the next on-time off until the
+  current falls below it), `negative` (synchronous: turns it off at that reverse current, a negative value), `zeroCross`
+  (synchronous: diode-emulation turn-off). `current` is a PEAS `dimensionWithTolerance` in A, signed, positive in the switch's
+  normal conduction direction. `conditions` `{junctionTemperature, inputVoltage}` when printed. `bodyDiode`
+  `{forwardVoltage*, current*}` and `offStateLeakage` `{current*, voltage*}` only when printed. Exactly one `main` and at most
+  one `synchronous` (schema, single-channel; `validate.py` per channel for multi-channel parts); `switchCount` ==
+  `switches.length` (`validate.py`). `switches` and the single-FET `onResistancePoints` are mutually exclusive. Hiccup stays in
+  `protections[]`. Example: TPS54202 (SLVSD26C p5) main `VIN`→`SW` 148 mΩ, `peak` 2.5/3.2/3.9 A; synchronous `SW`→`GND` 78 mΩ,
+  `valley` 2.0/3.0/4.3 A.
+- `behavioral.currentSense` (peakCurrentMode) is a `oneOf`: `{pin, internalGain}` (external shunt, unchanged) or
+  `{switch: "main", transresistance}` (V/A; the comparator sees transresistance × I(main switch); printed, or the exact
+  reciprocal of a printed A/V figure: TPS54360 12 A/V → 1/12). With the internal form `slopeRamp` is required:
+  `{kind: perCycle, amplitude}` (V per clock period; LM5001 0.45 V), `{kind: slope, rate}` (V/s), `{kind: none}`, or
+  `{kind: notPrinted}` (a ramp exists, its size is not printed: the simulator refuses, never uses zero). A catalogue part may not
+  carry `slopeCompensation` (a design value).
+- `behavioral.constantOnTime` part form: `onTimeLaw` (`$defs/onTimeLaw`): `{form: inverseInput, k, programmingPin, inputPin}`
+  t_ON = k·R_prog/V(inputPin) (LM5017 / LM5160 k = 1e-10 C), `{form: outputOverInput, k, inputPin, outputPin}`
+  t_ON = k·V(outputPin)/V(inputPin) (TPS62160-Q1 420 ns, TPS62175 1 µs), `{form: fixed, onTime}`. `feedbackReference`
+  `internal` (FB vs `referenceVoltage`) | `errorAmplifierOutput` (FB vs the part's own amplifier output, LM5160);
+  `rippleSource` `external` | `internalEmulated` (DCS-Control). A catalogue part's `constantOnTime` requires `onTimeLaw` and may
+  not carry `onTime` / `minimumOffTime` (it reads `electrical.minOnTime` / `minOffTime`).
+- `electrical.fixedOutput` `{voltage*, sensePin*}`: internal divider, used instead of `referenceVoltage` + external divider.
+- `electrical.modeSelect` `{pin*, low*, high*}`, each `forcedPwm` | `autoLightLoad`: what each level of a logic mode pin selects
+  (LM5160 FPWM low = diode emulation, high = forced PWM). Resistor-coded configuration pins are not this form.
+- `validate.py` additionally checks the switch counts above, and that `drainPin` / `sourcePin`, the on/off-time law pins,
+  `modeSelect.pin` and `fixedOutput.sensePin` name a pin of the part.
+
 (`*` = required in that branch.) A document may carry `behavioral` **without** `manufacturerInfo` (an ideal block, not a catalog part). See `examples/ideal-sync-rectifier-behavioral.json` and `examples/ideal-voltage-mode-pwm-behavioral.json`. The mirrors on the atom side are `AAS comparator.behavioral` and the TDAS behavioral blocks.
 
 ## Which capability sub-object belongs to which category
@@ -138,7 +175,7 @@ pin's `function` is a gate-drive role (`gate`, `pwmOutput`, `gateHighSide`, `gat
 | `pfc` | PFC controllers | `multiplierInput`, `lineFeedforward`, `frequencyFoldbackFloor`, `valleySwitching` |
 | `loadLine` | multiphase VR | droop `slope`, `dcrSenseSupported` |
 | `synchronization` | parallelable / interleaved | `role` (master/slave), `frequencyMultiplier`, `phaseShift` (inter-chip) |
-| `integratedPowerStage` | GaN/Si power-stage ICs, controllers with an internal FET | `semiconductorRef` → a SAS device (CTAS owns only the driver/protection half; FET physics live in SAS), or, when no SAS record exists for a FET that lives only inside the controller, `onResistancePoints[]` (`{onResistance*` PEAS `dimensionWithTolerance` ohm, typical in `nominal` / bound in `maximum`, `junctionTemperature` °C, `gateDriveVoltage` V, `drainCurrent` A`}`, one row per printed condition; TPS92515: 290 mΩ typ / 500 mΩ max at V_BOOT 5 V, 25 °C, 200 mA). The two are mutually exclusive; `switchCount` |
+| `integratedPowerStage` | GaN/Si power-stage ICs, controllers with an internal FET | `semiconductorRef` → a SAS device (CTAS owns only the driver/protection half; FET physics live in SAS), or, when no SAS record exists for a FET that lives only inside the controller, `onResistancePoints[]` (`{onResistance*` PEAS `dimensionWithTolerance` ohm, typical in `nominal` / bound in `maximum`, `junctionTemperature` °C, `gateDriveVoltage` V, `drainCurrent` A`}`, one row per printed condition; TPS92515: 290 mΩ typ / 500 mΩ max at V_BOOT 5 V, 25 °C, 200 mA). The two are mutually exclusive; `switchCount`. A converter IC lists each switch with its pins, role and current limits in `switches[]` (ABT #3541, see the behavioural section) |
 | `ledDriver` | `ledDriver` only (2026-12-05; the schema refuses it on any other category) | `regulatedQuantity` (`outputCurrent`), `dimmingMethods[]` (unique: `analog` / `pwm` / `shuntFet` / `none`), `currentSenseThreshold` (PEAS `dimensionWithTolerance`, V, at the full-scale setting), `analogDimmingGain` (V/V), `analogDimmingRange` (`dimensionWithTolerance`, V). The switching law stays in `function.modulation` / `intendedTopologies` / `electrical.oscillator` (TPS92515: `constantOffTime`, `buckConverter`) |
 | `hotSwap` (addition) | `highSideSwitch` | `currentSenseRatio` (PEAS `dimensionWithTolerance`, dimensionless k_ILIS = I_LOAD / I_SENSE of a current-output sense pin; a voltage-output monitor stays `currentMonitorGain`, V/A). The block's other fields serve `highSideSwitch` and `powerMux` unchanged (`currentLimit`, `onResistance`, `reverseBlocking`, `faultResponse`) |
 | `chargePump` | `chargePump` only (refused on any other category) | `conversionRatios[]` (signed V_OUT/V_IN, unique, non-zero: -1 inverter, 2 doubler, 0.5 step-down; several for multi-mode pumps), `regulation` (`unregulated` / `regulated`), `outputVoltage` (V, fixed regulated parts), `adjustableRange` (`dimensionWithTolerance`, V), `maxOutputCurrent` (A), `outputResistance` (`dimensionWithTolerance`, ohm, unregulated pumps), `flyingCapacitorCount`. Input rail = `supplyVoltage`; pump clock = `switchingFrequencyMin/Max`; `intendedTopologies` stays absent |

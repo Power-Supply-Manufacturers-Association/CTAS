@@ -1,0 +1,154 @@
+{
+    "inputs": {
+        "designRequirements": {
+            "name": "Fly-Buck primary: 18-30 V in, 5.3 V out, constant-on-time synchronous buck with integrated switches",
+            "category": "pwmController",
+            "topology": "buckConverter",
+            "modulation": "constantOnTime",
+            "switchingFrequency": {
+                "nominal": 390000.0
+            }
+        }
+    },
+    "controller": {
+        "manufacturerInfo": {
+            "name": "Texas Instruments",
+            "reference": "LM5017",
+            "status": "production",
+            "datasheetUrl": "https://www.ti.com/lit/gpn/LM5017",
+            "datasheetInfo": {
+                "part": {
+                    "deviceType": "controller",
+                    "partNumber": "LM5017"
+                },
+                "function": {
+                    "category": "pwmController",
+                    "intendedTopologies": [
+                        "buckConverter"
+                    ],
+                    "modulation": "constantOnTime",
+                    "channelCount": 1
+                },
+                "electrical": {
+                    "supplyVoltage": {
+                        "minimum": 7.5,
+                        "maximum": 100.0
+                    },
+                    "referenceVoltage": {
+                        "minimum": 1.2,
+                        "nominal": 1.225,
+                        "maximum": 1.25
+                    },
+                    "minOffTime": 1.44e-07,
+                    "integratedPowerStage": {
+                        "switchCount": 2,
+                        "switches": [
+                            {
+                                "role": "main",
+                                "drainPin": "VIN",
+                                "sourcePin": "SW",
+                                "channelType": "nChannel",
+                                "onResistancePoints": [
+                                    {
+                                        "onResistance": {
+                                            "nominal": 0.8,
+                                            "maximum": 1.8
+                                        },
+                                        "junctionTemperature": 25,
+                                        "gateDriveVoltage": 7,
+                                        "drainCurrent": 0.2
+                                    }
+                                ],
+                                "currentLimits": [
+                                    {
+                                        "kind": "peak",
+                                        "current": {
+                                            "minimum": 0.7,
+                                            "nominal": 1.02,
+                                            "maximum": 1.3
+                                        }
+                                    }
+                                ]
+                            },
+                            {
+                                "role": "synchronous",
+                                "drainPin": "SW",
+                                "sourcePin": "RTN",
+                                "channelType": "nChannel",
+                                "onResistancePoints": [
+                                    {
+                                        "onResistance": {
+                                            "nominal": 0.45,
+                                            "maximum": 1.0
+                                        },
+                                        "junctionTemperature": 25,
+                                        "drainCurrent": 0.2
+                                    }
+                                ]
+                            }
+                        ]
+                    }
+                },
+                "pins": [
+                    {
+                        "pin": "1",
+                        "name": "RTN",
+                        "function": "ground"
+                    },
+                    {
+                        "pin": "2",
+                        "name": "VIN",
+                        "function": "vin"
+                    },
+                    {
+                        "pin": "3",
+                        "name": "UVLO",
+                        "function": "enable"
+                    },
+                    {
+                        "pin": "4",
+                        "name": "RON",
+                        "function": "frequencySet"
+                    },
+                    {
+                        "pin": "5",
+                        "name": "FB",
+                        "function": "feedback"
+                    },
+                    {
+                        "pin": "6",
+                        "name": "VCC",
+                        "function": "vcc"
+                    },
+                    {
+                        "pin": "7",
+                        "name": "BST",
+                        "function": "bootstrap"
+                    },
+                    {
+                        "pin": "8",
+                        "name": "SW",
+                        "function": "switchNode"
+                    },
+                    {
+                        "pin": "9",
+                        "name": "EP",
+                        "function": "thermalPad"
+                    }
+                ]
+            }
+        },
+        "behavioral": {
+            "controlScheme": "constantOnTime",
+            "onTimeLaw": {
+                "form": "inverseInput",
+                "k": 1e-10,
+                "programmingPin": "RON",
+                "inputPin": "VIN"
+            },
+            "feedbackReference": "internal",
+            "rippleSource": "external"
+        }
+    },
+    "outputs": []
+}

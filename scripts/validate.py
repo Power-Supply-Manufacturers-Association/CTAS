@@ -13,7 +13,11 @@ Four gates:
      the errorAmplifier.outputLevels referencePins name a pin of the part; every gateDrive.outputLevels output pin has
      a gate-drive role (GATE_DRIVE_ROLES), sourcePin != sinkPin, no pin is the output of two entries, a capped
      supplyPin != referencePin, and a gateDriver's entries do not share an inputPin (2026-12-03). Run over the
-     examples and over synthetic cases that must pass / fail.
+     examples and over synthetic cases that must pass / fail;
+  6. integrated switches (ABT #3541): integratedPowerStage.switchCount == len(switches); exactly one main and at most
+     one synchronous switch per regulation channel; converterChannel present on every switch when
+     function.channelCount > 1 and within 1..channelCount; drainPin / sourcePin / onTimeLaw / offTimeLaw / modeSelect /
+     fixedOutput pins name a pin of the part (part of pin_problems).
 """
 import glob
 import json
@@ -111,6 +115,48 @@ def pin_problems(c):
         inputs = [lv["inputPin"] for lv in entries if "inputPin" in lv]
         if len(inputs) != len(set(inputs)):
             problems.append(f"gateDriver outputLevels entries share an inputPin: {inputs}")
+    problems += switch_problems(c)
+    return problems
+
+
+def switch_problems(c):
+    """Integrated-switch rules the schema cannot express (ABT #3541). Returns a list of problem strings."""
+    dsi = c.get("manufacturerInfo", {}).get("datasheetInfo", {})
+    names = {p.get("name") for p in dsi.get("pins", [])}
+    el = dsi.get("electrical", {})
+    ips = el.get("integratedPowerStage", {})
+    sw = ips.get("switches")
+    problems, wanted = [], []
+    beh = c.get("behavioral", {})
+    for law_key in ("onTimeLaw", "offTimeLaw"):
+        for k in ("programmingPin", "inputPin", "outputPin"):
+            if k in beh.get(law_key, {}):
+                wanted.append((f"behavioral.{law_key}.{k}", beh[law_key][k]))
+    if "pin" in el.get("modeSelect", {}):
+        wanted.append(("electrical.modeSelect.pin", el["modeSelect"]["pin"]))
+    if "sensePin" in el.get("fixedOutput", {}):
+        wanted.append(("electrical.fixedOutput.sensePin", el["fixedOutput"]["sensePin"]))
+    if sw is not None:
+        if "switchCount" in ips and ips["switchCount"] != len(sw):
+            problems.append(f"integratedPowerStage.switchCount = {ips['switchCount']} but switches[] has {len(sw)} items")
+        channels = dsi.get("function", {}).get("channelCount", 1)
+        per = {}
+        for i, s_ in enumerate(sw):
+            for k in ("drainPin", "sourcePin"):
+                if k in s_:
+                    wanted.append((f"electrical.integratedPowerStage.switches[{i}].{k}", s_[k]))
+            ch = s_.get("converterChannel")
+            if channels > 1 and ch is None:
+                problems.append(f"switches[{i}] has no converterChannel on a part with channelCount {channels}")
+            if ch is not None and not (1 <= ch <= channels):
+                problems.append(f"switches[{i}].converterChannel = {ch} outside 1..{channels}")
+            per.setdefault(ch, []).append(s_.get("role"))
+        for ch, roles in per.items():
+            if roles.count("main") != 1:
+                problems.append(f"channel {ch}: {roles.count('main')} main switches (exactly one)")
+            if roles.count("synchronous") > 1:
+                problems.append(f"channel {ch}: {roles.count('synchronous')} synchronous switches (at most one)")
+    problems += [f"{where} = {pin!r} is not in datasheetInfo.pins[].name" for where, pin in wanted if pin not in names]
     return problems
 
 
@@ -377,6 +423,64 @@ def main():
         ("shuntReference", False, {"dynamicImpedance": 0.2}),
         ("shuntReference", False, {"dynamicImpedance": {"typical": 0.2}}),
     ]
+    # 2026-12-10 (Alf, ABT #3541): integrated switches, internal current sense, on-time law, Part 5 boost laws
+    pk = {"kind": "peak", "current": {"minimum": 0.7, "nominal": 1.02, "maximum": 1.3}}
+    va = {"kind": "valley", "current": {"nominal": 2.5}}
+    sws = [{"role": "main", "drainPin": "VIN", "sourcePin": "SW", "onResistancePoints": [rds], "currentLimits": [pk]},
+           {"role": "synchronous", "drainPin": "SW", "sourcePin": "PGND", "onResistancePoints": [rds], "currentLimits": [va]}]
+    law = {"form": "inverseInput", "k": 1e-10, "programmingPin": "RON", "inputPin": "VIN"}
+    cot_p = {"controlScheme": "constantOnTime", "onTimeLaw": law, "feedbackReference": "internal", "rippleSource": "external"}
+    isns = {"switch": "main", "transresistance": 1.05}
+    cases += [
+        ("integratedPowerStage", True,  {"switchCount": 2, "switches": sws}),
+        ("integratedPowerStage", False, {"switches": sws, "onResistancePoints": [rds]}),
+        ("integratedPowerStage", False, {"switches": [sws[0], sws[0]]}),                       # two mains
+        ("integratedPowerStage", False, {"switches": [sws[1]]}),                               # no main
+        ("integratedPowerStage", False, {"switches": [sws[0], sws[1], sws[1]]}),               # two synchronous
+        ("integratedPowerStage", True,  {"switches": [{**sws[0], "converterChannel": 1}, {**sws[0], "converterChannel": 2}]}),
+        ("integratedPowerStage", False, {"switches": [{**sws[0], "currentLimits": [va]}]}),    # valley on main
+        ("integratedPowerStage", False, {"switches": [sws[0], {**sws[1], "currentLimits": [pk]}]}),  # peak on synchronous
+        ("integratedPowerStage", False, {"switches": [{**sws[0], "semiconductorRef": "X"}]}),  # ref + rows
+        ("integratedPowerStage", False, {"switches": [{**sws[0], "role": "highSide"}]}),
+        ("integratedPowerStage", True,  {"switches": [{**sws[0], "offStateLeakage": {"current": {"maximum": 1e-6}, "voltage": 42},
+                                                       "bodyDiode": {"forwardVoltage": {"nominal": 0.7}, "current": 1}}]}),
+        ("integratedPowerStage", False, {"switches": [{**sws[0], "currentLimits": [{**pk, "current": 1.02}]}]}),
+        ("behavioral", True,  {"controlScheme": "peakCurrentMode", "currentSense": isns, "slopeRamp": {"kind": "perCycle", "amplitude": 0.45}}),
+        ("behavioral", False, {"controlScheme": "peakCurrentMode", "currentSense": isns}),                        # slopeRamp required
+        ("behavioral", True,  {"controlScheme": "peakCurrentMode", "currentSense": {"switch": "main", "transresistance": 1/12},
+                               "slopeRamp": {"kind": "notPrinted"}}),
+        ("behavioral", False, {"controlScheme": "peakCurrentMode", "currentSense": {**isns, "pin": "CS"}, "slopeRamp": {"kind": "none"}}),
+        ("behavioral", False, {"controlScheme": "peakCurrentMode", "currentSense": isns, "slopeRamp": {"kind": "perCycle"}}),
+        ("behavioral", False, {"controlScheme": "peakCurrentMode", "switchingFrequency": 1e5, "currentSenseGain": 0.5,
+                               "slopeRamp": {"kind": "none"}}),
+        ("behavioral", True,  cot_p),
+        ("behavioral", True,  {"controlScheme": "constantOnTime", "onTime": 1e-6, "minimumOffTime": 1e-7}),
+        ("behavioral", False, {**cot_p, "onTime": 1e-6}),
+        ("behavioral", False, {**cot_p, "minimumOffTime": 1e-7}),
+        ("behavioral", False, {"controlScheme": "constantOnTime"}),
+        ("behavioral", True,  {**cot_p, "onTimeLaw": {"form": "outputOverInput", "k": 420e-9, "inputPin": "VIN", "outputPin": "VOS"}}),
+        ("behavioral", False, {**cot_p, "onTimeLaw": {"form": "outputOverInput", "k": 420e-9, "inputPin": "VIN"}}),
+        ("behavioral", False, {**cot_p, "feedbackReference": "external"}),
+        ("behavioral", True,  {"controlScheme": "constantOffTime", "currentSense": {"switch": "main", "transresistance": 0.08},
+                               "offTimeLaw": {"form": "boostFrequencyResistor", "k": 4, "capacitance": 24e-12, "delay": 86e-9,
+                                              "programmingPin": "FSW", "inputPin": "VIN", "outputPin": "VOUT"}}),
+        ("behavioral", False, {"controlScheme": "constantOffTime", "currentSense": {"pin": "CS", "internalGain": 1},
+                               "offTimeLaw": {"form": "boostFrequencyResistor", "k": 4, "capacitance": 24e-12, "delay": 86e-9,
+                                              "programmingPin": "FSW", "inputPin": "VIN", "outputPin": "VOUT"}}),
+        ("behavioral", True,  {"controlScheme": "hystereticCurrentMode", "currentRipple": {"nominal": 0.3}}),
+        ("behavioral", False, {"controlScheme": "hystereticCurrentMode"}),
+        ("behavioral", True,  {"controlScheme": "valleyCurrentConstantOnTime"}),
+        ("electrical", True,  {"fixedOutput": {"voltage": {"nominal": 5}, "sensePin": "VOS"},
+                               "modeSelect": {"pin": "FPWM", "low": "autoLightLoad", "high": "forcedPwm"}}),
+        ("electrical", False, {"modeSelect": {"pin": "FPWM", "low": "pfm", "high": "forcedPwm"}}),
+        ("electrical", False, {"fixedOutput": {"voltage": 5, "sensePin": "VOS"}}),
+        ("@root", True,  {**part, "behavioral": cot_p}),
+        ("@root", False, {"behavioral": cot_p}),                                                                  # part-only fields
+        ("@root", False, {**part, "behavioral": {"controlScheme": "constantOnTime", "onTime": 1e-6}}),             # one on-time on a part
+        ("@root", False, {**part, "behavioral": {"controlScheme": "peakCurrentMode", "currentSense": isns,
+                                                 "slopeRamp": {"kind": "none"}, "slopeCompensation": 1e5}}),
+        ("@root", True,  {**part, "behavioral": {"controlScheme": "peakCurrentMode", "currentSense": isns, "slopeRamp": {"kind": "none"}}}),
+    ]
     # 2026-12-05 (Alf): SR two-level law + timers. Part side: dimensionWithTolerance fields;
     # behavioural side: one-level (threshold/hysteresis) XOR two-level (turnOn/turnOffThreshold).
     srp = {"turnOnThreshold": {"minimum": -0.3, "nominal": -0.24, "maximum": -0.175},
@@ -546,6 +650,26 @@ def main():
         (False, mkd([spl, {**rrh, "output": {"kind": "single", "pin": "OUTH"}, "inputPin": "INB"}])), # two entries on one pin
         (False, mkd([spl, {**rrh, "output": {"kind": "single", "pin": "OUTB"}, "inputPin": "IN"}])),  # shared inputPin
         (False, mkd([{**spl, "output": {"kind": "single", "pin": "VDD"}}])),                         # output pin is vdd
+    ]
+    # 2026-12-10 (Alf, ABT #3541): integrated switches
+    bpins = [{"pin": "1", "name": "VIN", "function": "vin"}, {"pin": "2", "name": "SW", "function": "switchNode"},
+             {"pin": "3", "name": "GND", "function": "ground"}, {"pin": "4", "name": "SW2", "function": "switchNode"}]
+    hs = {"role": "main", "drainPin": "VIN", "sourcePin": "SW"}
+    ls = {"role": "synchronous", "drainPin": "SW", "sourcePin": "GND"}
+    def mks(switches, count=None, channels=None):
+        c = mk(bpins, {"integratedPowerStage": {"switches": switches, **({"switchCount": count} if count else {})}})
+        if channels:
+            c["manufacturerInfo"]["datasheetInfo"]["function"] = {"category": "pwmController", "channelCount": channels}
+        return c
+    pin_cases += [
+        (True,  mks([hs, ls], 2)),
+        (False, mks([hs, ls], 1)),                                                    # switchCount != len
+        (False, mks([hs, {**ls, "sourcePin": "PGND"}])),                              # pin not listed
+        (True,  mks([{**hs, "converterChannel": 1}, {**ls, "converterChannel": 1},
+                     {**hs, "sourcePin": "SW2", "converterChannel": 2}], 3, 2)),
+        (False, mks([{**hs, "converterChannel": 1}, {**hs, "sourcePin": "SW2", "converterChannel": 1}], 2, 2)),  # two mains in ch 1
+        (False, mks([{**hs, "converterChannel": 1}, {**ls}], 2, 2)),                  # converterChannel missing
+        (False, mks([{**hs, "converterChannel": 3}], 1, 2)),                          # channel out of range
     ]
     for ok, c in pin_cases:
         got = not pin_problems(c)

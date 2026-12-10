@@ -48,11 +48,17 @@
                     { "if": { "required": [ "controlScheme" ], "properties": { "controlScheme": { "enum": [ "peakCurrentMode", "pfcAverageCurrentMode", "quasiResonant" ] } } },
                       "then": { "required": [ "currentSense" ] } },
                     { "if": { "required": [ "controlScheme" ], "properties": { "controlScheme": { "const": "voltageModePWM" } } },
-                      "then": { "required": [ "ramp" ] } }
+                      "then": { "required": [ "ramp" ] } },
+                    { "description": "A catalogue part's peak-current-mode block states its printed ramp (slopeRamp), never the design value slopeCompensation (ABT #3541, Alf 2026-12-10).",
+                      "if": { "required": [ "controlScheme" ], "properties": { "controlScheme": { "const": "peakCurrentMode" } } },
+                      "then": { "not": { "required": [ "slopeCompensation" ] } } },
+                    { "description": "A catalogue part's constant-on-time block states the printed on-time law (onTimeLaw), never one on-time or a minimum off-time: the part form reads electrical.minOnTime / electrical.minOffTime (ABT #3541, Alf 2026-12-10).",
+                      "if": { "required": [ "controlScheme" ], "properties": { "controlScheme": { "const": "constantOnTime" } } },
+                      "then": { "required": [ "onTimeLaw" ], "not": { "anyOf": [ { "required": [ "onTime" ] }, { "required": [ "minimumOffTime" ] } ] } } }
                 ] } }
             },
             "else": {
-                "properties": { "behavioral": { "not": { "anyOf": [ { "required": [ "currentSense" ] }, { "required": [ "ramp" ] } ] } } }
+                "properties": { "behavioral": { "not": { "anyOf": [ { "required": [ "currentSense" ] }, { "required": [ "ramp" ] }, { "required": [ "slopeRamp" ] }, { "required": [ "onTimeLaw" ] }, { "required": [ "offTimeLaw" ] }, { "required": [ "feedbackReference" ] }, { "required": [ "rippleSource" ] } ] } } }
             }
         },
         {
@@ -247,14 +253,21 @@
                             "exclusiveMinimum": 0
                         },
                         "currentSense": {
-                            "description": "PART form only (a catalogue controller, manufacturerInfo present): how the circuit sets the sensed-current gain. The simulator finds the shunt the named pin senses in the design's netlist and uses Ri = internalGain x R_shunt. Replaces currentSenseGain, which is a design value.",
+                            "description": "PART form only (a catalogue controller, manufacturerInfo present). Two closed forms (ABT #3541): {pin, internalGain} = an external shunt; the simulator finds the shunt the named pin senses in the design's netlist and uses Ri = internalGain x R_shunt. {switch: 'main', transresistance} = an INTERNAL sense of the part's own integrated main switch (electrical.integratedPowerStage.switches, role main): the comparator sees transresistance x I(main switch). Replaces currentSenseGain, which is a design value.",
                             "type": "object",
-                            "additionalProperties": false,
-                            "required": [ "pin", "internalGain" ],
-                            "properties": {
-                                "pin": { "description": "Name of the current-sense pin, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 },
-                                "internalGain": { "description": "Current-sense-pin voltage to comparator-voltage gain, V/V, as the datasheet prints or draws it (1 for a part that compares the CS pin voltage directly with its threshold).", "type": "number", "exclusiveMinimum": 0 }
-                            }
+                            "oneOf": [
+                                { "description": "External shunt on a current-sense pin.",
+                                  "additionalProperties": false,
+                                  "required": [ "pin", "internalGain" ],
+                                  "properties": {
+                                      "pin": { "description": "Name of the current-sense pin, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 },
+                                      "internalGain": { "description": "Current-sense-pin voltage to comparator-voltage gain, V/V, as the datasheet prints or draws it (1 for a part that compares the CS pin voltage directly with its threshold).", "type": "number", "exclusiveMinimum": 0 }
+                                  } },
+                                { "$ref": "#/$defs/internalCurrentSense" }
+                            ]
+                        },
+                        "slopeRamp": {
+                            "$ref": "#/$defs/slopeRamp"
                         },
                         "currentSenseGain": {
                             "description": "Sensed-current to comparator-voltage gain Ri, in V/A.",
@@ -262,7 +275,7 @@
                             "exclusiveMinimum": 0
                         },
                         "slopeCompensation": {
-                            "description": "Compensation ramp slope added to the sensed signal, in V/s. Absent = no slope compensation (D < 0.5 designs).",
+                            "description": "Compensation ramp slope added to the sensed signal, in V/s. Absent = no slope compensation (D < 0.5 designs). Behavioural form only: a catalogue part states slopeRamp (DesignValueOnPart).",
                             "type": "number",
                             "exclusiveMinimum": 0
                         },
@@ -283,12 +296,14 @@
                     },
                     "required": [ "controlScheme" ],
                     "oneOf": [
-                        { "description": "Behavioural form: the block carries the design values.", "required": [ "switchingFrequency", "currentSenseGain" ], "not": { "required": [ "currentSense" ] } },
+                        { "description": "Behavioural form: the block carries the design values.", "required": [ "switchingFrequency", "currentSenseGain" ], "not": { "anyOf": [ { "required": [ "currentSense" ] }, { "required": [ "slopeRamp" ] } ] } },
                         { "description": "Part form: the circuit sets them (see currentSense and electrical.oscillator).", "required": [ "currentSense" ], "not": { "anyOf": [ { "required": [ "switchingFrequency" ] }, { "required": [ "currentSenseGain" ] } ] } }
-                    ]
+                    ],
+                    "if": { "required": [ "currentSense" ], "properties": { "currentSense": { "required": [ "switch" ] } } },
+                    "then": { "required": [ "slopeRamp" ] }
                 },
                 {
-                    "description": "Constant-on-time: feedback comparator triggers a fixed on-time one-shot (TDAS timer, monostable, non-retriggerable).",
+                    "description": "Constant-on-time: feedback comparator triggers an on-time one-shot. Behavioural form: a fixed onTime (TDAS timer, monostable, non-retriggerable). Part form (a catalogue part, ABT #3541): the printed on-time law onTimeLaw, evaluated cycle by cycle on the circuit's values; the minimum on / off times come from electrical.minOnTime / minOffTime.",
                     "type": "object",
                     "additionalProperties": false,
                     "properties": {
@@ -297,14 +312,27 @@
                             "const": "constantOnTime"
                         },
                         "onTime": {
-                            "description": "Fixed on-time, in s.",
+                            "description": "Fixed on-time, in s. Behavioural form only.",
                             "type": "number",
                             "exclusiveMinimum": 0
                         },
                         "minimumOffTime": {
-                            "description": "Minimum off-time before retrigger, in s. Absent = no off-time blanking.",
+                            "description": "Minimum off-time before retrigger, in s. Absent = no off-time blanking. Behavioural form only (a catalogue part reads electrical.minOffTime).",
                             "type": "number",
                             "exclusiveMinimum": 0
+                        },
+                        "onTimeLaw": {
+                            "$ref": "#/$defs/onTimeLaw"
+                        },
+                        "feedbackReference": {
+                            "description": "PART form only. What the feedback comparator compares the FB pin with: 'internal' = the internal reference (electrical.referenceVoltage, LM5017); 'errorAmplifierOutput' = the output of the part's own error amplifier (electrical.errorAmplifier), which integrates FB against the reference (LM5160: FB is compared with the SS node the gm amplifier drives, SNVSA03E p11, p13 7.3.5).",
+                            "type": "string",
+                            "enum": [ "internal", "errorAmplifierOutput" ]
+                        },
+                        "rippleSource": {
+                            "description": "PART form only. Where the comparator's ripple comes from: 'external' = the design's injection network on FB supplies it (an R-C from SW, or output-capacitor ESR); 'internalEmulated' = the part synthesises it internally (TI DCS-Control 'AC loop', TPS62125 SLVSAQ5E p9).",
+                            "type": "string",
+                            "enum": [ "external", "internalEmulated" ]
                         },
                         "driveHigh": {
                             "description": "Gate-drive high-rail voltage, in V.",
@@ -315,7 +343,75 @@
                             "type": "number"
                         }
                     },
-                    "required": [ "controlScheme", "onTime" ]
+                    "required": [ "controlScheme" ],
+                    "oneOf": [
+                        { "description": "Behavioural form: one fixed on-time.", "required": [ "onTime" ], "not": { "anyOf": [ { "required": [ "onTimeLaw" ] }, { "required": [ "feedbackReference" ] }, { "required": [ "rippleSource" ] } ] } },
+                        { "description": "Part form: the printed on-time law.", "required": [ "onTimeLaw" ], "not": { "anyOf": [ { "required": [ "onTime" ] }, { "required": [ "minimumOffTime" ] } ] } }
+                    ]
+                },
+                {
+                    "description": "Adaptive constant-off-time peak-current-mode boost (ABT #3541 Part 5, TPS61089 SLVSD38C p9, p13 9.1, p14 Eq 3). The main switch turns on at the end of the off-time and off when the sensed main-switch current reaches the error voltage; the off-time follows the printed law offTimeLaw. PART form only: a catalogue part with integrated switches.",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "controlScheme": {
+                            "type": "string",
+                            "const": "constantOffTime"
+                        },
+                        "currentSense": {
+                            "$ref": "#/$defs/internalCurrentSense"
+                        },
+                        "offTimeLaw": {
+                            "description": "The printed frequency-programming law of the off-time generator. A closed set of forms; constants stored as printed, in SI. A form a sheet uses that is not listed is a schema gap to raise.",
+                            "type": "object",
+                            "oneOf": [
+                                { "description": "boostFrequencyResistor (TPS61089 Eq 3): R = k (1/f_SW - delay x V(outputPin)/V(inputPin)) / capacitance, R the resistor on programmingPin. In CCM (1/f_SW = t_off V_out/V_in) this is t_off = (capacitance x R / k) x V_in / V_out + delay.",
+                                  "additionalProperties": false,
+                                  "required": [ "form", "k", "capacitance", "delay", "programmingPin", "inputPin", "outputPin" ],
+                                  "properties": {
+                                      "form": { "const": "boostFrequencyResistor" },
+                                      "k": { "description": "Printed dimensionless factor (TPS61089: 4).", "type": "number", "exclusiveMinimum": 0 },
+                                      "capacitance": { "description": "Printed internal timing capacitance C_FREQ, in F (TPS61089: 24 pF).", "type": "number", "exclusiveMinimum": 0 },
+                                      "delay": { "description": "Printed delay t_DELAY, in s (TPS61089: 86 ns).", "type": "number", "minimum": 0 },
+                                      "programmingPin": { "description": "Pin the frequency resistor connects to, as in datasheetInfo.pins[].name (TPS61089: FSW; its far end goes to SW).", "type": "string", "minLength": 1 },
+                                      "inputPin": { "description": "Pin whose voltage is V_IN in the law.", "type": "string", "minLength": 1 },
+                                      "outputPin": { "description": "Pin whose voltage is V_OUT in the law.", "type": "string", "minLength": 1 }
+                                  } }
+                            ]
+                        }
+                    },
+                    "required": [ "controlScheme", "currentSense", "offTimeLaw" ]
+                },
+                {
+                    "description": "Hysteretic current-mode boost (ABT #3541 Part 5, TPS61099 SLVSD88M p10 7.3.1): the inductor current is kept inside a constant ripple band whose offset the voltage error amplifier sets; the frequency follows the operating condition. PART form only.",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "controlScheme": {
+                            "type": "string",
+                            "const": "hystereticCurrentMode"
+                        },
+                        "currentRipple": {
+                            "description": "Printed peak-to-peak inductor ripple current of the hysteretic band, in A (TPS61099: 300 mA typ).",
+                            "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
+                        }
+                    },
+                    "required": [ "controlScheme", "currentRipple" ]
+                },
+                {
+                    "description": "Quasi-constant-on-time valley-current-mode boost (ABT #3541 Part 5, TPS61240-Q1 SLVSAO4C p9 7.1): the main switch turns on for an on-time predicted from V_IN / V_OUT; the rectifier then conducts until the inductor current decays to the valley threshold (electrical.integratedPowerStage.switches, synchronous currentLimits kind valley), and the cycle repeats. PART form only.",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "controlScheme": {
+                            "type": "string",
+                            "const": "valleyCurrentConstantOnTime"
+                        },
+                        "onTimeLaw": {
+                            "$ref": "#/$defs/onTimeLaw"
+                        }
+                    },
+                    "required": [ "controlScheme" ]
                 },
                 {
                     "description": "Frequency modulation (LLC/resonant): error amplifier steers a VCO (TDAS oscillator with frequencyControl); two staggered comparators derive the complementary half-bridge gates with dead time.",
@@ -464,6 +560,50 @@
                         { "description": "Part form: the circuit sets them (see currentSense and electrical.oscillator).", "required": [ "currentSense" ], "not": { "anyOf": [ { "required": [ "currentSenseGain" ] } ] } }
                     ]
                 }
+            ]
+        },
+        "internalCurrentSense": {
+            "description": "Internal current sense of the part's own integrated main switch (ABT #3541): the current comparator sees transresistance x I(main switch), with I(main switch) positive in the switch's normal conduction direction (electrical.integratedPowerStage.switches, role main). There is no shunt and no current-sense pin.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [ "switch", "transresistance" ],
+            "properties": {
+                "switch": { "description": "Which integrated switch is sensed. One value today (the main switch); an enum so another sensed switch can be added without a type change.", "type": "string", "enum": [ "main" ] },
+                "transresistance": { "description": "Sensed-current to comparator-voltage gain, in V/A, as printed (LM5001: 1.05 V/A) or the exact reciprocal of a printed A/V figure (TPS54360 COMP-to-SW 12 A/V: 1/12 V/A), or a printed equivalent sense resistance (TPS61089 R_sense 0.08 ohm). Never fitted.", "type": "number", "exclusiveMinimum": 0 }
+            }
+        },
+        "slopeRamp": {
+            "description": "PART form only: the slope-compensation ramp as the datasheet prints it (ABT #3541). A closed oneOf keyed by kind. perCycle: the ramp reaches amplitude (V) at the end of each clock period, so its slope is amplitude x f_SW with f_SW from the circuit (electrical.oscillator). slope: a printed rate in V/s. none: the sheet states there is no slope compensation. notPrinted: the part has a ramp whose size the sheet does not print (TPS54360 SLVSBB4G p13 7.3.2); a simulator refuses (MissingDatasheetField) instead of using zero.",
+            "type": "object",
+            "oneOf": [
+                { "additionalProperties": false, "required": [ "kind", "amplitude" ],
+                  "properties": { "kind": { "const": "perCycle" }, "amplitude": { "description": "Printed ramp voltage reached per clock period, in V (LM5001: 0.45 V).", "type": "number", "exclusiveMinimum": 0 } } },
+                { "additionalProperties": false, "required": [ "kind", "rate" ],
+                  "properties": { "kind": { "const": "slope" }, "rate": { "description": "Printed ramp slope, in V/s.", "type": "number", "exclusiveMinimum": 0 } } },
+                { "additionalProperties": false, "required": [ "kind" ], "properties": { "kind": { "const": "none" } } },
+                { "additionalProperties": false, "required": [ "kind" ], "properties": { "kind": { "const": "notPrinted" } } }
+            ]
+        },
+        "onTimeLaw": {
+            "description": "The printed on-time law of a constant-on-time part (ABT #3541). A closed oneOf keyed by form; constants are stored as printed, converted once to SI. A form a sheet uses that is not listed is a schema gap to raise, never forced into a near form (the oscillator.frequencyEquation rule).",
+            "type": "object",
+            "oneOf": [
+                { "description": "inverseInput: t_ON = k x R_prog / V(inputPin), R_prog the resistor on programmingPin (a design value read from the circuit). LM5017 SNVS783K p11 Eq 3 and LM5160 SNVSA03E p13 Eq 3: k = 1e-10.",
+                  "additionalProperties": false, "required": [ "form", "k", "programmingPin", "inputPin" ],
+                  "properties": { "form": { "const": "inverseInput" },
+                                  "k": { "description": "Printed constant, in C (s V / ohm).", "type": "number", "exclusiveMinimum": 0 },
+                                  "programmingPin": { "description": "Pin the on-time resistor connects to (RON), as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 },
+                                  "inputPin": { "description": "Pin whose voltage is V_IN in the law, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 } } },
+                { "description": "outputOverInput: t_ON = k x V(outputPin) / V(inputPin). TI DCS-Control: TPS62160-Q1 SLVSCK6B p9 Eq 1 k = 420 ns, TPS62175 SLVSB35C p10 Eq 1 k = 1 us.",
+                  "additionalProperties": false, "required": [ "form", "k", "inputPin", "outputPin" ],
+                  "properties": { "form": { "const": "outputOverInput" },
+                                  "k": { "description": "Printed constant, in s.", "type": "number", "exclusiveMinimum": 0 },
+                                  "inputPin": { "description": "Pin whose voltage is V_IN in the law.", "type": "string", "minLength": 1 },
+                                  "outputPin": { "description": "Pin whose voltage is V_OUT in the law (VOS on DCS parts).", "type": "string", "minLength": 1 } } },
+                { "description": "fixed: one printed on-time.",
+                  "additionalProperties": false, "required": [ "form", "onTime" ],
+                  "properties": { "form": { "const": "fixed" },
+                                  "onTime": { "description": "Printed on-time, in s.", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" } } }
             ]
         },
         "manufacturerInfo": {
@@ -707,6 +847,27 @@
                 "referenceVoltage": {
                     "description": "Internal feedback / bandgap reference seen at the error-amp input, in volts.",
                     "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
+                },
+                "fixedOutput": {
+                    "description": "A fixed-output part (ABT #3541): an internal divider sets the output, and sensePin goes to the output. Used instead of referenceVoltage + an external divider (TPS62133A-Q1, TPS62153, TPS61240-Q1, LM53601-Q1).",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [ "voltage", "sensePin" ],
+                    "properties": {
+                        "voltage": { "description": "Regulated output voltage as printed, in V.", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" },
+                        "sensePin": { "description": "Pin that senses the output, as in datasheetInfo.pins[].name (VOS, FB).", "type": "string", "minLength": 1 }
+                    }
+                },
+                "modeSelect": {
+                    "description": "A logic mode pin (ABT #3541): which light-load mode each pin level selects. The level is a design value (what the circuit ties the pin to). Resistor-coded configuration pins (several modes on one pin by resistor value) are not this form.",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [ "pin", "low", "high" ],
+                    "properties": {
+                        "pin": { "description": "Mode pin name, as in datasheetInfo.pins[].name (FPWM, MODE).", "type": "string", "minLength": 1 },
+                        "low": { "$ref": "#/$defs/lightLoadOperatingMode" },
+                        "high": { "$ref": "#/$defs/lightLoadOperatingMode" }
+                    }
                 },
                 "referenceTolerance": {
                     "description": "Initial accuracy of the reference, as a fraction (0.01 = 1%).",
@@ -1650,42 +1811,151 @@
                     "minimum": 1
                 },
                 "onResistancePoints": {
-                    "description": "Printed on-resistance of the integrated FET when no SAS record exists for it: one row per printed condition (gate-drive voltage, junction temperature, drain current).",
+                    "description": "Printed on-resistance of the integrated FET when no SAS record exists for it: one row per printed condition (gate-drive voltage, junction temperature, drain current). The single-FET form, for a part whose record does not name the FET's pins; a part listing switches[] states the rows per switch instead.",
                     "type": "array",
                     "minItems": 1,
                     "items": {
-                        "type": "object",
-                        "additionalProperties": false,
-                        "properties": {
-                            "onResistance": {
-                                "description": "Drain-source on-resistance R_DS(on), in ohms (typical in nominal, bound in maximum).",
-                                "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
-                            },
-                            "junctionTemperature": {
-                                "description": "Junction temperature of the row, in degrees Celsius.",
-                                "type": "number"
-                            },
-                            "gateDriveVoltage": {
-                                "description": "Gate-drive (bootstrap / VGS) voltage of the row, in V.",
-                                "type": "number"
-                            },
-                            "drainCurrent": {
-                                "description": "Drain current of the row, in A.",
-                                "type": "number"
-                            }
-                        },
-                        "required": [
-                            "onResistance"
+                        "$ref": "#/$defs/onResistancePoint"
+                    }
+                },
+                "switches": {
+                    "description": "Each integrated power switch of a converter IC with its pins, role and limits (ABT #3541, Alf 2026-12-10). switchCount equals the number of items (a validator check: JSON Schema cannot express it). Exactly one main and at most one synchronous switch per regulation channel: enforced here for a part with no converterChannel on its switches, by the validator for a multi-channel part.",
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                        "$ref": "#/$defs/integratedSwitch"
+                    },
+                    "if": { "not": { "contains": { "required": [ "converterChannel" ] } } },
+                    "then": {
+                        "allOf": [
+                            { "contains": { "properties": { "role": { "const": "main" } } }, "minContains": 1, "maxContains": 1 },
+                            { "contains": { "properties": { "role": { "const": "synchronous" } } }, "minContains": 0, "maxContains": 1 }
                         ]
                     }
                 }
             },
-            "not": {
-                "required": [
-                    "semiconductorRef",
-                    "onResistancePoints"
-                ]
+            "allOf": [
+                { "not": { "required": [ "semiconductorRef", "onResistancePoints" ] } },
+                { "not": { "required": [ "switches", "onResistancePoints" ] } }
+            ]
+        },
+        "onResistancePoint": {
+            "description": "One printed R_DS(on) row of an integrated FET (CTAS 533e1e8).",
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "onResistance": {
+                    "description": "Drain-source on-resistance R_DS(on), in ohms (typical in nominal, bound in maximum).",
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
+                },
+                "junctionTemperature": {
+                    "description": "Junction temperature of the row, in degrees Celsius.",
+                    "type": "number"
+                },
+                "gateDriveVoltage": {
+                    "description": "Gate-drive (bootstrap / VGS) voltage of the row, in V.",
+                    "type": "number"
+                },
+                "drainCurrent": {
+                    "description": "Drain current of the row, in A.",
+                    "type": "number"
+                }
+            },
+            "required": [
+                "onResistance"
+            ]
+        },
+        "integratedSwitch": {
+            "description": "One integrated power switch of a converter IC (ABT #3541): the switched path between two of the part's pins, the role the control law gives it, its printed R_DS(on) and the printed current comparators that act on it.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [ "role", "drainPin", "sourcePin" ],
+            "properties": {
+                "role": {
+                    "description": "main = the switch the control law turns on (buck high side, boost / flyback low side). synchronous = the complementary rectifier switch.",
+                    "type": "string",
+                    "enum": [ "main", "synchronous" ]
+                },
+                "drainPin": { "description": "Pin at the switch's drain end, as in datasheetInfo.pins[].name (buck high side: VIN; buck low side: SW; boost low side: SW; boost rectifier: VOUT).", "type": "string", "minLength": 1 },
+                "sourcePin": { "description": "Pin at the switch's source end, as in datasheetInfo.pins[].name (buck high side: SW; buck low side: PGND; boost low side: GND; boost rectifier: SW).", "type": "string", "minLength": 1 },
+                "channelType": {
+                    "description": "Printed channel type of the FET (TPS62420-Q1 high side: P-channel, SLVSA56 p4). Says nothing about the drive levels, which are internal.",
+                    "type": "string",
+                    "enum": [ "nChannel", "pChannel" ]
+                },
+                "converterChannel": {
+                    "description": "Regulation channel the switch belongs to, 1 .. function.channelCount. Required when channelCount > 1 (validator check).",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "onResistancePoints": {
+                    "description": "Printed R_DS(on) of this switch, one row per printed condition.",
+                    "type": "array",
+                    "minItems": 1,
+                    "items": { "$ref": "#/$defs/onResistancePoint" }
+                },
+                "semiconductorRef": {
+                    "description": "Identifier of a SAS record describing this switch, only when one exists. Mutually exclusive with onResistancePoints.",
+                    "type": "string"
+                },
+                "currentLimits": {
+                    "description": "The printed current comparators acting on this switch. peak and the others are pinned to their roles (see the rule below).",
+                    "type": "array",
+                    "minItems": 1,
+                    "items": { "$ref": "#/$defs/switchCurrentLimit" }
+                },
+                "bodyDiode": {
+                    "description": "The switch's body diode, only when the sheet prints it: forward voltage at a current.",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [ "forwardVoltage", "current" ],
+                    "properties": {
+                        "forwardVoltage": { "description": "Forward voltage, in V.", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" },
+                        "current": { "description": "Forward current of the printed row, in A.", "type": "number", "exclusiveMinimum": 0 }
+                    }
+                },
+                "offStateLeakage": {
+                    "description": "The switch's off-state leakage as printed (LM2841-Q1 'ILSW switch leakage current, VIN = 42 V', SNVSBE5 p5).",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [ "current", "voltage" ],
+                    "properties": {
+                        "current": { "description": "Leakage current, in A.", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" },
+                        "voltage": { "description": "Voltage across the off switch for the printed row, in V.", "type": "number", "exclusiveMinimum": 0 }
+                    }
+                }
+            },
+            "allOf": [
+                { "not": { "required": [ "semiconductorRef", "onResistancePoints" ] } },
+                { "if": { "properties": { "role": { "const": "main" } } },
+                  "then": { "properties": { "currentLimits": { "items": { "properties": { "kind": { "const": "peak" } } } } } },
+                  "else": { "properties": { "currentLimits": { "items": { "properties": { "kind": { "enum": [ "valley", "negative", "zeroCross" ] } } } } } } }
+            ]
+        },
+        "switchCurrentLimit": {
+            "description": "One printed current comparator acting on an integrated switch (ABT #3541). Each kind has one fixed meaning: peak (main switch) ends the on-time cycle by cycle when the current crosses it; valley (synchronous) holds the next on-time off until the current falls below it; negative (synchronous) turns the switch off when its reverse current reaches it (sink limit, a negative value); zeroCross (synchronous) is the diode-emulation turn-off threshold used in light-load operation. current is signed, positive in the switch's normal conduction direction (the direction it carries the inductor current while it conducts in CCM power delivery). Hiccup and other recovery behaviour stay in protections[].",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [ "kind", "current" ],
+            "properties": {
+                "kind": { "type": "string", "enum": [ "peak", "valley", "negative", "zeroCross" ] },
+                "current": { "description": "Threshold current, in A (signed, see above).", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" },
+                "conditions": {
+                    "description": "Printed test conditions of the row, when the sheet states them.",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "minProperties": 1,
+                    "properties": {
+                        "junctionTemperature": { "description": "Junction temperature, in degrees Celsius.", "type": "number" },
+                        "inputVoltage": { "description": "Input voltage, in V.", "type": "number" }
+                    }
+                }
             }
+        },
+        "lightLoadOperatingMode": {
+            "description": "Light-load operating mode a mode-pin level selects (ABT #3541). forcedPwm = continuous switching, the synchronous switch may carry reverse current; autoLightLoad = diode emulation at the zeroCross limit and the part's light-load mode (electrical.lightLoadMode).",
+            "type": "string",
+            "enum": [ "forcedPwm", "autoLightLoad" ]
         },
         "ledDriver": {
             "description": "LED-driver characteristics (ledDriver category only): the part regulates a current delivered to a string of LEDs, with analog and/or PWM dimming.",
