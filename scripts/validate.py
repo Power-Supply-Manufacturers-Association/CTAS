@@ -22,6 +22,10 @@ Four gates:
      averageCurrentLimit / biasRegulator / modeStrap / frequencyDither blocks name is a pin of the part; each
      gateOutputs pin is the output.pin of exactly one gateDrive.outputLevels entry and the four are distinct;
      modeStrap.levels[] ascend by fromVoltage; frequencyDither upperThreshold > lowerThreshold (fbb_problems).
+  8. COMP / CTL to the PWM comparator (2026-12-10 ruling): electrical.controlInput {pin, offset?, gain?} accepted and
+     refused as it should (closed, gain > 0, dimensionWithTolerance values), a fourSwitchBuckBoost part must state it with
+     offset and gain (it replaced behavioral.comparatorOffset), controlInput.pin names a pin of the part; oscillator forms
+     inverseROffset / inverseAffineR; frequencyRange needs at least one bound.
 """
 import glob
 import json
@@ -77,6 +81,8 @@ def pin_problems(c):
     cs = c.get("behavioral", {}).get("currentSense")
     if cs and "pin" in cs:
         wanted.append(("behavioral.currentSense.pin", cs["pin"]))
+    if "pin" in el.get("controlInput", {}):
+        wanted.append(("electrical.controlInput.pin", el["controlInput"]["pin"]))
     osc = el.get("oscillator", {})
     if "programmingPin" in osc:
         wanted.append(("electrical.oscillator.programmingPin", osc["programmingPin"]))
@@ -652,7 +658,7 @@ def main():
     # 2026-12-10 (Alf, ABT #3543): four-switch buck-boost part form + its datasheet blocks
     fbb = {"controlScheme": "fourSwitchBuckBoost", "buckModulation": "valleyCurrentMode", "boostModulation": "peakCurrentMode",
            "modeSelection": {"kind": "inputVersusOutput", "inputSensePin": "VISNS", "outputSensePin": "VOSNS"},
-           "currentSense": {"pin": "CS", "returnPin": "CSG", "internalGain": 5}, "comparatorOffset": 1.6,
+           "currentSense": {"pin": "CS", "returnPin": "CSG", "internalGain": 5},
            "slopeCompensation": {"kind": "adaptiveCapacitor", "pin": "SLOPE", "transconductance": 2e-6,
                                  "buckOffsetCurrent": 6e-6, "boostOffsetCurrent": 5e-6},
            "gateOutputs": {"buckHighSide": "HDRV1", "buckLowSide": "LDRV1", "boostHighSide": "HDRV2", "boostLowSide": "LDRV2"}}
@@ -660,9 +666,21 @@ def main():
     ms = {"pin": "MODE", "sourceCurrent": {"nominal": 20e-6}, "levels": [
         {"fromVoltage": None, "lightLoad": "diodeEmulation", "overload": "cycleByCycle"},
         {"fromVoltage": dwt, "lightLoad": "diodeEmulation", "overload": "hiccup"}]}
+    # 2026-12-10 COMP-to-PWM ruling: the comparator constant moved from behavioral.comparatorOffset to
+    # electrical.controlInput, which a fourSwitchBuckBoost part must state with offset and gain
+    def part_with_ci(ci):
+        q = json.loads(json.dumps(part))
+        if ci is not None:
+            q["manufacturerInfo"]["datasheetInfo"]["electrical"]["controlInput"] = ci
+        return q
+    ci_fbb = {"pin": "COMP", "offset": {"nominal": 1.6}, "gain": {"nominal": 1}}
     cases += [
         (B, True,  fbb),
-        ("@root", True,  {**part, B: fbb}),
+        ("@root", True,  {**part_with_ci(ci_fbb), B: fbb}),
+        ("@root", False, {**part, B: fbb}),                                           # no controlInput
+        ("@root", False, {**part_with_ci({"pin": "COMP", "gain": {"nominal": 1}}), B: fbb}),        # offset missing
+        ("@root", False, {**part_with_ci({"pin": "COMP", "offset": {"nominal": 1.6}}), B: fbb}),    # gain missing
+        (B, False, {**fbb, "comparatorOffset": 1.6}),                                 # the retired field
         ("@root", False, {B: fbb}),                                                   # part form only
         (B, False, {**fbb, "switchingFrequency": 3e5}),                               # a design value in the block
         (B, False, {**fbb, "slopeCompensation": {**fbb["slopeCompensation"], "capacitance": 100e-12}}),  # C_SLOPE
@@ -670,7 +688,6 @@ def main():
         (B, False, {**fbb, "buckModulation": "constantOnTime"}),
         (B, False, {**fbb, "modeSelection": {**fbb["modeSelection"], "kind": "modePin"}}),
         (B, False, {k: v for k, v in fbb.items() if k != "gateOutputs"}),
-        (B, False, {k: v for k, v in fbb.items() if k != "comparatorOffset"}),
         ("oscillator", True,  {"programming": "resistor", "programmingPin": "RT/SYNC",
                                "frequencyEquation": {"form": "reciprocalLinearR", "a": 37e-12, "b": 200e-9,
                                                      "validRange": {"minimum": 1e5, "maximum": 6e5}}}),
@@ -707,6 +724,60 @@ def main():
         ("modeStrap", False, {**ms, "levels": [{**ms["levels"][1], "lightLoad": "pfm"}]}),
         ("frequencyDither", True,  {"pin": "DITH", "current": 10.5e-6, "upperThreshold": 1.27, "lowerThreshold": 1.16, "deviation": 0.05}),
         ("frequencyDither", False, {"pin": "DITH", "current": 10.5e-6, "upperThreshold": 1.27, "lowerThreshold": 1.16, "deviation": 5}),
+    ]
+    # 2026-12-10 (Alf, COMP-to-PWM ruling): electrical.controlInput, two oscillator laws, an open frequency bound
+    ci = {"pin": "COMP", "offset": {"nominal": 1.4}, "gain": {"nominal": 0.33}}
+    vr = {"minimum": 5e4, "maximum": 7.5e5}
+    cases += [
+        ("controlInput", True,  ci),
+        ("controlInput", True,  {"pin": "COMP"}),                                     # offset and gain not printed
+        ("controlInput", True,  {"pin": "CTL", "offset": {"minimum": 1.3, "nominal": 1.5, "maximum": 1.7}}),
+        ("controlInput", True,  {"pin": "COMP", "offset": {"nominal": 1.15},
+                                 "gain": {"minimum": 0.31746, "nominal": 0.33333, "maximum": 0.35088}}),
+        ("controlInput", True,  {"pin": "COMP", "offset": {"nominal": -0.2}, "gain": {"nominal": 1}}),   # signed offset
+        ("controlInput", False, {"offset": {"nominal": 1.4}, "gain": {"nominal": 0.33}}),               # pin missing
+        ("controlInput", False, {**ci, "pin": ""}),
+        ("controlInput", False, {**ci, "gain": {"nominal": 0}}),
+        ("controlInput", False, {**ci, "gain": {"minimum": -0.1, "nominal": 0.33}}),
+        ("controlInput", False, {**ci, "gain": 0.33}),                                # bare number
+        ("controlInput", False, {**ci, "offset": 1.4}),                               # bare number
+        ("controlInput", False, {**ci, "offset": {"nominal": 1.4, "typical": 1.4}}),  # dimensionWithTolerance is sealed
+        ("controlInput", False, {**ci, "valley": {"nominal": 1}}),                    # closed object
+        ("electrical", True,  {"controlInput": ci}),
+        ("electrical", False, {"controlInput": "COMP"}),
+        ("currentMode", False, {"controlInput": ci}),                                 # not the PoE draft's place
+        ("oscillator", True,  {"programming": "resistor", "programmingPin": "RT",
+                               "frequencyEquation": {"form": "inverseROffset", "k": 5.2e9, "r0": 948, "validRange": vr}}),
+        ("oscillator", True,  {"programming": "resistor",
+                               "frequencyEquation": {"form": "inverseROffset", "k": 5.2e9, "r0": -100, "validRange": vr}}),
+        ("oscillator", False, {"programming": "resistor",
+                               "frequencyEquation": {"form": "inverseROffset", "k": 5.2e9, "validRange": vr}}),          # r0 missing
+        ("oscillator", False, {"programming": "resistor",
+                               "frequencyEquation": {"form": "inverseROffset", "k": 0, "r0": 948, "validRange": vr}}),
+        ("oscillator", False, {"programming": "capacitor",
+                               "frequencyEquation": {"form": "inverseROffset", "k": 5.2e9, "r0": 948, "validRange": vr}}),
+        ("oscillator", False, {"programming": "resistor",
+                               "frequencyEquation": {"form": "inverseROffset", "k": 5.2e9, "r0": 948}}),                 # no range
+        ("oscillator", True,  {"programming": "resistor", "programmingPin": "RT",
+                               "frequencyEquation": {"form": "inverseAffineR", "a": 2.16e-8, "b": 8.6e-12, "validRange": vr}}),
+        ("oscillator", True,  {"programming": "resistor",
+                               "frequencyEquation": {"form": "inverseAffineR", "a": -1e-8, "b": 8.6e-12, "validRange": vr}}),
+        ("oscillator", False, {"programming": "resistor",
+                               "frequencyEquation": {"form": "inverseAffineR", "a": 2.16e-8, "b": 0, "validRange": vr}}),
+        ("oscillator", False, {"programming": "resistor",
+                               "frequencyEquation": {"form": "inverseAffineR", "b": 8.6e-12, "validRange": vr}}),        # a missing
+        ("oscillator", False, {"programming": "resistorCapacitor",
+                               "frequencyEquation": {"form": "inverseAffineR", "a": 2.16e-8, "b": 8.6e-12, "validRange": vr}}),
+        ("oscillator", False, {"programming": "resistor",
+                               "frequencyEquation": {"form": "inverseAffineR", "a": 2.16e-8, "b": 8.6e-12, "r0": 1, "validRange": vr}}),
+        ("oscillator", True,  {"programming": "resistor", "programmingPin": "SYNCIN/RT",
+                               "frequencyEquation": {"form": "inverseR", "k": 9e9, "validRange": {"maximum": 1e6}}}),
+        ("frequencyRange", True,  {"maximum": 1e6}),
+        ("frequencyRange", True,  {"minimum": 1e5}),
+        ("frequencyRange", True,  {"minimum": 1e5, "maximum": 1e6}),
+        ("frequencyRange", False, {}),                                                # at least one bound
+        ("frequencyRange", False, {"maximum": 0}),
+        ("frequencyRange", False, {"maximum": 1e6, "minimumNotPrinted": True}),
     ]
     for name, ok, inst in cases:
         ref = "https://psma.com/ctas/controller.json" if name == "@root" else C + name
@@ -808,6 +879,14 @@ def main():
         (False, mkf(extra={"softStart": {"pin": "SS2"}})),
         (False, mkf(extra={"modeStrap": {**ms, "levels": [ms["levels"][0], ms["levels"][1], {**ms["levels"][1], "fromVoltage": {"nominal": 0.5}}]}})),
         (False, mkf(extra={"frequencyDither": {"pin": "MODE", "current": 1e-5, "upperThreshold": 1.1, "lowerThreshold": 1.2, "deviation": 0.05}})),
+    ]
+    # 2026-12-10 COMP-to-PWM ruling: controlInput.pin names a pin of the part
+    cpins = pins + [{"pin": "5", "name": "COMP", "function": "compensation"}]
+    pin_cases += [
+        (True,  mk(cpins, {"controlInput": {"pin": "COMP", "offset": {"nominal": 1.4}, "gain": {"nominal": 0.33}}})),
+        (True,  mk(cpins, {"controlInput": {"pin": "COMP"}})),
+        (False, mk(pins, {"controlInput": {"pin": "COMP"}})),                                       # COMP not listed
+        (False, mk(cpins, {"controlInput": {"pin": "CTL"}})),
     ]
     for ok, c in pin_cases:
         got = not pin_problems(c)

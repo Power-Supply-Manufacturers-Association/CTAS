@@ -56,6 +56,15 @@
             "maxThresholdVoltage": 0.17,
             "valleyLimitVoltage": -0.076
           },
+          "controlInput": {
+            "pin": "COMP",
+            "offset": {
+              "nominal": 1.6
+            },
+            "gain": {
+              "nominal": 1
+            }
+          },
           "errorAmplifier": {
             "type": "transconductance",
             "transconductance": 0.00127,
@@ -440,7 +449,6 @@
         "returnPin": "CSG",
         "internalGain": 5
       },
-      "comparatorOffset": 1.6,
       "slopeCompensation": {
         "kind": "adaptiveCapacitor",
         "pin": "SLOPE",

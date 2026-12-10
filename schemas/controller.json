@@ -62,6 +62,11 @@
             }
         },
         {
+            "description": "A fourSwitchBuckBoost part states its comparator law in full: electrical.controlInput with offset and gain (LM5175 eq.7/9 p18: offset 1.6 V, gain 1). Moved from behavioral.comparatorOffset (ABT #3543) by the 2026-12-10 COMP-to-PWM ruling.",
+            "if": { "required": [ "behavioral" ], "properties": { "behavioral": { "required": [ "controlScheme" ], "properties": { "controlScheme": { "const": "fourSwitchBuckBoost" } } } } },
+            "then": { "required": [ "manufacturerInfo" ], "properties": { "manufacturerInfo": { "required": [ "datasheetInfo" ], "properties": { "datasheetInfo": { "required": [ "electrical" ], "properties": { "electrical": { "required": [ "controlInput" ], "properties": { "controlInput": { "required": [ "offset", "gain" ] } } } } } } } } }
+        },
+        {
             "description": "The electrical.chargePump block exists only on a part whose function.category is chargePump.",
             "if": { "required": [ "manufacturerInfo" ], "properties": { "manufacturerInfo": { "required": [ "datasheetInfo" ], "properties": { "datasheetInfo": { "required": [ "electrical" ], "properties": { "electrical": { "required": [ "chargePump" ] } } } } } } },
             "then": { "properties": { "manufacturerInfo": { "properties": { "datasheetInfo": { "required": [ "function" ], "properties": { "function": { "required": [ "category" ], "properties": { "category": { "const": "chargePump" } } } } } } } } }
@@ -261,7 +266,7 @@
                                   "required": [ "pin", "internalGain" ],
                                   "properties": {
                                       "pin": { "description": "Name of the current-sense pin, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 },
-                                      "internalGain": { "description": "Current-sense-pin voltage to comparator-voltage gain, V/V, as the datasheet prints or draws it (1 for a part that compares the CS pin voltage directly with its threshold).", "type": "number", "exclusiveMinimum": 0 }
+                                      "internalGain": { "description": "Current-sense-pin voltage to comparator-voltage gain, V/V, as the datasheet prints or draws it, referred to the comparator node the sheet draws: 1 when the CS pin goes straight to the PWM comparator. A printed COMP-side divider (dVCOMP/dVCS) is NOT this gain: it is electrical.controlInput.gain, the exact reciprocal (2026-12-10 COMP-to-PWM ruling).", "type": "number", "exclusiveMinimum": 0 }
                                   } },
                                 { "$ref": "#/$defs/internalCurrentSense" }
                             ]
@@ -478,7 +483,7 @@
                             "required": [ "pin", "internalGain" ],
                             "properties": {
                                 "pin": { "description": "Name of the current-sense pin, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 },
-                                "internalGain": { "description": "Current-sense-pin voltage to comparator-voltage gain, V/V, as the datasheet prints or draws it (1 for a part that compares the CS pin voltage directly with its threshold).", "type": "number", "exclusiveMinimum": 0 }
+                                "internalGain": { "description": "Current-sense-pin voltage to comparator-voltage gain, V/V, as the datasheet prints or draws it, referred to the comparator node the sheet draws: 1 when the CS pin goes straight to the PWM comparator. A printed COMP-side divider (dVCOMP/dVCS) is NOT this gain: it is electrical.controlInput.gain, the exact reciprocal (2026-12-10 COMP-to-PWM ruling).", "type": "number", "exclusiveMinimum": 0 }
                             }
                         },
                         "currentSenseGain": {
@@ -517,7 +522,7 @@
                             "required": [ "pin", "internalGain" ],
                             "properties": {
                                 "pin": { "description": "Name of the current-sense pin, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 },
-                                "internalGain": { "description": "Current-sense-pin voltage to comparator-voltage gain, V/V, as the datasheet prints or draws it (1 for a part that compares the CS pin voltage directly with its threshold).", "type": "number", "exclusiveMinimum": 0 }
+                                "internalGain": { "description": "Current-sense-pin voltage to comparator-voltage gain, V/V, as the datasheet prints or draws it, referred to the comparator node the sheet draws: 1 when the CS pin goes straight to the PWM comparator. A printed COMP-side divider (dVCOMP/dVCS) is NOT this gain: it is electrical.controlInput.gain, the exact reciprocal (2026-12-10 COMP-to-PWM ruling).", "type": "number", "exclusiveMinimum": 0 }
                             }
                         },
                         "currentSenseGain": {
@@ -561,7 +566,7 @@
                     ]
                 },
                 {
-                    "description": "Four-switch buck-boost current-mode controller (ABT #3543, Alf approved 2026-12-10; LM5175 SNVSA37A p12-p18, LM5176 SNVSAI1D p13-p19). One PWM comparator runs two modulators on one inductor: in buck mode (V(modeSelection.inputSensePin) > V(modeSelection.outputSensePin)) the buck leg switches under buckModulation while the boost high side is held on; in boost mode the boost leg switches under boostModulation while the buck high side is held on. Comparator law (LM5175 eq.7/9 p18): buck V_COMP = comparatorOffset + internalGain x V(sense) - V_slope at the current valley; boost V_COMP = comparatorOffset + internalGain x V(sense) + V_slope at the current peak, V(sense) = V(currentSense.pin, currentSense.returnPin). Any transition mode near V_IN = V_OUT that a sheet does not print is not described here. PART form only: a catalogue part (manufacturerInfo present); the design values (R_T, C_SLOPE, R_SENSE, MODE strap, C_SS, R_SNS, C_DITH, EN divider) come from the circuit and may not appear in this block.",
+                    "description": "Four-switch buck-boost current-mode controller (ABT #3543, Alf approved 2026-12-10; LM5175 SNVSA37A p12-p18, LM5176 SNVSAI1D p13-p19). One PWM comparator runs two modulators on one inductor: in buck mode (V(modeSelection.inputSensePin) > V(modeSelection.outputSensePin)) the buck leg switches under buckModulation while the boost high side is held on; in boost mode the boost leg switches under boostModulation while the buck high side is held on. Comparator law (LM5175 eq.7/9 p18): buck V_COMP = offset + internalGain x V(sense) - V_slope at the current valley; boost V_COMP = offset + internalGain x V(sense) + V_slope at the current peak, V(sense) = V(currentSense.pin, currentSense.returnPin); offset and the COMP gain are electrical.controlInput (offset, gain 1), which such a part must state (root allOf). Any transition mode near V_IN = V_OUT that a sheet does not print is not described here. PART form only: a catalogue part (manufacturerInfo present); the design values (R_T, C_SLOPE, R_SENSE, MODE strap, C_SS, R_SNS, C_DITH, EN divider) come from the circuit and may not appear in this block.",
                     "type": "object",
                     "additionalProperties": false,
                     "properties": {
@@ -590,7 +595,6 @@
                                 "internalGain": { "description": "Sense-pair voltage to comparator-voltage gain, V/V, as printed or drawn (LM5175 A_CS = 5, block diagram p13).", "type": "number", "exclusiveMinimum": 0 }
                             }
                         },
-                        "comparatorOffset": { "description": "The constant inside the PWM comparator law, in V (LM5175: 1.6 V, eq.7/9 p18).", "type": "number" },
                         "slopeCompensation": {
                             "description": "The printed slope-compensation law. adaptiveCapacitor: a current I = transconductance x |V(inputSensePin) - V(outputSensePin)| + offset (buckOffsetCurrent in buck mode, boostOffsetCurrent in boost mode) charges the design's capacitor on pin from each clock edge; V_slope is that capacitor's voltage.",
                             "type": "object",
@@ -617,7 +621,7 @@
                             }
                         }
                     },
-                    "required": [ "controlScheme", "buckModulation", "boostModulation", "modeSelection", "currentSense", "comparatorOffset", "slopeCompensation", "gateOutputs" ]
+                    "required": [ "controlScheme", "buckModulation", "boostModulation", "modeSelection", "currentSense", "slopeCompensation", "gateOutputs" ]
                 }
             ]
         },
@@ -991,6 +995,9 @@
                 "currentMode": {
                     "$ref": "#/$defs/currentMode"
                 },
+                "controlInput": {
+                    "$ref": "#/$defs/controlInput"
+                },
                 "errorAmplifier": {
                     "$ref": "#/$defs/errorAmplifier"
                 },
@@ -1090,6 +1097,18 @@
                 "frequencyDither": {
                     "$ref": "#/$defs/frequencyDither"
                 }
+            }
+        },
+        "controlInput": {
+            "description": "How the control pin commands the modulator (2026-12-10 COMP-to-PWM ruling; one field for peakCurrentMode, voltageModePWM, quasiResonant, pfcAverageCurrentMode and fourSwitchBuckBoost). The PWM comparator sees gain x (V(pin) - offset) against the CS-referred signal (behavioral.currentSense.internalGain x V(CS) plus the slope ramp) in current mode, or against the ramp in voltage mode. COMPARATOR-NODE CONVENTION: the comparator node is the one the sheet draws; internalGain maps the CS pin to it and gain maps the control pin to it, so a part whose CS goes straight to the comparator has internalGain 1 and its printed dVCOMP/dVCS goes here as the exact reciprocal (UCC28C45 A_CS 2.85/3/3.15 -> gain 1/3.15, 1/3, 1/2.85). currentMode.maxThresholdVoltage and slopeRamp stay referred to the CS pin. An absent offset or gain means NOT PRINTED: a simulator refuses (MissingDatasheetField) instead of using 0 or 1; a part-form clocked scheme without this object refuses the same way. Where the EC table and the prose disagree, the EC table is stored and the prose noted in the provenance verificationMethod. A typical-only printed value is stored as {nominal}.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [ "pin" ],
+            "properties": {
+                "pin": { "description": "The pin whose voltage commands the modulator, as in datasheetInfo.pins[].name: COMP (internal error amplifier), CTL (opto, PoE PD), the COMP of an LED driver.", "type": "string", "minLength": 1 },
+                "offset": { "description": "Pin voltage at which the command is zero (zero duty / zero peak current), in V: the printed COMP-to-comparator offset, level shift, VZDC, or in voltage mode the ramp valley. Signed.", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" },
+                "gain": { "description": "Pin-to-comparator gain, V/V, > 0, as printed (LM5022 APWM 0.33) or the exact reciprocal of a printed comparator-to-pin figure (dVCOMP/dVCS). 1 where the sheet's law is V(pin) - offset.", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance",
+                          "properties": { "minimum": { "exclusiveMinimum": 0 }, "nominal": { "exclusiveMinimum": 0 }, "maximum": { "exclusiveMinimum": 0 } } }
             }
         },
         "currentMode": {
@@ -1222,7 +1241,11 @@
                         { "description": "f = k * R^(-n)", "additionalProperties": false, "required": [ "form", "k", "n", "validRange" ],
                           "properties": { "form": { "const": "powerR" }, "k": { "description": "Printed constant k, in Hz*ohm^n.", "type": "number", "exclusiveMinimum": 0 }, "n": { "description": "Printed exponent n.", "type": "number", "exclusiveMinimum": 0 }, "validRange": { "$ref": "#/$defs/frequencyRange" } } },
                         { "description": "f = 1 / (a * R + b) (LM5175 eq.5 p16: a = 37e-12 s/ohm, b = 200e-9 s)", "additionalProperties": false, "required": [ "form", "a", "b", "validRange" ],
-                          "properties": { "form": { "const": "reciprocalLinearR" }, "a": { "description": "Printed slope a, in s/ohm.", "type": "number", "exclusiveMinimum": 0 }, "b": { "description": "Printed offset b, in s.", "type": "number", "minimum": 0 }, "validRange": { "$ref": "#/$defs/frequencyRange" } } }
+                          "properties": { "form": { "const": "reciprocalLinearR" }, "a": { "description": "Printed slope a, in s/ohm.", "type": "number", "exclusiveMinimum": 0 }, "b": { "description": "Printed offset b, in s.", "type": "number", "minimum": 0 }, "validRange": { "$ref": "#/$defs/frequencyRange" } } },
+                        { "description": "f = k / (R + r0) (2026-12-10 ruling; LM5117 SNVS698F Eq.3 RT = 5.2e9/fSW - 948: k = 5.2e9, r0 = 948; LM3481 Eq.16 RFA[kohm] = 22e3/fS[kHz] - 5.74: k = 2.2e10, r0 = 5740). A simulator refuses when R + r0 <= 0.", "additionalProperties": false, "required": [ "form", "k", "r0", "validRange" ],
+                          "properties": { "form": { "const": "inverseROffset" }, "k": { "description": "Printed constant k, in Hz*ohm.", "type": "number", "exclusiveMinimum": 0 }, "r0": { "description": "Printed resistance offset r0, in ohm, signed as in f = k / (R + r0) (the sheet's RT = k/f - r0 gives r0 > 0).", "type": "number" }, "validRange": { "$ref": "#/$defs/frequencyRange" } } },
+                        { "description": "1/f = a + b * R (2026-12-10 ruling; LM5141 SNVSAU0 Eq.1 RT[kohm] = (1/Fsw[MHz] - 0.0216)/0.0086: a = 2.16e-8 s, b = 8.6e-12 s/ohm). A simulator refuses when a + b R <= 0.", "additionalProperties": false, "required": [ "form", "a", "b", "validRange" ],
+                          "properties": { "form": { "const": "inverseAffineR" }, "a": { "description": "Printed intercept a, in s, signed.", "type": "number" }, "b": { "description": "Printed slope b, in s/ohm.", "type": "number", "exclusiveMinimum": 0 }, "validRange": { "$ref": "#/$defs/frequencyRange" } } }
                     ]
                 }
             },
@@ -1245,17 +1268,17 @@
                     "if": { "required": [ "frequencyEquation" ] },
                     "then": { "anyOf": [
                         { "properties": { "programming": { "const": "resistorCapacitor" }, "frequencyEquation": { "properties": { "form": { "const": "inverseRC" } } } } },
-                        { "properties": { "programming": { "const": "resistor" }, "frequencyEquation": { "properties": { "form": { "enum": [ "inverseR", "powerR", "reciprocalLinearR" ] } } } } },
+                        { "properties": { "programming": { "const": "resistor" }, "frequencyEquation": { "properties": { "form": { "enum": [ "inverseR", "powerR", "reciprocalLinearR", "inverseROffset", "inverseAffineR" ] } } } } },
                         { "properties": { "programming": { "const": "capacitor" }, "frequencyEquation": { "properties": { "form": { "const": "inverseC" } } } } }
                     ] }
                 }
             ]
         },
         "frequencyRange": {
-            "description": "The switching-frequency range over which the printed equation holds (the sheet's stated f_SW range), in Hz. A consumer throws outside it.",
+            "description": "The switching-frequency range over which the printed equation holds (the sheet's stated f_SW range), in Hz. A consumer throws outside it. At least one bound; an absent bound means NOT PRINTED (LM5121 'up to 1 MHz': maximum only), never a test condition put in its place, and a consumer checks only the stated bounds (2026-12-10 ruling).",
             "type": "object",
             "additionalProperties": false,
-            "required": [ "minimum", "maximum" ],
+            "anyOf": [ { "required": [ "minimum" ] }, { "required": [ "maximum" ] } ],
             "properties": {
                 "minimum": { "type": "number", "exclusiveMinimum": 0 },
                 "maximum": { "type": "number", "exclusiveMinimum": 0 }

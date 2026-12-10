@@ -163,8 +163,10 @@ pin's `function` is a gate-drive role (`gate`, `pwmOutput`, `gateHighSide`, `gat
     `VOSNS`, p12). A transition mode near V_IN = V_OUT that the sheet does not print is not described.
   - `currentSense` `{pin, returnPin, internalGain}`: the comparator sees internalGain × V(pin, returnPin) (LM5175 `CS`, `CSG`,
     A_CS = 5, p13). The simulator finds the shunt between the two pins' nets.
-  - `comparatorOffset` (V): the constant of the comparator law, LM5175 eq.7/9 p18: buck V_COMP = 1.6 V + A_CS·R_S·i_L(valley)
-    − V_slope, boost V_COMP = 1.6 V + A_CS·R_S·i_L(peak) + V_slope.
+  - The constant of the comparator law (LM5175 eq.7/9 p18: buck V_COMP = 1.6 V + A_CS·R_S·i_L(valley) − V_slope, boost
+    V_COMP = 1.6 V + A_CS·R_S·i_L(peak) + V_slope) is `electrical.controlInput` `{pin: COMP, offset 1.6, gain 1}`, which a
+    `fourSwitchBuckBoost` part must state with both `offset` and `gain` (it replaced the block's `comparatorOffset`,
+    2026-12-10 COMP-to-PWM ruling; see below).
   - `slopeCompensation` `{kind: adaptiveCapacitor, pin, transconductance, buckOffsetCurrent, boostOffsetCurrent}`:
     I = gm·|V_in − V_out| + offset charges the design's C_SLOPE from each clock edge (LM5175 2 µS, 6 µA, 5 µA; p7, eq.7/9).
   - `gateOutputs` `{buckHighSide, buckLowSide, boostHighSide, boostLowSide}`: pin names; each the `output.pin` of exactly one
@@ -195,12 +197,40 @@ pin's `function` is a gate-drive role (`gate`, `pwmOutput`, `gateHighSide`, `gat
   `modeStrap.levels[]` and `frequencyDither.upperThreshold` > `lowerThreshold`. Example:
   `examples/lm5175-four-switch-buck-boost.json`.
 
+**COMP / CTL to the PWM comparator (2026-12-10 ruling, `docs/proposals/comp-to-pwm-gain-and-oscillator-range.md`).**
+- `electrical.controlInput` `{pin*, offset, gain}`, closed, one field for every scheme that compares a control pin with a
+  ramp or a sensed signal (peakCurrentMode, voltageModePWM, quasiResonant, pfcAverageCurrentMode, fourSwitchBuckBoost).
+  The comparator sees `gain × (V(pin) − offset)`. `pin` (a `pins[].name`): COMP of the internal amplifier, CTL of an opto /
+  PoE input. `offset` (PEAS `dimensionWithTolerance`, V, signed): the pin voltage at zero command: the printed COMP offset,
+  level shift, VZDC, or in voltage mode the ramp valley. `gain` (`dimensionWithTolerance`, V/V, every stated bound > 0).
+- **Comparator-node convention.** The comparator node is the one the sheet draws. `behavioral.currentSense.internalGain`
+  maps the CS pin to it and `controlInput.gain` maps the control pin to it, so a part whose CS goes straight to the
+  comparator has `internalGain` 1 and a printed ΔVCOMP/ΔVCS goes in `gain` as its exact reciprocal (UCC28C45 SLUS458I p8
+  A_CS 2.85 / 3 / 3.15 → gain 1/3.15, 1/3, 1/2.85; offset 1.15 V typ → `{nominal: 1.15}`).
+  `currentMode.maxThresholdVoltage` and `slopeRamp` stay referred to the CS pin.
+- **Absent = not printed.** An absent `offset` or `gain` means the sheet does not print it (LM3478, LM3481 store
+  `{pin: COMP}` only); a simulator refuses (MissingDatasheetField) instead of using 0 or 1, and refuses the same way for a
+  part-form clocked scheme with no `controlInput`. A value from the maker's simulation model enters with provenance
+  `manufacturerSimulationModel`. A typical-only value is `{nominal}`. **The EC table beats the prose** (LM5121 / LM25122-Q1:
+  table 1.00 / 1.10 / 1.20 V stored, the prose "1.2-V" noted in `verificationMethod`).
+- Examples: LM5022 `{pin: COMP, offset {nominal 1.4}, gain {nominal 0.33}}` (SNVS480J p6, p11); TPS40170, voltage mode,
+  `{pin: COMP, offset {0.7, 1.0, 1.2}, gain {nominal 1}}` (SLUS970C p5 VVALLEY); LM5175 `{pin: COMP, offset {nominal 1.6},
+  gain {nominal 1}}` (`examples/lm5175-four-switch-buck-boost.json`).
+- `electrical.oscillator.frequencyEquation` gains `inverseROffset` `{k, r0, validRange}`: f = k/(R + r0), `k` Hz·Ω > 0, `r0` Ω
+  signed (LM5117 SNVS698F Eq.3 RT = 5.2e9/fSW − 948 → k 5.2e9, r0 948), and `inverseAffineR` `{a, b, validRange}`: 1/f = a + b·R,
+  `a` s signed, `b` s/Ω > 0 (LM5141 SNVSAU0 Eq.1 → a 2.16e-8, b 8.6e-12). Both with `programming: resistor`, constants as
+  printed (converted to SI only). A simulator refuses when R + r0 ≤ 0 or a + b·R ≤ 0 at the circuit's R.
+- `frequencyRange` (an equation's `validRange`) needs **at least one** bound; an absent bound is not printed (LM5121 "up to
+  1 MHz" → `{maximum: 1e6}`), never a test condition in its place. A consumer checks the stated bounds only.
+- `validate.py` checks that `controlInput.pin` names a pin of the part.
+
 (`*` = required in that branch.) A document may carry `behavioral` **without** `manufacturerInfo` (an ideal block, not a catalog part). See `examples/ideal-sync-rectifier-behavioral.json` and `examples/ideal-voltage-mode-pwm-behavioral.json`. The mirrors on the atom side are `AAS comparator.behavioral` and the TDAS behavioral blocks.
 
 ## Which capability sub-object belongs to which category
 
 | Sub-object (`electrical.*`) | Populated for | Carries (headline) |
 | --- | --- | --- |
+| `controlInput` | every clocked PWM part (PCM, VM, QR, PFC, four-switch) | `{pin*, offset, gain}`: the comparator sees gain × (V(pin) − offset); absent value = not printed (refused by a simulator) |
 | `currentMode` | peak/avg current-mode PWM, PFC | `maxThresholdVoltage` (CS comparator clamp, **signed** — positive for source/series sensing, UC384x 1.0 V; negative for return-path sensing, UCC2806x / ICE3PCS01G −0.2 V) |
 | `errorAmplifier` | all switchers | `type`, `transconductance`/`openLoopGain`, `gainBandwidth`, `secondInstance` (PFC 2nd loop), `outputLevels` {high?, low?} (printed COMP swing / clamp, each `{referencePin, level}`) |
 | `gateDrive` | drivers + switchers with on-die output | source/sink peak, `driveVoltage`, `negativeBiasMin`, prop-delay + matching, `deadTimes[]`, Miller clamp |
@@ -233,7 +263,7 @@ pin's `function` is a gate-drive role (`gate`, `pwmOutput`, `gateHighSide`, `gat
 
 - **UVLO is not a protection row.** It is an operating boundary carried by `electrical.uvlo[]` (start/stop/side), never as `protections[].kind = "uvlo"` — so it is never double-modelled. `uvlo` is an array because isolated drivers and integrated-half-bridge LLC parts have more than one domain.
 - **Switching frequency is a min/max pair** (`switchingFrequencyMin`/`Max`), not a scalar. Fixed-frequency parts set `min == max`; LLC sets the regulation band (max = soft-start sweep top).
-- **The oscillator relation belongs to the part, the frequency to the design.** `electrical.oscillator.programming` says how f_SW is set (`fixed` / `resistor` / `capacitor` / `resistorCapacitor` / `variable`). A `fixed` part states `fixedFrequency` (a `dimensionWithTolerance`); an R/C-programmed part records the datasheet's own f_SW-vs-R_T (or C_T) table as a PEAS `curve` in `frequencyCurve` (never a fitted constant) plus the `programmingPin`, and a consumer reads f_SW at the circuit's actual R_T, throwing outside the curve; a `variable` part (quasi-resonant, constant on-time) carries neither. The schema enforces these pairings. Where the sheet prints only an EQUATION (TPS40200: f = 1/(0.105·R·C)), it goes in `frequencyEquation`, a closed set of forms with constants as printed (SI) and the sheet's `validRange` (Hz): `inverseRC` f = 1/(k·R·C) for `resistorCapacitor`, `inverseR` f = k/R and `powerR` f = k·R^(−n) for `resistor`, `inverseC` f = k/C for `capacitor`. Never a constant fitted to a curve; a form not listed is a schema gap.
+- **The oscillator relation belongs to the part, the frequency to the design.** `electrical.oscillator.programming` says how f_SW is set (`fixed` / `resistor` / `capacitor` / `resistorCapacitor` / `variable`). A `fixed` part states `fixedFrequency` (a `dimensionWithTolerance`); an R/C-programmed part records the datasheet's own f_SW-vs-R_T (or C_T) table as a PEAS `curve` in `frequencyCurve` (never a fitted constant) plus the `programmingPin`, and a consumer reads f_SW at the circuit's actual R_T, throwing outside the curve; a `variable` part (quasi-resonant, constant on-time) carries neither. The schema enforces these pairings. Where the sheet prints only an EQUATION (TPS40200: f = 1/(0.105·R·C)), it goes in `frequencyEquation`, a closed set of forms with constants as printed (SI) and the sheet's `validRange` (Hz): `inverseRC` f = 1/(k·R·C) for `resistorCapacitor`, `inverseR` f = k/R, `powerR` f = k·R^(−n), `reciprocalLinearR` f = 1/(a·R + b), `inverseROffset` f = k/(R + r0) and `inverseAffineR` 1/f = a + b·R for `resistor`, `inverseC` f = k/C for `capacitor`. The `validRange` needs at least one bound; an absent bound is not printed. Never a constant fitted to a curve; a form not listed is a schema gap.
 - **Gate-driver input thresholds** are `gateDrive.inputThresholdHigh` / `inputThresholdLow` (V_IH / V_IL, in V) with `inputLogic` (`cmos` / `ttl` fixed thresholds, or `vddReferenced`). For `vddReferenced`, `inputThresholdSupplyVoltage` (the VDD the thresholds were stated at) is required, so a consumer can scale them.
 - **`maxDutyCycle` carries the number; `maxDutyCycleClampType` carries the mechanism** (`toggleFlipFlop` structural 50 % vs `programmable` vs `none`). They are not redundant.
 - **Multi-edge dead times** use `gateDrive.deadTimes[]` (named edges `legAB`/`legCD`/`primaryToSyncRectifier`…); single-edge parts use the scalar `electrical.deadTime`.
