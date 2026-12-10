@@ -1175,15 +1175,23 @@ RampSetting part_form_ramp(const json& ctrl, const json& b) {
 
 } // namespace
 
+bool is_four_switch_buck_boost(const json& peas) {
+    const json& ctrl = controller_of(peas);
+    return ctrl.contains("behavioral") && ctrl.at("behavioral").is_object()
+           && ctrl.at("behavioral").value("controlScheme", json()) == "fourSwitchBuckBoost";
+}
+
+// The four-switch buck-boost's currentSense is differential (pin / returnPin, read on csP / csM): the caller finds no
+// shunt and no R_i is formed, so it is not the single-pin part form this names.
 bool uses_current_sense(const json& peas) {
     const json& ctrl = controller_of(peas);
     return ctrl.contains("behavioral") && ctrl.at("behavioral").is_object()
-           && ctrl.at("behavioral").contains("currentSense");
+           && ctrl.at("behavioral").contains("currentSense") && !is_four_switch_buck_boost(peas);
 }
 
 bool uses_part_form(const json& peas) {
     const json& ctrl = controller_of(peas);
-    return uses_current_sense(peas)
+    return uses_current_sense(peas) || is_four_switch_buck_boost(peas)
            || (ctrl.contains("behavioral") && ctrl.at("behavioral").is_object() && ctrl.at("behavioral").contains("ramp"));
 }
 
@@ -1221,7 +1229,7 @@ std::optional<double> lowered_switching_frequency(const json& peas, const CtasCo
         return std::nullopt;
     }
     if (b.contains("ramp")) part_form_ramp(ctrl, b);
-    else part_form_internal_gain(ctrl, b);
+    else if (!is_four_switch_buck_boost(peas)) part_form_internal_gain(ctrl, b);
     if (req_str(b, "controlScheme") == "quasiResonant") return std::nullopt;   // valley-switched: no clock
     if (const std::optional<double> f = oscillator_frequency(peas, ctx)) return f;
     const json* ds = datasheet_of(ctrl);
@@ -1293,19 +1301,36 @@ std::optional<double> oscillator_frequency(const json& peas, const CtasContext& 
     // The printed equation (CTAS c9bf2fb), constants in SI as stored.
     const json& eq = osc.at("frequencyEquation");
     const std::string epath = path + ".frequencyEquation";
-    for (const char* k : {"form", "k", "validRange"})
+    for (const char* k : {"form", "validRange"})
         if (!eq.contains(k))
             fail(CtasConversionReason::MissingDatasheetField, {epath + "." + k}, "frequencyEquation states no " + std::string(k));
     const std::string form = eq.at("form").get<std::string>();
-    const double k = eq.at("k").get<double>();
-    if (!(k > 0.0))
-        fail(CtasConversionReason::InvalidDatasheetValue, {epath + ".k"}, "frequencyEquation k must be > 0, is " + num(k));
+    // The printed constants each form states (CTAS controller.json, SI as stored):
+    //   inverseRC f = 1/(k R C), inverseR f = k/R, inverseC f = k/C, powerR f = k R^-n          k > 0
+    //   reciprocalLinearR (0a77b81, LM5175 eq.5) f = 1/(a R + b)                               a > 0, b >= 0
+    //   inverseROffset   (a29af09, LM5117 eq.3)  f = k/(R + r0)                                 k > 0, r0 signed
+    //   inverseAffineR   (a29af09, LM5141 eq.1)  1/f = a + b R                                  a signed, b > 0
+    auto constant = [&](const char* c) -> double {
+        if (!eq.contains(c) || !eq.at(c).is_number())
+            fail(CtasConversionReason::MissingDatasheetField, {epath + "." + c},
+                 "a " + form + " frequencyEquation states no " + std::string(c));
+        return eq.at(c).get<double>();
+    };
+    auto positive = [&](const char* c) -> double {
+        const double v = constant(c);
+        if (!(v > 0.0))
+            fail(CtasConversionReason::InvalidDatasheetValue, {epath + "." + c},
+                 "frequencyEquation " + std::string(c) + " must be > 0, is " + num(v));
+        return v;
+    };
+    const bool resistorForm = form == "inverseR" || form == "powerR" || form == "reciprocalLinearR"
+                              || form == "inverseROffset" || form == "inverseAffineR";
     // The form must match the programming (the schema's condition, re-checked: the lowering reads only the values
     // the programming supplies).
     const bool formOk = (form == "inverseRC" && prog == "resistorCapacitor")
-                        || ((form == "inverseR" || form == "powerR") && prog == "resistor")
+                        || (resistorForm && prog == "resistor")
                         || (form == "inverseC" && prog == "capacitor");
-    if (!formOk)
+    if (!formOk && (resistorForm || form == "inverseRC" || form == "inverseC"))
         fail(CtasConversionReason::InvalidDatasheetValue, {epath + ".form", path + ".programming"},
              "frequencyEquation form '" + form + "' does not match oscillator programming '" + prog + "'");
     for (const char* v : {"timingResistance", "timingCapacitance"}) {
@@ -1315,23 +1340,43 @@ std::optional<double> oscillator_frequency(const json& peas, const CtasContext& 
                  std::string("the circuit's ") + v + " must be > 0, is " + num(*x));
     }
     double f = 0.0;
-    if (form == "inverseRC")      f = 1.0 / (k * *ctx.timingResistance * *ctx.timingCapacitance);
-    else if (form == "inverseR")  f = k / *ctx.timingResistance;
-    else if (form == "inverseC")  f = k / *ctx.timingCapacitance;
-    else if (form == "powerR") {
-        if (!eq.contains("n"))
-            fail(CtasConversionReason::MissingDatasheetField, {epath + ".n"}, "a powerR frequencyEquation states no n");
-        f = k * std::pow(*ctx.timingResistance, -eq.at("n").get<double>());
+    if (form == "inverseRC")      f = 1.0 / (positive("k") * *ctx.timingResistance * *ctx.timingCapacitance);
+    else if (form == "inverseR")  f = positive("k") / *ctx.timingResistance;
+    else if (form == "inverseC")  f = positive("k") / *ctx.timingCapacitance;
+    else if (form == "powerR")    f = positive("k") * std::pow(*ctx.timingResistance, -constant("n"));
+    else if (form == "reciprocalLinearR") {
+        const double a = positive("a"), b = constant("b");
+        if (!(b >= 0.0))
+            fail(CtasConversionReason::InvalidDatasheetValue, {epath + ".b"}, "frequencyEquation b must be >= 0, is " + num(b));
+        f = 1.0 / (a * *ctx.timingResistance + b);
+    } else if (form == "inverseROffset") {
+        const double k = positive("k"), r0 = constant("r0");
+        const double den = *ctx.timingResistance + r0;
+        if (!(den > 0.0))
+            fail(CtasConversionReason::InvalidCircuitValue, {"context.timingResistance", epath + ".r0"},
+                 "f = k/(R_T + r0) needs R_T + r0 > 0; R_T = " + num(*ctx.timingResistance) + ", r0 = " + num(r0));
+        f = k / den;
+    } else if (form == "inverseAffineR") {
+        const double a = constant("a"), b = positive("b");
+        const double period = a + b * *ctx.timingResistance;
+        if (!(period > 0.0))
+            fail(CtasConversionReason::InvalidCircuitValue, {"context.timingResistance", epath + ".a"},
+                 "1/f = a + b R_T needs a + b R_T > 0; R_T = " + num(*ctx.timingResistance) + ", a = " + num(a));
+        f = 1.0 / period;
     } else
         fail(CtasConversionReason::Unsupported, {epath + ".form"}, "unknown frequencyEquation form '" + form + "'");
+    // validRange: at least one bound (CTAS a29af09); an absent bound is not printed and not checked.
     const json& vr = eq.at("validRange");
-    if (!vr.contains("minimum") || !vr.contains("maximum"))
-        fail(CtasConversionReason::MissingDatasheetField, {epath + ".validRange"}, "frequencyEquation validRange needs minimum and maximum");
-    const double fMin = vr.at("minimum").get<double>(), fMax = vr.at("maximum").get<double>();
-    if (f < fMin || f > fMax)
+    if (!vr.contains("minimum") && !vr.contains("maximum"))
+        fail(CtasConversionReason::MissingDatasheetField, {epath + ".validRange.minimum", epath + ".validRange.maximum"},
+             "frequencyEquation validRange states neither bound");
+    const bool below = vr.contains("minimum") && f < vr.at("minimum").get<double>();
+    const bool above = vr.contains("maximum") && f > vr.at("maximum").get<double>();
+    if (below || above)
         fail(CtasConversionReason::OutOfCurveRange, {epath + ".validRange"},
              "the printed equation gives " + num(f) + " Hz at the circuit's timing component(s), outside its valid "
-             "range [" + num(fMin) + ", " + num(fMax) + "] Hz");
+             "range [" + (vr.contains("minimum") ? num(vr.at("minimum").get<double>()) : std::string("-")) + ", " +
+             (vr.contains("maximum") ? num(vr.at("maximum").get<double>()) : std::string("-")) + "] Hz");
     return f;
 }
 
@@ -1427,6 +1472,129 @@ ErrorAmplifierModel error_amplifier(const json& peas) {
     return m;
 }
 
+namespace {
+// One electrical.gateDrive.outputLevels entry (CTAS fd30421), index `index`, parsed against the record's pins[]. prefix
+// names the leaf ports (see portName below); highLowGateFunctions also accepts pins[] functions gateHighSide /
+// gateLowSide as output pins (the four-switch buck-boost's HDRVx / LDRVx).
+GateDriveLevels parse_gate_drive_entry(const json& ds, const json& ol, size_t index, const std::string& prefix,
+                                       bool highLowGateFunctions) {
+    const std::string olPath = std::string(kDs) + "electrical.gateDrive.outputLevels";
+    const std::string op = olPath + "[" + std::to_string(index) + "].";
+    const std::string at = "gateDrive.outputLevels[" + std::to_string(index) + "]";
+    // Leaf port names: the single-output schemes keep drvHigh / drvLow / drvSupply / drvRef / gate / gateSink; a
+    // multi-output scheme names each output's ports after its gate port (prefix, prefix + "DrvHigh", ...).
+    auto portName = [&](const char* base, const char* prefixed) {
+        return prefix.empty() ? std::string(base) : prefix + prefixed;
+    };
+    if (!ol.contains("kind"))
+        fail(CtasConversionReason::MissingDatasheetField, {op + "kind"}, at + " states no kind");
+    std::set<std::string> pinNames;
+    if (!ds.contains("pins") || !ds.at("pins").is_array())
+        fail(CtasConversionReason::MissingDatasheetField, {std::string(kDs) + "pins"},
+             "gateDrive.outputLevels names part pins, and the record lists no pins[]");
+    std::set<std::string> gatePins;   // pins[] entries with function "gate": the only pins an output may name
+    for (const auto& p : ds.at("pins"))
+        if (p.contains("name") && p.at("name").is_string()) {
+            pinNames.insert(p.at("name").get<std::string>());
+            if (p.value("function", json()).is_string()
+                && (p.at("function") == "gate" || (highLowGateFunctions && (p.at("function") == "gateHighSide"
+                                                                             || p.at("function") == "gateLowSide"))))
+                gatePins.insert(p.at("name").get<std::string>());
+        }
+    if (ol.contains("inputPin"))
+        fail(CtasConversionReason::InvalidDatasheetValue, {op + "inputPin"},
+             at + ".inputPin is stated on a controller; only a gateDriver's output is commanded "
+             "by a pin");
+    GateDriveLevels g{GateDriveLevels::Kind::RailToRail};
+    // onLevel (CTAS 3abdfaa): the level while the scheme commands its switch on.
+    if (!ol.contains("onLevel") || !ol.at("onLevel").is_string())
+        fail(CtasConversionReason::MissingDatasheetField, {op + "onLevel"}, at + " states no onLevel");
+    const std::string on = ol.at("onLevel").get<std::string>();
+    if (on != "high" && on != "low")
+        fail(CtasConversionReason::InvalidDatasheetValue, {op + "onLevel"},
+             at + ".onLevel must be high or low, is '" + on + "'");
+    g.onHigh = on == "high";
+    auto pin_in = [&](const json& o, const std::string& path, const char* k, const std::string& leafPort) -> std::string {
+        if (!o.contains(k) || !o.at(k).is_string())
+            fail(CtasConversionReason::MissingDatasheetField, {path + k}, "gateDrive.outputLevels states no " + path + k);
+        const std::string n = o.at(k).get<std::string>();
+        if (!pinNames.count(n))
+            fail(CtasConversionReason::InvalidDatasheetValue, {path + k},
+                 path + k + " names pin '" + n + "', which pins[] does not list");
+        g.pinPorts.push_back({n, leafPort});
+        return n;
+    };
+    auto positive = [&](const json& o, const std::string& path, const char* k) -> double {
+        if (!o.contains(k))
+            fail(CtasConversionReason::MissingDatasheetField, {path + k}, "gateDrive.outputLevels states no " + path + k);
+        const double v = PEAS::resolve_dimensional_values(o.at(k));
+        if (!(v > 0.0))
+            fail(CtasConversionReason::InvalidDatasheetValue, {path + k}, path + k + " must be > 0, is " + num(v));
+        return v;
+    };
+    auto pin = [&](const char* k, const std::string& leafPort) { return pin_in(ol, op, k, leafPort); };
+    auto value = [&](const char* k) { return positive(ol, op, k); };
+    const std::string kind = ol.at("kind").get<std::string>();
+    if (kind == "railToRail") {
+        g.highPin = pin("highPin", portName("drvHigh", "DrvHigh"));
+        g.lowPin = pin("lowPin", portName("drvLow", "DrvLow"));
+    } else if (kind == "belowSupply") {
+        g.kind = GateDriveLevels::Kind::BelowSupply;
+        g.supplyPin = pin("supplyPin", portName("drvSupply", "DrvSupply"));
+        g.swing = value("swing");
+    } else if (kind == "regulated") {
+        g.kind = GateDriveLevels::Kind::Regulated;
+        g.referencePin = pin("referencePin", portName("drvRef", "DrvRef"));
+        g.level = value("level");
+    } else if (kind == "regulatedCappedBySupply") {
+        g.kind = GateDriveLevels::Kind::RegulatedCappedBySupply;
+        g.supplyPin = pin("supplyPin", portName("drvSupply", "DrvSupply"));
+        g.referencePin = pin("referencePin", portName("drvRef", "DrvRef"));
+        g.level = value("level");
+    } else {
+        fail(CtasConversionReason::Unsupported, {op + "kind"}, "unknown gateDrive.outputLevels kind '" + kind + "'");
+    }
+    // The output pin(s) (CTAS fd30421).
+    if (!ol.contains("output") || !ol.at("output").is_object())
+        fail(CtasConversionReason::MissingDatasheetField, {op + "output"}, at + " states no output");
+    const json& out = ol.at("output");
+    const std::string oq = op + "output.";
+    if (!out.contains("kind") || !out.at("kind").is_string())
+        fail(CtasConversionReason::MissingDatasheetField, {oq + "kind"}, at + ".output states no kind");
+    const std::string okind = out.at("kind").get<std::string>();
+    auto output_pin = [&](const char* k, const std::string& leafPort) {
+        const std::string n = pin_in(out, oq, k, leafPort);
+        if (!gatePins.count(n))
+            fail(CtasConversionReason::InvalidDatasheetValue, {oq + k},
+                 oq + k + " names pin '" + n + "', which pins[] does not list with a gate function");
+        return n;
+    };
+    if (okind == "single") {
+        g.output.kind = GateDriveLevels::Output::Kind::Single;
+        g.output.pin = output_pin("pin", prefix.empty() ? std::string("gate") : prefix);
+        const bool up = out.contains("pullUpResistance"), down = out.contains("pullDownResistance");
+        if (up != down)
+            fail(CtasConversionReason::Unsupported, {oq + (up ? "pullDownResistance" : "pullUpResistance")},
+                 "a single gate-drive output printing only its " + std::string(up ? "pull-up" : "pull-down") +
+                     " resistance: one side would be an ideal source and the other a resistance, and the record "
+                     "does not state the other side's resistance");
+        if (up) {
+            g.output.pullUp = positive(out, oq, "pullUpResistance");
+            g.output.pullDown = positive(out, oq, "pullDownResistance");
+        }
+    } else if (okind == "split") {
+        g.output.kind = GateDriveLevels::Output::Kind::Split;
+        g.output.sourcePin = output_pin("sourcePin", prefix.empty() ? std::string("gate") : prefix);
+        g.output.sinkPin = output_pin("sinkPin", (prefix.empty() ? std::string("gate") : prefix) + "Sink");
+        g.output.pullUp = positive(out, oq, "pullUpResistance");
+        g.output.pullDown = positive(out, oq, "pullDownResistance");
+    } else {
+        fail(CtasConversionReason::Unsupported, {oq + "kind"}, "unknown gateDrive output kind '" + okind + "'");
+    }
+    return g;
+}
+} // namespace
+
 std::optional<GateDriveLevels> gate_drive_levels(const json& peas) {
     const json& ctrl = controller_of(peas);
     const json* ds = datasheet_of(ctrl);
@@ -1452,112 +1620,7 @@ std::optional<GateDriveLevels> gate_drive_levels(const json& peas) {
         fail(CtasConversionReason::Unsupported, {olPath},
              "gateDrive.outputLevels lists " + std::to_string(arr.size()) + " outputs; a controller's scheme drives "
              "one gate output, and which entry it drives is not stated");
-    const json& ol = arr.at(0);
-    const std::string op = olPath + "[0].";
-    if (!ol.contains("kind"))
-        fail(CtasConversionReason::MissingDatasheetField, {op + "kind"}, "gateDrive.outputLevels[0] states no kind");
-    std::set<std::string> pinNames;
-    if (!ds->contains("pins") || !ds->at("pins").is_array())
-        fail(CtasConversionReason::MissingDatasheetField, {std::string(kDs) + "pins"},
-             "gateDrive.outputLevels names part pins, and the record lists no pins[]");
-    std::set<std::string> gatePins;   // pins[] entries with function "gate": the only pins an output may name
-    for (const auto& p : ds->at("pins"))
-        if (p.contains("name") && p.at("name").is_string()) {
-            pinNames.insert(p.at("name").get<std::string>());
-            if (p.value("function", json()).is_string() && p.at("function") == "gate")
-                gatePins.insert(p.at("name").get<std::string>());
-        }
-    if (ol.contains("inputPin"))
-        fail(CtasConversionReason::InvalidDatasheetValue, {op + "inputPin"},
-             "gateDrive.outputLevels[0].inputPin is stated on a controller; only a gateDriver's output is commanded "
-             "by a pin");
-    GateDriveLevels g{GateDriveLevels::Kind::RailToRail};
-    // onLevel (CTAS 3abdfaa): the level while the scheme commands its switch on.
-    if (!ol.contains("onLevel") || !ol.at("onLevel").is_string())
-        fail(CtasConversionReason::MissingDatasheetField, {op + "onLevel"}, "gateDrive.outputLevels[0] states no onLevel");
-    const std::string on = ol.at("onLevel").get<std::string>();
-    if (on != "high" && on != "low")
-        fail(CtasConversionReason::InvalidDatasheetValue, {op + "onLevel"},
-             "gateDrive.outputLevels[0].onLevel must be high or low, is '" + on + "'");
-    g.onHigh = on == "high";
-    auto pin_in = [&](const json& o, const std::string& path, const char* k, const char* leafPort) -> std::string {
-        if (!o.contains(k) || !o.at(k).is_string())
-            fail(CtasConversionReason::MissingDatasheetField, {path + k}, "gateDrive.outputLevels states no " + path + k);
-        const std::string n = o.at(k).get<std::string>();
-        if (!pinNames.count(n))
-            fail(CtasConversionReason::InvalidDatasheetValue, {path + k},
-                 path + k + " names pin '" + n + "', which pins[] does not list");
-        g.pinPorts.push_back({n, leafPort});
-        return n;
-    };
-    auto positive = [&](const json& o, const std::string& path, const char* k) -> double {
-        if (!o.contains(k))
-            fail(CtasConversionReason::MissingDatasheetField, {path + k}, "gateDrive.outputLevels states no " + path + k);
-        const double v = PEAS::resolve_dimensional_values(o.at(k));
-        if (!(v > 0.0))
-            fail(CtasConversionReason::InvalidDatasheetValue, {path + k}, path + k + " must be > 0, is " + num(v));
-        return v;
-    };
-    auto pin = [&](const char* k, const char* leafPort) { return pin_in(ol, op, k, leafPort); };
-    auto value = [&](const char* k) { return positive(ol, op, k); };
-    const std::string kind = ol.at("kind").get<std::string>();
-    if (kind == "railToRail") {
-        g.highPin = pin("highPin", "drvHigh");
-        g.lowPin = pin("lowPin", "drvLow");
-    } else if (kind == "belowSupply") {
-        g.kind = GateDriveLevels::Kind::BelowSupply;
-        g.supplyPin = pin("supplyPin", "drvSupply");
-        g.swing = value("swing");
-    } else if (kind == "regulated") {
-        g.kind = GateDriveLevels::Kind::Regulated;
-        g.referencePin = pin("referencePin", "drvRef");
-        g.level = value("level");
-    } else if (kind == "regulatedCappedBySupply") {
-        g.kind = GateDriveLevels::Kind::RegulatedCappedBySupply;
-        g.supplyPin = pin("supplyPin", "drvSupply");
-        g.referencePin = pin("referencePin", "drvRef");
-        g.level = value("level");
-    } else {
-        fail(CtasConversionReason::Unsupported, {op + "kind"}, "unknown gateDrive.outputLevels kind '" + kind + "'");
-    }
-    // The output pin(s) (CTAS fd30421).
-    if (!ol.contains("output") || !ol.at("output").is_object())
-        fail(CtasConversionReason::MissingDatasheetField, {op + "output"}, "gateDrive.outputLevels[0] states no output");
-    const json& out = ol.at("output");
-    const std::string oq = op + "output.";
-    if (!out.contains("kind") || !out.at("kind").is_string())
-        fail(CtasConversionReason::MissingDatasheetField, {oq + "kind"}, "gateDrive.outputLevels[0].output states no kind");
-    const std::string okind = out.at("kind").get<std::string>();
-    auto output_pin = [&](const char* k, const char* leafPort) {
-        const std::string n = pin_in(out, oq, k, leafPort);
-        if (!gatePins.count(n))
-            fail(CtasConversionReason::InvalidDatasheetValue, {oq + k},
-                 oq + k + " names pin '" + n + "', which pins[] does not list with function gate");
-        return n;
-    };
-    if (okind == "single") {
-        g.output.kind = GateDriveLevels::Output::Kind::Single;
-        g.output.pin = output_pin("pin", "gate");
-        const bool up = out.contains("pullUpResistance"), down = out.contains("pullDownResistance");
-        if (up != down)
-            fail(CtasConversionReason::Unsupported, {oq + (up ? "pullDownResistance" : "pullUpResistance")},
-                 "a single gate-drive output printing only its " + std::string(up ? "pull-up" : "pull-down") +
-                     " resistance: one side would be an ideal source and the other a resistance, and the record "
-                     "does not state the other side's resistance");
-        if (up) {
-            g.output.pullUp = positive(out, oq, "pullUpResistance");
-            g.output.pullDown = positive(out, oq, "pullDownResistance");
-        }
-    } else if (okind == "split") {
-        g.output.kind = GateDriveLevels::Output::Kind::Split;
-        g.output.sourcePin = output_pin("sourcePin", "gate");
-        g.output.sinkPin = output_pin("sinkPin", "gateSink");
-        g.output.pullUp = positive(out, oq, "pullUpResistance");
-        g.output.pullDown = positive(out, oq, "pullDownResistance");
-    } else {
-        fail(CtasConversionReason::Unsupported, {oq + "kind"}, "unknown gateDrive output kind '" + okind + "'");
-    }
-    return g;
+    return parse_gate_drive_entry(*ds, arr.at(0), 0, "", false);
 }
 
 namespace {
@@ -1594,7 +1657,10 @@ static double solver_voltage_tolerance(const CtasContext& context) {
     return *context.solverVoltageTolerance;
 }
 
-void add_error_amplifier(json& leaf, const ErrorAmplifierModel& m, const CtasContext& context) {
+// softStartOffset (four-switch buck-boost, electrical.softStart reference lowerOfSoftStartAndReference): the amplifier
+// regulates to min(V_ref, V(ss, ampRef) + referenceOffset), read on the leaf's existing ss port.
+void add_error_amplifier(json& leaf, const ErrorAmplifierModel& m, const CtasContext& context,
+                         std::optional<double> softStartOffset = std::nullopt) {
     const bool gm = m.type == ErrorAmplifierModel::Type::Transconductance;
     bool sawP = false, sawM = false;
     for (auto& p : leaf.at("ports")) {
@@ -1618,7 +1684,9 @@ void add_error_amplifier(json& leaf, const ErrorAmplifierModel& m, const CtasCon
                 break;
             }
         }
-    const std::string err = "((" + num(m.referenceVoltage) + ")-v(fb,ref))";
+    const std::string err = softStartOffset
+        ? "(min((" + num(m.referenceVoltage) + "),v(ss,ref)+(" + num(*softStartOffset) + "))-v(fb,ref))"
+        : "((" + num(m.referenceVoltage) + ")-v(fb,ref))";
     // The printed levels relative to ampRef: v(<side>Ref, ref) + level (pins hr / lr of the atom).
     const std::string hi = m.outputHigh ? "(v(hr,ref)+(" + num(m.outputHigh->level) + "))" : "";
     const std::string lo = m.outputLow ? "(v(lr,ref)+(" + num(m.outputLow->level) + "))" : "";
@@ -1665,6 +1733,20 @@ void add_error_amplifier(json& leaf, const ErrorAmplifierModel& m, const CtasCon
         leaf["connections"].push_back(cn("fb", {P("fb"), C("EaIn", "fb")}));
         leaf["connections"].push_back(cn("eaA", {C("EaIn", "a"), C("EaPole", "1"), C("EaOut", "a")}));
     }
+    if (softStartOffset) {
+        bool wired = false;
+        for (auto& c : leaf.at("connections"))
+            for (const auto& ep : c.at("endpoints"))
+                if (ep.contains("port") && ep.at("port") == "ss") { wired = true; break; }
+        if (!wired)
+            fail(CtasConversionReason::Unsupported, {"context.internalErrorAmplifier"},
+                 "the soft-start reference reads the leaf's ss port, and the lowered leaf has none");
+        for (auto& c : leaf.at("connections")) {
+            bool here = false;
+            for (const auto& ep : c.at("endpoints")) if (ep.contains("port") && ep.at("port") == "ss") here = true;
+            if (here) { c["endpoints"].push_back(C(amp, "ss")); break; }
+        }
+    }
     if (m.outputHigh) {
         leaf["ports"].push_back(port("eaHighRef"));
         leaf["connections"].push_back(cn("eaHighRef", {P("eaHighRef"), C(amp, "hr")}));
@@ -1692,33 +1774,10 @@ void add_error_amplifier(json& leaf, const ErrorAmplifierModel& m, const CtasCon
 //   split: the same two terms on two pins, the source pin (port gate) pulling up and the sink pin (port gateSink)
 //          pulling down; each pin carries no current while the other is active.
 // No resistance is substituted where none is printed, and no off-resistance is added.
+void rebuild_gate_port(json& leaf, const GateDriveLevels& g, const CtasContext& context, const std::string& gp,
+                       const std::string& prefix);
 void apply_drive_levels(json& leaf, const GateDriveLevels& g, const CtasContext& context) {
     static const std::vector<std::string> gatePorts{"gate", "gateA", "gateB", "gA", "gB", "gE", "gF", "gG", "gH"};
-    std::string hi, lo;
-    std::vector<std::pair<std::string, std::string>> rails;   // (driver pin, leaf port)
-    switch (g.kind) {
-    case GateDriveLevels::Kind::RailToRail:
-        hi = "v(hi,ref)"; lo = "v(lo,ref)";
-        rails = {{"hi", "drvHigh"}, {"lo", "drvLow"}};
-        break;
-    case GateDriveLevels::Kind::BelowSupply:
-        hi = "v(sup,ref)"; lo = "(v(sup,ref)-(" + num(g.swing) + "))";
-        rails = {{"sup", "drvSupply"}};
-        break;
-    case GateDriveLevels::Kind::Regulated:
-        hi = "(v(rp,ref)+(" + num(g.level) + "))"; lo = "v(rp,ref)";
-        rails = {{"rp", "drvRef"}};
-        break;
-    case GateDriveLevels::Kind::RegulatedCappedBySupply:
-        hi = "(v(rp,ref)+min(v(sup,rp)," + num(g.level) + "))"; lo = "v(rp,ref)";
-        rails = {{"sup", "drvSupply"}, {"rp", "drvRef"}};
-        break;
-    }
-    // The leaf's logic is 0 / 1, so its midpoint is 0.5 (the latch's set / reset thresholds).
-    const std::string qOn = g.output.pullUp
-        ? smooth_step("(v(q,ref)-0.5)", solver_voltage_tolerance(context)) : std::string("v(q,ref)");
-    const std::string xh = g.onHigh ? qOn : "(1-" + qOn + ")";
-    const std::string xl = g.onHigh ? "(1-" + qOn + ")" : qOn;
     std::vector<std::string> present;
     for (const auto& p : leaf.at("ports"))
         if (std::find(gatePorts.begin(), gatePorts.end(), p.at("name").get<std::string>()) != gatePorts.end())
@@ -1731,7 +1790,43 @@ void apply_drive_levels(json& leaf, const GateDriveLevels& g, const CtasContext&
         fail(CtasConversionReason::Unsupported, {olPath},
              "the lowered leaf drives " + std::to_string(present.size()) + " gate outputs ('" + present.front() +
                  "', ...); gateDrive.outputLevels states one output pin, so which output it is cannot be told");
-    const std::string gp = "gate";
+    rebuild_gate_port(leaf, g, context, "gate", "");
+}
+
+// The leaf's logic gate port gp (0 / 1) rebuilt on the part's pins (see above). The driver's rail ports are named as
+// parse_gate_drive_entry named them for this prefix ("" = drvHigh / drvLow / drvSupply / drvRef; else prefix +
+// "DrvHigh", ...), its output ports gp and gp + "Sink".
+void rebuild_gate_port(json& leaf, const GateDriveLevels& g, const CtasContext& context, const std::string& gp,
+                       const std::string& prefix) {
+    auto portName = [&](const char* base, const char* prefixed) {
+        return prefix.empty() ? std::string(base) : prefix + prefixed;
+    };
+    const std::string olPath = std::string(kDs) + "electrical.gateDrive.outputLevels";
+    std::string hi, lo;
+    std::vector<std::pair<std::string, std::string>> rails;   // (driver pin, leaf port)
+    switch (g.kind) {
+    case GateDriveLevels::Kind::RailToRail:
+        hi = "v(hi,ref)"; lo = "v(lo,ref)";
+        rails = {{"hi", portName("drvHigh", "DrvHigh")}, {"lo", portName("drvLow", "DrvLow")}};
+        break;
+    case GateDriveLevels::Kind::BelowSupply:
+        hi = "v(sup,ref)"; lo = "(v(sup,ref)-(" + num(g.swing) + "))";
+        rails = {{"sup", portName("drvSupply", "DrvSupply")}};
+        break;
+    case GateDriveLevels::Kind::Regulated:
+        hi = "(v(rp,ref)+(" + num(g.level) + "))"; lo = "v(rp,ref)";
+        rails = {{"rp", portName("drvRef", "DrvRef")}};
+        break;
+    case GateDriveLevels::Kind::RegulatedCappedBySupply:
+        hi = "(v(rp,ref)+min(v(sup,rp)," + num(g.level) + "))"; lo = "v(rp,ref)";
+        rails = {{"sup", portName("drvSupply", "DrvSupply")}, {"rp", portName("drvRef", "DrvRef")}};
+        break;
+    }
+    // The leaf's logic is 0 / 1, so its midpoint is 0.5 (the latch's set / reset thresholds).
+    const std::string qOn = g.output.pullUp
+        ? smooth_step("(v(q,ref)-0.5)", solver_voltage_tolerance(context)) : std::string("v(q,ref)");
+    const std::string xh = g.onHigh ? qOn : "(1-" + qOn + ")";
+    const std::string xl = g.onHigh ? "(1-" + qOn + ")" : qOn;
     bool found = false;
     for (auto& c : leaf.at("connections")) {
         auto& eps = c.at("endpoints");
@@ -1751,15 +1846,15 @@ void apply_drive_levels(json& leaf, const GateDriveLevels& g, const CtasContext&
     std::vector<Drv> drivers;
     const bool split = g.output.kind == GateDriveLevels::Output::Kind::Split;
     if (!g.output.pullUp) {
-        drivers.push_back({"Drvgate", lo + "+(" + hi + "-" + lo + ")*" + xh, false, "gate"});
+        drivers.push_back({"Drv" + gp, lo + "+(" + hi + "-" + lo + ")*" + xh, false, gp});
     } else {
         const std::string up = xh + "*(" + hi + "-v(out,ref))/(" + num(*g.output.pullUp) + ")";
         const std::string down = xl + "*(" + lo + "-v(out,ref))/(" + num(*g.output.pullDown) + ")";
         if (split) {
-            drivers.push_back({"Drvgate", up, true, "gate"});
-            drivers.push_back({"DrvgateSink", down, true, "gateSink"});
+            drivers.push_back({"Drv" + gp, up, true, gp});
+            drivers.push_back({"Drv" + gp + "Sink", down, true, gp + "Sink"});
         } else {
-            drivers.push_back({"Drvgate", up + "+" + down, true, "gate"});
+            drivers.push_back({"Drv" + gp, up + "+" + down, true, gp});
         }
     }
     std::map<std::string, std::vector<json>> railNets;
@@ -1769,7 +1864,7 @@ void apply_drive_levels(json& leaf, const GateDriveLevels& g, const CtasContext&
         leaf["components"].push_back(json{{"name", d.name},
                                           {"data", d.current ? controlled_i_atom("ref", "out", d.expr)
                                                              : controlled_v_atom(d.expr)}});
-        if (d.port != "gate") leaf["ports"].push_back(json{{"name", d.port}});
+        if (d.port != gp) leaf["ports"].push_back(json{{"name", d.port}});
         leaf["connections"].push_back(json{{"name", d.port}, {"endpoints", json::array({
             json{{"component", d.name}, {"pin", "out"}}, json{{"port", d.port}}})}});
         gnd.push_back(json{{"component", d.name}, {"pin", "ref"}});
@@ -1789,11 +1884,655 @@ void apply_drive_levels(json& leaf, const GateDriveLevels& g, const CtasContext&
 }
 } // namespace
 
+// ── fourSwitchBuckBoost (CTAS 0a77b81 + a29af09, ABT #3543; LM5175 SNVSA37A p12-p19) ──────────────────────────────
+//
+// One leaf, internal 0 / 1 logic on node "0", w = CtasContext::solverVoltageTolerance (the width of every transition
+// that would otherwise be a step, as in the peak-current comparator):
+//   md      = smooth_step(V(vinSense, voutSense)): 1 = buck mode (V_IN > V_OUT), 0 = boost mode. No hysteresis is
+//             printed and none is added.
+//   saw     the clock phase, a TDAS sawtooth 0..1 at f_SW (the oscillator's equation at the circuit's R_T). With a C_DITH
+//           a TDAS triangle tri at F_MOD = I_DITH / (2 C_DITH (V_hi - V_lo)) steers a sawtooth VCO
+//           f = f_SW (1 + deviation (2 tri - 1)); DithV drives the dith pin to V_lo + (V_hi - V_lo) tri.
+//   clk     = smooth_step(0.05 - saw): the set pulse of the first 5 % of each period (the clock template's duty, as the
+//             peakCurrentMode clock).
+//   slope   SlopeV drives the slope pin (the design's C_SLOPE) to I_slope saw / (f_SW C_SLOPE), the printed adaptive
+//           ramp I_slope = gm |V(vinSense, voutSense)| + md I_buckOffset + (1 - md) I_boostOffset charging C_SLOPE from
+//           each clock edge (saw / f_SW = the time since the edge).
+//   E       = gain (V(errP, errM) - offset), electrical.controlInput (CTAS a29af09): the comparator law of LM5175 eq.7/9.
+// Boost leg (peak current, eq.9): the reset-dominant latch Qp is EDGE-SET at clk (ArmP / ConsP / SetEP, exactly the
+//   peakCurrentMode construction) and reset by max(smooth_step(G V(csP, csM) + V_slope - E),
+//   smooth_step(V(csP, csM) - currentMode.maxThresholdVoltage)). G = currentSense.internalGain. OutP buffers Qp.
+// Buck leg (valley current, eq.7): the reset-dominant latch Qb (buck high side on) is EDGE-RESET at clk (ArmR: set while
+//   clk is low, consumed by 1 - Qb; RstK = clk ArmR) and set by smooth_step(E + G V(csP, csM) + V_slope) (the low-side
+//   shunt carries -R_S i_L, so -G V(cs) - V_slope <= E) AND smooth_step(V(csP, csM) - currentMode.valleyLimitVoltage)
+//   (the printed valley limit: no turn-on while the current is above it) AND Fired1 AND NOT BlkLS1. Fired1 (reset-
+//   dominant, set by max(BlkLS1, 1 - u), reset by Qb) allows one set per off-time only after the low side's dead time
+//   has started: without it the set fires in the instants before the dead-time one-shot rises. OutK buffers Qb.
+// Dead times (gateDrive.deadTimes): TDAS one-shots BlkLS1 (falling Qb, highSideOffToLowSideOn), BlkHS1 (falling lsc1 =
+//   (1 - Qb)(1 - dcm1), lowSideOffToHighSideOn), BlkLS2 (rising Qp, highSideOffToLowSideOn), BlkHS2 (falling Qp,
+//   lowSideOffToHighSideOn).
+// Buck DCM (modeStrap lightLoad diodeEmulation): latch dcm1, set by lsc1 (1 - BlkLS1) smooth_step(V(csP, csM)) (the
+//   low-side current reached zero), reset by Qb; it turns the buck low side and the boost high side off for the rest of
+//   the period (LM5175 p16 / p18). Boost DCM is not realised: the sheet's zero-current sense path for HDRV2 is not
+//   printed.
+// UVLO: u (latch on V(vcc, pgnd), electrical.uvlo side input start / stop); bt1 / bt2 (latches on V(boot, sw) of the
+//   high-side entries, gateDrive.bootstrap uvloThreshold released at + uvloHysteresis).
+// Gates (each rebuilt on its gateDrive.outputLevels entry, rebuild_gate_port, prefix = the port):
+//   gBuckH  = u bt1 (md Qb (1 - BlkHS1) + (1 - md))          gBuckL  = u md lsc1 (1 - BlkLS1)
+//   gBoostH = u bt2 (md (1 - dcm1) + (1 - md)(1 - Qp)(1 - BlkHS2))   gBoostL = u (1 - md) Qp (1 - BlkLS2)
+// Soft start (electrical.softStart): a current from errM into ss, I_SS min(1, max(0, (V_clamp - V(ss)) / w)) - (I_SS / w)
+//   max(0, V(ss) - V_clamp) - gm_avg max(0, V(isnsP, isnsM) - V_th) min(1, max(0, V(ss) / w)) (the last term with
+//   averageCurrentLimit, the printed dischargeSoftStart; it vanishes at V(ss) = 0). The error amplifier regulates to
+//   min(V_ref, V(ss) + referenceOffset) (add_error_amplifier).
+// Bias regulator (electrical.biasRegulator): a current into vcc from vin (weight 1 - s) and from bias (weight s,
+//   s = smooth_step(V(bias, pgnd) - switchoverVoltage), auxiliaryInput only), each
+//   min(I_lim, max(0, min((V_reg - V(vcc)) I_lim / w, (V(src) - V(vcc)) / R_drop))).
+// Not modelled (not printed, or outside the lowering): the transition mode near V_IN = V_OUT
+// (check_four_switch_operating_point refuses it), boost DCM, hiccup, OVP, thermal shutdown, SYNC, PGOOD, the bootstrap
+// refresh of the held-on high side, the CS / ISNS pin bias currents, and the enable comparator (EN/UVLO: the CTAS
+// record has no slot for its threshold, so the caller refuses a wired EN pin).
+namespace {
+
+const std::string kEl = std::string("manufacturerInfo.datasheetInfo.electrical.");
+
+// The ONLY reader of the comparator law's offset and COMP gain: electrical.controlInput (CTAS a29af09), resolved.
+struct ControlInput { std::string pin; double offset = 0.0, gain = 0.0; };
+ControlInput control_input(const json& ds) {
+    const std::string p = kEl + "controlInput";
+    if (!ds.contains("electrical") || !ds.at("electrical").contains("controlInput"))
+        fail(CtasConversionReason::MissingDatasheetField, {p}, "the part states no electrical.controlInput");
+    const json& ci = ds.at("electrical").at("controlInput");
+    ControlInput out;
+    if (!ci.contains("pin") || !ci.at("pin").is_string())
+        fail(CtasConversionReason::MissingDatasheetField, {p + ".pin"}, "electrical.controlInput states no pin");
+    out.pin = ci.at("pin").get<std::string>();
+    for (const char* k : {"offset", "gain"})
+        if (!ci.contains(k))
+            fail(CtasConversionReason::MissingDatasheetField, {p + "." + k},
+                 std::string("electrical.controlInput states no ") + k + " (not printed)");
+    out.offset = PEAS::resolve_dimensional_values(ci.at("offset"));
+    out.gain = PEAS::resolve_dimensional_values(ci.at("gain"));
+    if (!(out.gain > 0.0))
+        fail(CtasConversionReason::InvalidDatasheetValue, {p + ".gain"},
+             "electrical.controlInput.gain must be > 0, is " + num(out.gain));
+    return out;
+}
+
+struct FsbbModel {
+    const json* ds = nullptr;
+    double G = 0.0;                                   // currentSense.internalGain
+    std::string csPin, csReturnPin, vinSensePin, voutSensePin;
+    std::string slopePin; double slopeGm = 0.0, buckOffset = 0.0, boostOffset = 0.0;
+    GateDriveLevels buckH, buckL, boostH, boostL;
+    double tHL = 0.0, tLH = 0.0;                      // deadTimes highSideOffToLowSideOn / lowSideOffToHighSideOn
+    double bootUvlo = 0.0, bootHyst = 0.0;
+    double uvloStart = 0.0, uvloStop = 0.0;
+    std::string ssPin; double ssCurrent = 0.0, ssClamp = 0.0, ssOffset = 0.0;
+    struct Avg { std::string pPin, nPin; double threshold, gm; };
+    std::optional<Avg> avg;
+    std::string vccPin, vinPin; double vReg = 0.0, iLim = 0.0, rDrop = 0.0;
+    struct Aux { std::string pin; double switchover; };
+    std::optional<Aux> aux;
+    std::vector<std::string> pgndPins;
+    std::string modePin;
+    struct Dither { std::string pin; double current, upper, lower, deviation; };
+    std::optional<Dither> dither;
+    std::string timingPin;
+    ControlInput ci;
+    double maxThreshold = 0.0, valleyLimit = 0.0;
+};
+
+FsbbModel parse_fsbb(const json& peas) {
+    const json& ctrl = controller_of(peas);
+    const json& b = ctrl.at("behavioral");
+    if (!ctrl.contains("manufacturerInfo"))
+        fail(CtasConversionReason::Unsupported, {"manufacturerInfo"},
+             "fourSwitchBuckBoost is a part form: the controller is not a catalogue part (no manufacturerInfo)");
+    for (const char* k : {"switchingFrequency", "currentSenseGain", "driveHigh", "driveLow"})
+        if (b.contains(k))
+            fail(CtasConversionReason::DesignValueOnPart, {std::string("behavioral.") + k},
+                 std::string("a fourSwitchBuckBoost part states the design value behavioral.") + k + ", which the circuit sets");
+    const json* dsp = datasheet_of(ctrl);
+    if (!dsp || !dsp->contains("electrical"))
+        fail(CtasConversionReason::MissingDatasheetField, {std::string(kDs) + "electrical"},
+             "a fourSwitchBuckBoost part states no electrical block");
+    const json& ds = *dsp;
+    const json& el = ds.at("electrical");
+    FsbbModel m;
+    m.ds = dsp;
+    if (!ds.contains("pins") || !ds.at("pins").is_array())
+        fail(CtasConversionReason::MissingDatasheetField, {std::string(kDs) + "pins"}, "the record lists no pins[]");
+    std::set<std::string> pinNames;
+    std::map<std::string, std::string> pinFunction;
+    for (const auto& p : ds.at("pins"))
+        if (p.contains("name") && p.at("name").is_string()) {
+            pinNames.insert(p.at("name").get<std::string>());
+            if (p.value("function", json()).is_string())
+                pinFunction[p.at("name").get<std::string>()] = p.at("function").get<std::string>();
+            if (p.value("function", json()) == "pgnd") m.pgndPins.push_back(p.at("name").get<std::string>());
+        }
+    auto str = [&](const json& o, const std::string& path, const char* k, CtasConversionReason r) -> std::string {
+        if (!o.contains(k) || !o.at(k).is_string())
+            fail(r, {path + k}, "the record states no " + path + k);
+        return o.at(k).get<std::string>();
+    };
+    auto pin = [&](const json& o, const std::string& path, const char* k, CtasConversionReason r) -> std::string {
+        const std::string n = str(o, path, k, r);
+        if (!pinNames.count(n))
+            fail(CtasConversionReason::InvalidDatasheetValue, {path + k}, path + k + " names pin '" + n + "', which pins[] does not list");
+        return n;
+    };
+    auto num_at = [&](const json& o, const std::string& path, const char* k, CtasConversionReason r) -> double {
+        if (!o.contains(k) || o.at(k).is_null())
+            fail(r, {path + k}, "the record states no " + path + k);
+        return PEAS::resolve_dimensional_values(o.at(k));
+    };
+    auto block = [&](const json& o, const std::string& path, const char* k) -> const json& {
+        if (!o.contains(k) || !o.at(k).is_object())
+            fail(CtasConversionReason::MissingDatasheetField, {path + k}, "the record states no " + path + k);
+        return o.at(k);
+    };
+    const auto MB = CtasConversionReason::MissingBehavioralField, MD = CtasConversionReason::MissingDatasheetField;
+    const std::string bp = "behavioral.";
+    // The scheme's modulators and mode selection.
+    if (str(b, bp, "buckModulation", MB) != "valleyCurrentMode")
+        fail(CtasConversionReason::Unsupported, {bp + "buckModulation"},
+             "buckModulation '" + b.at("buckModulation").get<std::string>() + "' is not lowered (valleyCurrentMode)");
+    if (str(b, bp, "boostModulation", MB) != "peakCurrentMode")
+        fail(CtasConversionReason::Unsupported, {bp + "boostModulation"},
+             "boostModulation '" + b.at("boostModulation").get<std::string>() + "' is not lowered (peakCurrentMode)");
+    const json& ms = block(b, bp, "modeSelection");
+    if (str(ms, bp + "modeSelection.", "kind", MB) != "inputVersusOutput")
+        fail(CtasConversionReason::Unsupported, {bp + "modeSelection.kind"}, "modeSelection kind is not lowered (inputVersusOutput)");
+    m.vinSensePin = pin(ms, bp + "modeSelection.", "inputSensePin", MB);
+    m.voutSensePin = pin(ms, bp + "modeSelection.", "outputSensePin", MB);
+    const json& cs = block(b, bp, "currentSense");
+    m.csPin = pin(cs, bp + "currentSense.", "pin", MB);
+    m.csReturnPin = pin(cs, bp + "currentSense.", "returnPin", MB);
+    m.G = num_at(cs, bp + "currentSense.", "internalGain", MD);
+    if (!(m.G > 0.0))
+        fail(CtasConversionReason::InvalidDatasheetValue, {bp + "currentSense.internalGain"}, "internalGain must be > 0, is " + num(m.G));
+    const json& sc = block(b, bp, "slopeCompensation");
+    const std::string sp = bp + "slopeCompensation.";
+    if (str(sc, sp, "kind", MB) != "adaptiveCapacitor")
+        fail(CtasConversionReason::Unsupported, {sp + "kind"}, "slopeCompensation kind is not lowered (adaptiveCapacitor)");
+    m.slopePin = pin(sc, sp, "pin", MB);
+    m.slopeGm = num_at(sc, sp, "transconductance", MD);
+    m.buckOffset = num_at(sc, sp, "buckOffsetCurrent", MD);
+    m.boostOffset = num_at(sc, sp, "boostOffsetCurrent", MD);
+    // Comparator law (electrical.controlInput); its pin is the COMP the internal amplifier drives.
+    m.ci = control_input(ds);
+    if (!pinNames.count(m.ci.pin) || pinFunction[m.ci.pin] != "compensation")
+        fail(CtasConversionReason::InvalidDatasheetValue, {kEl + "controlInput.pin"},
+             "electrical.controlInput.pin '" + m.ci.pin + "' is not a pins[] entry with function compensation (the "
+             "internal error amplifier's output the leaf compares)");
+    // Current limits (electrical.currentMode).
+    const json& cm = block(el, kEl, "currentMode");
+    m.maxThreshold = num_at(cm, kEl + "currentMode.", "maxThresholdVoltage", MD);
+    m.valleyLimit = num_at(cm, kEl + "currentMode.", "valleyLimitVoltage", MD);
+    // Gate outputs: one gateDrive.outputLevels entry per gateOutputs pin.
+    const json& go = block(b, bp, "gateOutputs");
+    const json& gd = block(el, kEl, "gateDrive");
+    if (!gd.contains("outputLevels") || !gd.at("outputLevels").is_array())
+        fail(MD, {kEl + "gateDrive.outputLevels"}, "the record states no gateDrive.outputLevels array");
+    const json& ols = gd.at("outputLevels");
+    auto entry = [&](const char* role, const char* prefix) -> GateDriveLevels {
+        const std::string gpin = pin(go, bp + "gateOutputs.", role, MB);
+        std::optional<size_t> at;
+        for (size_t i = 0; i < ols.size(); ++i) {
+            const json& o = ols.at(i).value("output", json::object());
+            if (o.value("pin", json()) == gpin || o.value("sourcePin", json()) == gpin) {
+                if (at)
+                    fail(CtasConversionReason::InvalidDatasheetValue, {kEl + "gateDrive.outputLevels", bp + "gateOutputs." + role},
+                         "two gateDrive.outputLevels entries drive pin '" + gpin + "'");
+                at = i;
+            }
+        }
+        if (!at)
+            fail(CtasConversionReason::InvalidDatasheetValue, {kEl + "gateDrive.outputLevels", bp + "gateOutputs." + role},
+                 "no gateDrive.outputLevels entry drives the gateOutputs pin '" + gpin + "'");
+        return parse_gate_drive_entry(ds, ols.at(*at), *at, prefix, true);
+    };
+    m.buckH = entry("buckHighSide", "gBuckH");
+    m.buckL = entry("buckLowSide", "gBuckL");
+    m.boostH = entry("boostHighSide", "gBoostH");
+    m.boostL = entry("boostLowSide", "gBoostL");
+    for (const GateDriveLevels* h : {&m.buckH, &m.boostH})
+        if (h->kind != GateDriveLevels::Kind::RailToRail)
+            fail(CtasConversionReason::Unsupported, {kEl + "gateDrive.outputLevels"},
+                 "a four-switch high-side output must be railToRail (its rails are the BOOT / SW pins the bootstrap "
+                 "supervision reads)");
+    // Dead times.
+    if (!gd.contains("deadTimes") || !gd.at("deadTimes").is_array())
+        fail(MD, {kEl + "gateDrive.deadTimes"}, "the record states no gateDrive.deadTimes");
+    std::optional<double> tHL, tLH;
+    for (const auto& d : gd.at("deadTimes")) {
+        const std::string e = d.value("edge", "");
+        if (e != "highSideOffToLowSideOn" && e != "lowSideOffToHighSideOn") continue;
+        std::optional<double>& t = e == "highSideOffToLowSideOn" ? tHL : tLH;
+        if (t)
+            fail(CtasConversionReason::InvalidDatasheetValue, {kEl + "gateDrive.deadTimes"}, "gateDrive.deadTimes states '" + e + "' twice");
+        t = PEAS::resolve_dimensional_values(d.at("value"));
+        if (!(*t > 0.0))
+            fail(CtasConversionReason::InvalidDatasheetValue, {kEl + "gateDrive.deadTimes"}, "dead time '" + e + "' must be > 0");
+    }
+    if (!tHL) fail(MD, {kEl + "gateDrive.deadTimes[highSideOffToLowSideOn]"}, "no highSideOffToLowSideOn dead time");
+    if (!tLH) fail(MD, {kEl + "gateDrive.deadTimes[lowSideOffToHighSideOn]"}, "no lowSideOffToHighSideOn dead time");
+    m.tHL = *tHL; m.tLH = *tLH;
+    const json& bs = block(gd, kEl + "gateDrive.", "bootstrap");
+    m.bootUvlo = num_at(bs, kEl + "gateDrive.bootstrap.", "uvloThreshold", MD);
+    m.bootHyst = num_at(bs, kEl + "gateDrive.bootstrap.", "uvloHysteresis", MD);
+    // VCC UVLO: the uvlo[] entry of side input.
+    if (!el.contains("uvlo") || !el.at("uvlo").is_array())
+        fail(MD, {kEl + "uvlo"}, "the record states no electrical.uvlo");
+    const json* uv = nullptr;
+    for (const auto& u : el.at("uvlo"))
+        if (u.value("side", json()) == "input") {
+            if (uv) fail(CtasConversionReason::InvalidDatasheetValue, {kEl + "uvlo"}, "two electrical.uvlo entries of side input");
+            uv = &u;
+        }
+    if (!uv) fail(MD, {kEl + "uvlo[side=input]"}, "no electrical.uvlo entry of side input");
+    m.uvloStart = num_at(*uv, kEl + "uvlo[side=input].", "startThreshold", MD);
+    m.uvloStop = num_at(*uv, kEl + "uvlo[side=input].", "stopThreshold", MD);
+    if (!(m.uvloStart > m.uvloStop))
+        fail(CtasConversionReason::InvalidDatasheetValue, {kEl + "uvlo[side=input]"}, "uvlo startThreshold must exceed stopThreshold");
+    // Soft start.
+    const json& ss = block(el, kEl, "softStart");
+    const std::string ssp = kEl + "softStart.";
+    m.ssPin = pin(ss, ssp, "pin", MD);
+    m.ssCurrent = num_at(ss, ssp, "chargeCurrent", MD);
+    m.ssClamp = num_at(ss, ssp, "clampVoltage", MD);
+    m.ssOffset = num_at(ss, ssp, "referenceOffset", MD);
+    if (str(ss, ssp, "reference", MD) != "lowerOfSoftStartAndReference")
+        fail(CtasConversionReason::Unsupported, {ssp + "reference"}, "softStart reference is not lowered");
+    if (!(m.ssCurrent > 0.0))
+        fail(CtasConversionReason::InvalidDatasheetValue, {ssp + "chargeCurrent"}, "softStart chargeCurrent must be > 0");
+    // Average current limit (optional block).
+    if (el.contains("averageCurrentLimit")) {
+        const json& a = el.at("averageCurrentLimit");
+        const std::string ap = kEl + "averageCurrentLimit.";
+        if (str(a, ap, "action", MD) != "dischargeSoftStart")
+            fail(CtasConversionReason::Unsupported, {ap + "action"}, "averageCurrentLimit action is not lowered");
+        m.avg = FsbbModel::Avg{pin(a, ap, "positivePin", MD), pin(a, ap, "negativePin", MD),
+                               num_at(a, ap, "threshold", MD), num_at(a, ap, "transconductance", MD)};
+    }
+    // Bias regulator.
+    const json& br = block(el, kEl, "biasRegulator");
+    const std::string brp = kEl + "biasRegulator.";
+    m.vccPin = pin(br, brp, "outputPin", MD);
+    m.vinPin = pin(br, brp, "inputPin", MD);
+    m.vReg = num_at(br, brp, "regulationVoltage", MD);
+    m.iLim = num_at(br, brp, "currentLimit", MD);
+    m.rDrop = num_at(br, brp, "dropoutResistance", MD);
+    if (br.contains("auxiliaryInput")) {
+        const json& ax = br.at("auxiliaryInput");
+        m.aux = FsbbModel::Aux{pin(ax, brp + "auxiliaryInput.", "pin", MD),
+                               num_at(ax, brp + "auxiliaryInput.", "switchoverVoltage", MD)};
+    }
+    if (m.pgndPins.empty())
+        fail(MD, {std::string(kDs) + "pins[function=pgnd]"}, "the record lists no pgnd pin (the bias regulator and UVLO return)");
+    // Mode strap, dither, oscillator pin.
+    const json& mst = block(el, kEl, "modeStrap");
+    m.modePin = pin(mst, kEl + "modeStrap.", "pin", MD);
+    if (el.contains("frequencyDither")) {
+        const json& fd = el.at("frequencyDither");
+        const std::string fp = kEl + "frequencyDither.";
+        m.dither = FsbbModel::Dither{pin(fd, fp, "pin", MD), num_at(fd, fp, "current", MD), num_at(fd, fp, "upperThreshold", MD),
+                                     num_at(fd, fp, "lowerThreshold", MD), num_at(fd, fp, "deviation", MD)};
+        if (!(m.dither->upper > m.dither->lower))
+            fail(CtasConversionReason::InvalidDatasheetValue, {fp + "upperThreshold"}, "frequencyDither upperThreshold must exceed lowerThreshold");
+    }
+    const json& osc = block(el, kEl, "oscillator");
+    m.timingPin = pin(osc, kEl + "oscillator.", "programmingPin", MD);
+    return m;
+}
+
+// The leaf as a list of atoms and nets (a net that is a port carries the port endpoint).
+struct LeafNets {
+    json comps = json::array();
+    std::map<std::string, std::vector<json>> nets;
+    std::vector<std::string> order;
+    std::vector<std::string> ports;
+    void net(const std::string& n, json ep) {
+        if (!nets.count(n)) order.push_back(n);
+        nets[n].push_back(std::move(ep));
+    }
+    void port(const std::string& p) { ports.push_back(p); net(p, json{{"port", p}}); }
+    void atom(const std::string& name, json data, const std::vector<std::pair<std::string, std::string>>& pinNets) {
+        comps.push_back(json{{"name", name}, {"data", std::move(data)}});
+        for (const auto& [pin, n] : pinNets) net(n, json{{"component", name}, {"pin", pin}});
+    }
+    // A 0 / 1 logic signal on node "0".
+    void logic(const std::string& name, const std::string& expr, const std::string& out,
+               std::vector<std::pair<std::string, std::string>> pinNets) {
+        pinNets.push_back({"out", out});
+        pinNets.push_back({"ref", "0"});
+        atom(name, controlled_v_atom(expr), pinNets);
+    }
+    json leaf(const std::string& name) const {
+        json l; l["name"] = name;
+        l["ports"] = json::array();
+        for (const auto& p : ports) l["ports"].push_back(json{{"name", p}});
+        l["components"] = comps;
+        l["connections"] = json::array();
+        for (const auto& n : order) l["connections"].push_back(json{{"name", n}, {"endpoints", nets.at(n)}});
+        return l;
+    }
+};
+
+json lower_four_switch_buck_boost(const json& peas, const std::string& name, const CtasContext& ctx) {
+    const FsbbModel m = parse_fsbb(peas);
+    const double w = solver_voltage_tolerance(ctx);
+    if (!ctx.internalErrorAmplifier)
+        fail(CtasConversionReason::MissingCircuitValue, {"context.internalErrorAmplifier"},
+             "a fourSwitchBuckBoost part regulates through its internal error amplifier, and the circuit does not wire "
+             "its feedback pin");
+    const std::optional<double> fOpt = oscillator_frequency(peas, ctx);
+    if (!fOpt)
+        fail(CtasConversionReason::Unsupported, {kEl + "oscillator.programming"},
+             "a fourSwitchBuckBoost part needs a clock, and its oscillator is 'variable'");
+    const double f = *fOpt;
+    if (!ctx.slopeCapacitance)
+        fail(CtasConversionReason::MissingCircuitValue, {"context.slopeCapacitance"},
+             "the adaptive slope ramp charges the circuit's C_SLOPE, which was not supplied");
+    if (!(*ctx.slopeCapacitance > 0.0))
+        fail(CtasConversionReason::InvalidCircuitValue, {"context.slopeCapacitance"}, "C_SLOPE must be > 0 F");
+    const ModeStrapSelection strap = mode_strap_selection(peas, ctx);
+    const bool dcm = strap.lightLoad == ModeStrapSelection::LightLoad::DiodeEmulation;
+    // Dither: the record's block and the circuit's state must agree.
+    if (ctx.ditherCapacitance && ctx.ditherDisabled)
+        fail(CtasConversionReason::InvalidCircuitValue, {"context.ditherCapacitance", "context.ditherDisabled"},
+             "the circuit both places a C_DITH and ties the dither pin off");
+    if (!m.dither && ctx.ditherCapacitance)
+        fail(CtasConversionReason::MissingDatasheetField, {kEl + "frequencyDither"},
+             "the circuit places a dither capacitor, and the record states no electrical.frequencyDither");
+    if (m.dither && !ctx.ditherCapacitance && !ctx.ditherDisabled)
+        fail(CtasConversionReason::MissingCircuitValue, {"context.ditherCapacitance"},
+             "the part dithers its clock through the circuit's C_DITH, and neither a C_DITH nor a dither-off tie was supplied");
+    if (ctx.ditherCapacitance && !(*ctx.ditherCapacitance > 0.0))
+        fail(CtasConversionReason::InvalidCircuitValue, {"context.ditherCapacitance"}, "C_DITH must be > 0 F");
+    const bool dither = ctx.ditherCapacitance.has_value();
+
+    LeafNets L;
+    for (const char* p : {"errP", "errM", "vinSense", "voutSense", "csP", "csM", "slope", "ss", "vin", "vcc", "pgnd",
+                          "boot1", "sw1", "boot2", "sw2", "gBuckH", "gBuckL", "gBoostH", "gBoostL"})
+        L.port(p);
+    if (m.avg) { L.port("isnsP"); L.port("isnsM"); }
+    if (m.aux) L.port("bias");
+    if (dither) L.port("dith");
+    auto ss = [&](const std::string& x) { return smooth_step(x, w); };
+    const std::string E = "(" + num(m.ci.gain) + ")*(v(ep,em)-(" + num(m.ci.offset) + "))";
+    // Mode, clock, slope.
+    L.logic("Md", ss("v(vi,vo)"), "md", {{"vi", "vinSense"}, {"vo", "voutSense"}});
+    if (dither) {
+        const double fMod = m.dither->current / (2.0 * *ctx.ditherCapacitance * (m.dither->upper - m.dither->lower));
+        L.atom("Tri", oscillator_atom("triangle", fMod, 1.0, 0.0), {{"outPlus", "tri"}, {"outMinus", "0"}});
+        L.logic("DitDc", "2*v(t,ref)-1", "ditDc", {{"t", "tri"}});
+        L.atom("Saw", oscillator_atom("sawtooth", f, 1.0, 0.0, std::nullopt, m.dither->deviation * f),
+               {{"outPlus", "saw"}, {"outMinus", "0"}, {"ctrlPlus", "ditDc"}, {"ctrlMinus", "0"}});
+        L.atom("DithV", controlled_v_atom("(" + num(m.dither->lower) + ")+(" + num(m.dither->upper - m.dither->lower) + ")*v(t,g)"),
+               {{"out", "dith"}, {"ref", "errM"}, {"t", "tri"}, {"g", "0"}});
+    } else {
+        L.atom("Saw", oscillator_atom("sawtooth", f, 1.0, 0.0), {{"outPlus", "saw"}, {"outMinus", "0"}});
+    }
+    L.logic("Clk", ss("(0.05-v(s,ref))"), "clk", {{"s", "saw"}});
+    L.atom("SlopeV", controlled_v_atom("((" + num(m.slopeGm) + ")*abs(v(vi,vo))+v(m,g)*(" + num(m.buckOffset) + ")+(1-v(m,g))*(" +
+                                       num(m.boostOffset) + "))*v(s,g)/(" + num(f * *ctx.slopeCapacitance) + ")"),
+           {{"out", "slope"}, {"ref", "errM"}, {"vi", "vinSense"}, {"vo", "voutSense"}, {"m", "md"}, {"s", "saw"}, {"g", "0"}});
+    const std::vector<std::pair<std::string, std::string>> sensePins{{"cp", "csP"}, {"cm", "csM"}, {"sl", "slope"},
+                                                                     {"ep", "errP"}, {"em", "errM"}};
+    const std::string G = "(" + num(m.G) + ")";
+    // Boost leg: edge-set, peak reset.
+    {
+        auto pins = sensePins;
+        L.logic("RstB", "max(" + ss("(" + G + "*v(cp,cm)+v(sl,em)-" + E + ")") + "," +
+                            ss("(v(cp,cm)-(" + num(m.maxThreshold) + "))") + ")", "rstB", pins);
+    }
+    L.atom("LatchP", latch_atom(0.5, 0.5, 1.0, 0.0, "reset"),
+           {{"setPlus", "setP"}, {"setMinus", "0"}, {"resetPlus", "rstB"}, {"resetMinus", "0"}, {"outPlus", "qp"}, {"outMinus", "0"}});
+    L.atom("OutP", latch_atom(0.5, -0.5, 1.0, 0.0, "reset"),
+           {{"setPlus", "qp"}, {"setMinus", "0"}, {"resetPlus", "0"}, {"resetMinus", "qp"}, {"outPlus", "qpo"}, {"outMinus", "0"}});
+    L.atom("ArmP", latch_atom(-0.5, 0.5, 1.0, 0.0, "set"),
+           {{"setPlus", "0"}, {"setMinus", "clk"}, {"resetPlus", "consP"}, {"resetMinus", "0"}, {"outPlus", "armP"}, {"outMinus", "0"}});
+    L.logic("ConsP", "max(v(q,ref),v(r,ref))", "consP", {{"q", "qp"}, {"r", "rstB"}});
+    L.logic("SetEP", "v(c,ref)*v(a,ref)", "setP", {{"c", "clk"}, {"a", "armP"}});
+    // Buck leg: valley set, edge reset.
+    {
+        auto pins = sensePins;
+        pins.push_back({"f", "fired1"});
+        pins.push_back({"bl", "blkLS1"});
+        L.logic("SetK", ss("(" + E + "+" + G + "*v(cp,cm)+v(sl,em))") + "*" + ss("(v(cp,cm)-(" + num(m.valleyLimit) + "))") +
+                            "*v(f,ref)*(1-v(bl,ref))", "setK", pins);
+    }
+    L.atom("LatchK", latch_atom(0.5, 0.5, 1.0, 0.0, "reset"),
+           {{"setPlus", "setK"}, {"setMinus", "0"}, {"resetPlus", "rstK"}, {"resetMinus", "0"}, {"outPlus", "qb"}, {"outMinus", "0"}});
+    L.atom("OutK", latch_atom(0.5, -0.5, 1.0, 0.0, "reset"),
+           {{"setPlus", "qb"}, {"setMinus", "0"}, {"resetPlus", "0"}, {"resetMinus", "qb"}, {"outPlus", "qbo"}, {"outMinus", "0"}});
+    L.atom("ArmR", latch_atom(-0.5, 0.5, 1.0, 0.0, "set"),
+           {{"setPlus", "0"}, {"setMinus", "clk"}, {"resetPlus", "consR"}, {"resetMinus", "0"}, {"outPlus", "armR"}, {"outMinus", "0"}});
+    L.logic("ConsR", "1-v(q,ref)", "consR", {{"q", "qb"}});
+    L.logic("RstEK", "v(c,ref)*v(a,ref)", "rstK", {{"c", "clk"}, {"a", "armR"}});
+    L.atom("Fired1", latch_atom(0.5, 0.5, 1.0, 0.0, "reset"),
+           {{"setPlus", "fSet"}, {"setMinus", "0"}, {"resetPlus", "qb"}, {"resetMinus", "0"}, {"outPlus", "fired1"}, {"outMinus", "0"}});
+    L.logic("FSet", "max(v(b,ref),1-v(u,ref))", "fSet", {{"b", "blkLS1"}, {"u", "u"}});
+    // Dead times.
+    L.atom("BlkLS1", monostable_atom(1.0, 0.0, 0.5, "fallingEdge", m.tHL),
+           {{"trgPlus", "qbo"}, {"trgMinus", "0"}, {"outPlus", "blkLS1"}, {"outMinus", "0"}});
+    if (dcm) L.logic("Lsc1", "(1-v(q,ref))*(1-v(d,ref))", "lsc1", {{"q", "qbo"}, {"d", "dcm1"}});
+    else     L.logic("Lsc1", "1-v(q,ref)", "lsc1", {{"q", "qbo"}});
+    L.atom("BlkHS1", monostable_atom(1.0, 0.0, 0.5, "fallingEdge", m.tLH),
+           {{"trgPlus", "lsc1"}, {"trgMinus", "0"}, {"outPlus", "blkHS1"}, {"outMinus", "0"}});
+    L.atom("BlkLS2", monostable_atom(1.0, 0.0, 0.5, "risingEdge", m.tHL),
+           {{"trgPlus", "qpo"}, {"trgMinus", "0"}, {"outPlus", "blkLS2"}, {"outMinus", "0"}});
+    L.atom("BlkHS2", monostable_atom(1.0, 0.0, 0.5, "fallingEdge", m.tLH),
+           {{"trgPlus", "qpo"}, {"trgMinus", "0"}, {"outPlus", "blkHS2"}, {"outMinus", "0"}});
+    if (dcm) {
+        L.logic("DcmSet", "v(l,ref)*(1-v(bl,ref))*" + ss("v(cp,cm)"), "dcmSet",
+                {{"l", "lsc1"}, {"bl", "blkLS1"}, {"cp", "csP"}, {"cm", "csM"}});
+        L.atom("Dcm1", latch_atom(0.5, 0.5, 1.0, 0.0, "reset"),
+               {{"setPlus", "dcmSet"}, {"setMinus", "0"}, {"resetPlus", "qb"}, {"resetMinus", "0"}, {"outPlus", "dcm1"}, {"outMinus", "0"}});
+    }
+    // UVLO.
+    L.atom("Uvlo", latch_atom(m.uvloStart, -m.uvloStop, 1.0, 0.0, "reset"),
+           {{"setPlus", "vcc"}, {"setMinus", "pgnd"}, {"resetPlus", "pgnd"}, {"resetMinus", "vcc"}, {"outPlus", "u"}, {"outMinus", "0"}});
+    L.atom("Bt1", latch_atom(m.bootUvlo + m.bootHyst, -m.bootUvlo, 1.0, 0.0, "reset"),
+           {{"setPlus", "boot1"}, {"setMinus", "sw1"}, {"resetPlus", "sw1"}, {"resetMinus", "boot1"}, {"outPlus", "bt1"}, {"outMinus", "0"}});
+    L.atom("Bt2", latch_atom(m.bootUvlo + m.bootHyst, -m.bootUvlo, 1.0, 0.0, "reset"),
+           {{"setPlus", "boot2"}, {"setMinus", "sw2"}, {"resetPlus", "sw2"}, {"resetMinus", "boot2"}, {"outPlus", "bt2"}, {"outMinus", "0"}});
+    // Gate logic.
+    L.logic("GBuckH", "v(u,ref)*v(b,ref)*(v(m,ref)*v(q,ref)*(1-v(bh,ref))+(1-v(m,ref)))", "gBuckH",
+            {{"u", "u"}, {"b", "bt1"}, {"m", "md"}, {"q", "qbo"}, {"bh", "blkHS1"}});
+    L.logic("GBuckL", "v(u,ref)*v(m,ref)*v(l,ref)*(1-v(bl,ref))", "gBuckL",
+            {{"u", "u"}, {"m", "md"}, {"l", "lsc1"}, {"bl", "blkLS1"}});
+    {
+        std::vector<std::pair<std::string, std::string>> pins{{"u", "u"}, {"b", "bt2"}, {"m", "md"}, {"q", "qpo"}, {"bh", "blkHS2"}};
+        std::string held = "v(m,ref)";
+        if (dcm) { held = "v(m,ref)*(1-v(d,ref))"; pins.push_back({"d", "dcm1"}); }
+        L.logic("GBoostH", "v(u,ref)*v(b,ref)*(" + held + "+(1-v(m,ref))*(1-v(q,ref))*(1-v(bh,ref)))", "gBoostH", pins);
+    }
+    L.logic("GBoostL", "v(u,ref)*(1-v(m,ref))*v(q,ref)*(1-v(bl,ref))", "gBoostL",
+            {{"u", "u"}, {"m", "md"}, {"q", "qpo"}, {"bl", "blkLS2"}});
+    // Soft start (+ average-current discharge).
+    {
+        std::string i = "(" + num(m.ssCurrent) + ")*min(1,max(0,((" + num(m.ssClamp) + ")-v(s,a))/(" + num(w) + ")))-(" +
+                        num(m.ssCurrent / w) + ")*max(0,v(s,a)-(" + num(m.ssClamp) + "))";
+        std::vector<std::pair<std::string, std::string>> pins{{"a", "errM"}, {"s", "ss"}};
+        if (m.avg) {
+            i += "-(" + num(m.avg->gm) + ")*max(0,v(ip,im)-(" + num(m.avg->threshold) + "))*min(1,max(0,v(s,a)/(" + num(w) + ")))";
+            pins.push_back({"ip", "isnsP"});
+            pins.push_back({"im", "isnsM"});
+        }
+        L.atom("Iss", controlled_i_atom("a", "s", i), pins);
+    }
+    // Bias regulator.
+    {
+        const std::string law = "min(" + num(m.iLim) + ",max(0,min(((" + num(m.vReg) + ")-v(out,g))*(" + num(m.iLim / w) +
+                                "),v(src,out)/(" + num(m.rDrop) + "))))";
+        if (m.aux) {
+            const std::string s = ss("(v(bs,g)-(" + num(m.aux->switchover) + "))");
+            L.atom("VinReg", controlled_i_atom("src", "out", "(1-" + s + ")*" + law),
+                   {{"src", "vin"}, {"out", "vcc"}, {"g", "pgnd"}, {"bs", "bias"}});
+            L.atom("BiasReg", controlled_i_atom("src", "out", s + "*" + law),
+                   {{"src", "bias"}, {"out", "vcc"}, {"g", "pgnd"}, {"bs", "bias"}});
+        } else {
+            L.atom("VinReg", controlled_i_atom("src", "out", law), {{"src", "vin"}, {"out", "vcc"}, {"g", "pgnd"}});
+        }
+    }
+    json leaf = L.leaf(name);
+    rebuild_gate_port(leaf, m.buckH, ctx, "gBuckH", "gBuckH");
+    rebuild_gate_port(leaf, m.buckL, ctx, "gBuckL", "gBuckL");
+    rebuild_gate_port(leaf, m.boostH, ctx, "gBoostH", "gBoostH");
+    rebuild_gate_port(leaf, m.boostL, ctx, "gBoostL", "gBoostL");
+    add_error_amplifier(leaf, error_amplifier(peas), ctx, m.ssOffset);
+    return leaf;
+}
+} // namespace
+
+FourSwitchBuckBoostPins four_switch_buck_boost_pins(const json& peas) {
+    const FsbbModel m = parse_fsbb(peas);
+    FourSwitchBuckBoostPins out;
+    auto add = [&](const std::string& pin, const std::string& port) { out.pinPorts.push_back({pin, port}); };
+    add(m.vinSensePin, "vinSense");
+    add(m.voutSensePin, "voutSense");
+    add(m.csPin, "csP");
+    add(m.csReturnPin, "csM");
+    add(m.slopePin, "slope");
+    add(m.ssPin, "ss");
+    if (m.avg) { add(m.avg->pPin, "isnsP"); add(m.avg->nPin, "isnsM"); }
+    add(m.vinPin, "vin");
+    if (m.aux) add(m.aux->pin, "bias");
+    add(m.vccPin, "vcc");
+    for (const auto& p : m.pgndPins) add(p, "pgnd");
+    add(m.buckH.highPin, "boot1");
+    add(m.buckH.lowPin, "sw1");
+    add(m.boostH.highPin, "boot2");
+    add(m.boostH.lowPin, "sw2");
+    for (const GateDriveLevels* g : {&m.buckH, &m.buckL, &m.boostH, &m.boostL})
+        for (const auto& pp : g->pinPorts) add(pp.first, pp.second);
+    out.timingPin = m.timingPin;
+    out.slopePin = m.slopePin;
+    out.modePin = m.modePin;
+    if (m.dither) out.ditherPin = m.dither->pin;
+    return out;
+}
+
+ModeStrapSelection mode_strap_selection(const json& peas, const CtasContext& ctx) {
+    const json* ds = datasheet_of(controller_of(peas));
+    const std::string p = kEl + "modeStrap";
+    if (!ds || !ds->contains("electrical") || !ds->at("electrical").contains("modeStrap"))
+        fail(CtasConversionReason::MissingDatasheetField, {p}, "the record states no electrical.modeStrap");
+    const json& ms = ds->at("electrical").at("modeStrap");
+    if (!ms.contains("levels") || !ms.at("levels").is_array() || ms.at("levels").empty())
+        fail(CtasConversionReason::MissingDatasheetField, {p + ".levels"}, "electrical.modeStrap states no levels");
+    if (ctx.modeStrapResistance && ctx.modeStrapTie)
+        fail(CtasConversionReason::InvalidCircuitValue, {"context.modeStrapResistance", "context.modeStrapTie"},
+             "the circuit both straps the mode pin through a resistor and ties it to a rail");
+    ModeStrapSelection out{};
+    if (ctx.modeStrapResistance) {
+        if (!(*ctx.modeStrapResistance > 0.0))
+            fail(CtasConversionReason::InvalidCircuitValue, {"context.modeStrapResistance"}, "R_MODE must be > 0 ohm");
+        if (!ms.contains("sourceCurrent"))
+            fail(CtasConversionReason::MissingDatasheetField, {p + ".sourceCurrent"}, "electrical.modeStrap states no sourceCurrent");
+        out.voltage = *ctx.modeStrapResistance * PEAS::resolve_dimensional_values(ms.at("sourceCurrent"));
+    } else if (ctx.modeStrapTie) {
+        if (*ctx.modeStrapTie == CtasContext::StrapTie::AnalogGround) out.voltage = 0.0;
+        else {
+            const json& el = ds->at("electrical");
+            if (!el.contains("biasRegulator") || !el.at("biasRegulator").contains("regulationVoltage"))
+                fail(CtasConversionReason::MissingDatasheetField, {kEl + "biasRegulator.regulationVoltage"},
+                     "the mode pin is tied to the bias supply, and the record states no biasRegulator.regulationVoltage");
+            out.voltage = PEAS::resolve_dimensional_values(el.at("biasRegulator").at("regulationVoltage"));
+        }
+    } else {
+        fail(CtasConversionReason::MissingCircuitValue, {"context.modeStrapResistance", "context.modeStrapTie"},
+             "the part's light-load and overload modes are set by the circuit's MODE strap, which was not supplied");
+    }
+    const json& lv = ms.at("levels");
+    auto level = [&](size_t i, ModeStrapSelection::LightLoad& ll, ModeStrapSelection::Overload& ov) {
+        const json& e = lv.at(i);
+        const std::string lp = p + ".levels[" + std::to_string(i) + "]";
+        const std::string l = e.value("lightLoad", ""), o = e.value("overload", "");
+        if (l == "ccm") ll = ModeStrapSelection::LightLoad::Ccm;
+        else if (l == "diodeEmulation") ll = ModeStrapSelection::LightLoad::DiodeEmulation;
+        else fail(CtasConversionReason::InvalidDatasheetValue, {lp + ".lightLoad"}, "unknown modeStrap lightLoad '" + l + "'");
+        if (o == "hiccup") ov = ModeStrapSelection::Overload::Hiccup;
+        else if (o == "cycleByCycle") ov = ModeStrapSelection::Overload::CycleByCycle;
+        else fail(CtasConversionReason::InvalidDatasheetValue, {lp + ".overload"}, "unknown modeStrap overload '" + o + "'");
+    };
+    // Each level i >= 1 (and a non-null first level) starts at its fromVoltage band [min, max] (a point when only one
+    // value is printed).
+    std::optional<size_t> below;   // the highest level whose band lies wholly below the voltage
+    for (size_t i = 0; i < lv.size(); ++i) {
+        const json& fv = lv.at(i).value("fromVoltage", json());
+        if (fv.is_null()) {
+            if (i != 0)
+                fail(CtasConversionReason::InvalidDatasheetValue, {p + ".levels[" + std::to_string(i) + "].fromVoltage"},
+                     "only the first modeStrap level may start from 0 V (fromVoltage null)");
+            below = 0;
+            continue;
+        }
+        const double lo = PEAS::resolve_dimensional_values(fv, PEAS::DimensionalValues::MINIMUM);
+        const double hi = PEAS::resolve_dimensional_values(fv, PEAS::DimensionalValues::MAXIMUM);
+        if (out.voltage > hi) { below = i; continue; }
+        if (out.voltage >= lo) {
+            // Inside the band: between level i - 1 and level i.
+            if (i == 0)
+                fail(CtasConversionReason::InvalidCircuitValue, {"context.modeStrapResistance", p + ".levels[0].fromVoltage"},
+                     "the MODE voltage " + num(out.voltage) + " V lies inside the first printed level's band, below which no "
+                     "level is printed");
+            ModeStrapSelection::LightLoad l0, l1; ModeStrapSelection::Overload o0, o1;
+            level(i - 1, l0, o0);
+            level(i, l1, o1);
+            if (l0 != l1)
+                fail(CtasConversionReason::InvalidCircuitValue, {"context.modeStrapResistance", p + ".levels[" + std::to_string(i) + "].fromVoltage"},
+                     "the MODE voltage " + num(out.voltage) + " V lies inside the tolerance band of a threshold between levels "
+                     "that differ on light-load mode");
+            out.lightLoad = l0;
+            out.overload = o0 == o1 ? o0 : ModeStrapSelection::Overload::Ambiguous;
+            return out;
+        }
+        break;   // below this level's band
+    }
+    if (!below)
+        fail(CtasConversionReason::InvalidCircuitValue, {"context.modeStrapResistance", p + ".levels[0].fromVoltage"},
+             "the MODE voltage " + num(out.voltage) + " V lies below the first printed level");
+    level(*below, out.lightLoad, out.overload);
+    return out;
+}
+
+void check_four_switch_operating_point(const json& peas, const CtasContext& ctx, double vin, double vout) {
+    const FsbbModel m = parse_fsbb(peas);
+    const std::optional<double> f = oscillator_frequency(peas, ctx);
+    if (!f)
+        fail(CtasConversionReason::Unsupported, {kEl + "oscillator.programming"},
+             "a fourSwitchBuckBoost part needs a clock, and its oscillator is 'variable'");
+    if (!(vin > 0.0) || !(vout > 0.0))
+        fail(CtasConversionReason::InvalidCircuitValue, {"operatingPoint.inputVoltage", "operatingPoint.outputVoltage"},
+             "the operating point's input and output voltages must be > 0");
+    const double dead = (m.tHL + m.tLH) * *f;
+    const std::vector<std::string> why{"operatingPoint.inputVoltage", "operatingPoint.outputVoltage",
+                                       kEl + "gateDrive.deadTimes", kEl + "oscillator"};
+    if (vin == vout)
+        fail(CtasConversionReason::UnmodelledOperatingRegion, why,
+             "V_IN = V_OUT = " + num(vin) + " V: the part runs its unprinted transition mode");
+    if (vin > vout && vout / vin > 1.0 - dead)
+        fail(CtasConversionReason::UnmodelledOperatingRegion, why,
+             "buck duty " + num(vout / vin) + " exceeds 1 - (t_DT1 + t_DT2) f_SW = " + num(1.0 - dead) +
+                 ": the part runs its unprinted transition mode");
+    if (vin < vout && 1.0 - vin / vout < dead)
+        fail(CtasConversionReason::UnmodelledOperatingRegion, why,
+             "boost duty " + num(1.0 - vin / vout) + " is below (t_DT1 + t_DT2) f_SW = " + num(dead) +
+                 ": the part runs its unprinted transition mode");
+}
+
 static json lower_scheme(const json& peas, const std::string& name, const CtasContext& context, bool logicDrive);
 
 json ctas_to_cias(const json& peas, const PEAS::Fidelity& /*fidelity*/, const std::string& name,
                   const CtasContext& context) {
     const json& c0 = controller_of(peas);
+    // The four-switch buck-boost drives four gate outputs and models its own amplifier reference (soft start): one
+    // lowering builds the whole leaf (before the single-output gate-drive path, which refuses four entries).
+    if (is_four_switch_buck_boost(peas)) return lower_four_switch_buck_boost(peas, name, context);
     // gateDrive.outputLevels applies to a behavioural law (the gate driver's own record lowering follows its vdd port).
     const std::optional<GateDriveLevels> levels =
         c0.contains("behavioral") ? gate_drive_levels(peas) : std::nullopt;

@@ -119,8 +119,11 @@ enum class CtasConversionReason {
     MissingSimulationSetting,  // the lowering needs a setting of the simulation that will run the leaf (the
                                // solver's voltage tolerance, CtasContext::solverVoltageTolerance) and none is given
     InvalidSimulationSetting,  // a simulation setting in the context cannot be realized (e.g. a tolerance <= 0)
-    InvalidBehavioralValue     // a stated behavioral value cannot be realized (e.g. an SR minimumOnTime <= 0);
+    InvalidBehavioralValue,    // a stated behavioral value cannot be realized (e.g. an SR minimumOnTime <= 0);
                                // missing() names the fields
+    UnmodelledOperatingRegion  // the operating point lies where the part runs a mode its sheet does not print (the
+                               // four-switch buck-boost's transition region near V_IN = V_OUT); missing() names the
+                               // values that put it there
 };
 
 class CtasConversionError : public std::runtime_error {
@@ -155,6 +158,13 @@ struct CtasContext {
     // step it replaced left ngspice no step size to land on (ABT #2730). Required by those lowerings:
     // MissingSimulationSetting when absent, InvalidSimulationSetting when <= 0.
     std::optional<double> solverVoltageTolerance;
+    // Four-switch buck-boost (behavioral.controlScheme fourSwitchBuckBoost, ABT #3543), all found in the circuit:
+    std::optional<double> slopeCapacitance;     // C_SLOPE on behavioral.slopeCompensation.pin, farad
+    std::optional<double> modeStrapResistance;  // R_MODE from electrical.modeStrap.pin to the analog ground, ohm
+    enum class StrapTie { AnalogGround, BiasSupply };
+    std::optional<StrapTie> modeStrapTie;       // the mode pin tied to the analog ground or to the bias regulator output
+    std::optional<double> ditherCapacitance;    // C_DITH on electrical.frequencyDither.pin, farad
+    bool ditherDisabled = false;                // the dither pin is tied to the analog ground (the sheet's "dither off")
 };
 
 // The part's internal error amplifier as the lowering models it, from electrical.errorAmplifier.
@@ -278,5 +288,42 @@ std::optional<double> current_sense_gain(const nlohmann::json& peas, const CtasC
 // controller without a behavioral block. Throws as oscillator_frequency, plus MissingDatasheetField /
 // Unsupported when a part-form clocked scheme has no usable oscillator.
 std::optional<double> lowered_switching_frequency(const nlohmann::json& peas, const CtasContext& context);
+
+// ── Four-switch buck-boost (behavioral.controlScheme fourSwitchBuckBoost; CTAS 0a77b81 + a29af09, ABT #3543) ──────
+// A catalogue part only. The leaf runs on internal 0 / 1 logic and drives the four gate outputs through
+// electrical.gateDrive.outputLevels (one entry per behavioral.gateOutputs pin). Leaf ports (see
+// four_switch_buck_boost_pins): vinSense / voutSense, csP / csM, slope, ss, isnsP / isnsM (averageCurrentLimit), vin /
+// bias / vcc (biasRegulator), pgnd, boot1 / sw1 / boot2 / sw2 (the high-side entries' rails, bootstrap UVLO), dith
+// (with a C_DITH), gBuckH / gBuckL / gBoostH / gBoostL and their rail ports (gBuckHDrvHigh, ...), and the internal error
+// amplifier's fb / comp / ampRef (+ eaHighRef / eaLowRef). The control law is documented at lower_four_switch_buck_boost
+// in CtasConverter.cpp.
+bool is_four_switch_buck_boost(const nlohmann::json& peas);
+
+struct FourSwitchBuckBoostPins {
+    // (datasheet pin, leaf port); one pin may carry several ports (VCC -> vcc and the low-side drivers' high rails).
+    std::vector<std::pair<std::string, std::string>> pinPorts;
+    std::string timingPin;                 // electrical.oscillator.programmingPin (R_T, consumed)
+    std::string slopePin;                  // behavioral.slopeCompensation.pin (C_SLOPE, aliased to slope)
+    std::string modePin;                   // electrical.modeStrap.pin (R_MODE or a tie, consumed)
+    std::optional<std::string> ditherPin;  // electrical.frequencyDither.pin (C_DITH -> dith, or tied to AGND)
+};
+// Throws CtasConversionError (MissingDatasheetField / InvalidDatasheetValue / Unsupported) as the lowering does.
+FourSwitchBuckBoostPins four_switch_buck_boost_pins(const nlohmann::json& peas);
+
+struct ModeStrapSelection {
+    enum class LightLoad { Ccm, DiodeEmulation } lightLoad;
+    // Ambiguous: the strap voltage lies inside a printed threshold's tolerance band between two levels that agree on
+    // lightLoad and differ on overload (overload behaviour is not simulated, so the run proceeds).
+    enum class Overload { Hiccup, CycleByCycle, Ambiguous } overload;
+    double voltage;   // V: R_MODE x sourceCurrent (nominal), 0 for an AGND tie, regulationVoltage for a VCC tie
+};
+// The level the circuit's strap selects. InvalidCircuitValue when the voltage lies in a band between levels that
+// differ on lightLoad, or below the first printed level; MissingCircuitValue when the context gives no strap.
+ModeStrapSelection mode_strap_selection(const nlohmann::json& peas, const CtasContext& context);
+
+// Refuses (UnmodelledOperatingRegion) an operating point in the unprinted transition region: buck (vin > vout) with
+// D = vout / vin > 1 - (tDT1 + tDT2) f_SW, boost (vin < vout) with D = 1 - vin / vout < (tDT1 + tDT2) f_SW, or
+// vin == vout. tDT = gateDrive.deadTimes highSideOffToLowSideOn / lowSideOffToHighSideOn, f_SW from the oscillator.
+void check_four_switch_operating_point(const nlohmann::json& peas, const CtasContext& context, double vin, double vout);
 
 } // namespace CTAS
