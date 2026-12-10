@@ -1100,6 +1100,21 @@ bool is_current_mode_scheme(const std::string& scheme) {
     return scheme == "peakCurrentMode" || scheme == "pfcAverageCurrentMode" || scheme == "quasiResonant";
 }
 
+// The printed transresistance of an internal current sense {switch: main, transresistance} (CTAS 83ccfde), V/A.
+double internal_transresistance(const json& cs) {
+    if (!cs.contains("switch") || !cs.at("switch").is_string() || cs.at("switch").get<std::string>() != "main")
+        fail(CtasConversionReason::Unsupported, {"behavioral.currentSense.switch"},
+             "an internal current sense of a switch other than 'main' is not lowered");
+    if (!cs.contains("transresistance") || !cs.at("transresistance").is_number())
+        fail(CtasConversionReason::MissingDatasheetField, {"behavioral.currentSense.transresistance"},
+             "the internal current sense states no transresistance");
+    const double r = cs.at("transresistance").get<double>();
+    if (!(r > 0.0))
+        fail(CtasConversionReason::InvalidDatasheetValue, {"behavioral.currentSense.transresistance"},
+             "behavioral.currentSense.transresistance must be > 0, is " + num(r));
+    return r;
+}
+
 // The part form's own consistency (CTAS c633e52): a catalogue part, one of the three current-mode schemes,
 // no design value next to currentSense, a positive stated internalGain. Returns internalGain.
 double part_form_internal_gain(const json& ctrl, const json& b) {
@@ -1117,6 +1132,14 @@ double part_form_internal_gain(const json& ctrl, const json& b) {
                  std::string("a part-form block (behavioral.currentSense) states the design value ") + k +
                      ", which the circuit sets (the oscillator's timing component / the sense shunt)");
     const json& cs = b.at("currentSense");
+    // The internal sense of an integrated main switch (ABT #3541): the comparator gain is the printed transresistance.
+    if (cs.is_object() && cs.contains("switch")) {
+        if (scheme != "peakCurrentMode")
+            fail(CtasConversionReason::Unsupported, {"behavioral.currentSense.switch"},
+                 "the internal current sense {switch, transresistance} is lowered for peakCurrentMode, and the block's "
+                 "controlScheme is '" + scheme + "'");
+        return internal_transresistance(cs);
+    }
     if (!cs.is_object() || !cs.contains("internalGain") || !cs.at("internalGain").is_number())
         fail(CtasConversionReason::MissingDatasheetField, {"behavioral.currentSense.internalGain"},
              "behavioral.currentSense states no internalGain");
@@ -1181,17 +1204,36 @@ bool is_four_switch_buck_boost(const json& peas) {
            && ctrl.at("behavioral").value("controlScheme", json()) == "fourSwitchBuckBoost";
 }
 
-// The four-switch buck-boost's currentSense is differential (pin / returnPin, read on csP / csM): the caller finds no
-// shunt and no R_i is formed, so it is not the single-pin part form this names.
+// True only for the EXTERNAL shunt form {pin, internalGain}: the caller must find the shunt. The internal sense of an
+// integrated switch {switch, transresistance} (ABT #3541) has no shunt. The four-switch buck-boost's currentSense is
+// differential (pin / returnPin, read on csP / csM): the caller finds no shunt and no R_i is formed, so it is not the
+// single-pin part form this names either.
 bool uses_current_sense(const json& peas) {
     const json& ctrl = controller_of(peas);
-    return ctrl.contains("behavioral") && ctrl.at("behavioral").is_object()
-           && ctrl.at("behavioral").contains("currentSense") && !is_four_switch_buck_boost(peas);
+    if (!ctrl.contains("behavioral") || !ctrl.at("behavioral").is_object()
+        || !ctrl.at("behavioral").contains("currentSense") || is_four_switch_buck_boost(peas))
+        return false;
+    const json& cs = ctrl.at("behavioral").at("currentSense");
+    return !(cs.is_object() && cs.contains("switch"));
 }
+
+namespace {
+bool uses_internal_sense(const json& ctrl) {
+    return ctrl.contains("behavioral") && ctrl.at("behavioral").is_object()
+           && ctrl.at("behavioral").contains("currentSense") && ctrl.at("behavioral").at("currentSense").is_object()
+           && ctrl.at("behavioral").at("currentSense").contains("switch");
+}
+// The variable-frequency part-form schemes of converter ICs (ABT #3541): no clock.
+bool is_unclocked_part_scheme(const json& b) {
+    if (!b.contains("controlScheme") || !b.at("controlScheme").is_string()) return false;
+    const std::string s = b.at("controlScheme").get<std::string>();
+    return s == "constantOffTime" || s == "hystereticCurrentMode" || s == "valleyCurrentConstantOnTime";
+}
+}  // namespace
 
 bool uses_part_form(const json& peas) {
     const json& ctrl = controller_of(peas);
-    return uses_current_sense(peas) || is_four_switch_buck_boost(peas)
+    return uses_current_sense(peas) || is_four_switch_buck_boost(peas) || uses_internal_sense(ctrl)
            || (ctrl.contains("behavioral") && ctrl.at("behavioral").is_object() && ctrl.at("behavioral").contains("ramp"));
 }
 
@@ -1207,8 +1249,9 @@ std::optional<RampSetting> ramp_setting(const json& peas) {
 }
 
 std::optional<double> current_sense_gain(const json& peas, const CtasContext& ctx) {
-    if (!uses_current_sense(peas)) return std::nullopt;
     const json& ctrl = controller_of(peas);
+    if (uses_internal_sense(ctrl)) return internal_transresistance(ctrl.at("behavioral").at("currentSense"));
+    if (!uses_current_sense(peas)) return std::nullopt;
     const double g = part_form_internal_gain(ctrl, ctrl.at("behavioral"));
     if (!ctx.currentSenseResistance)
         fail(CtasConversionReason::MissingCircuitValue, {"context.currentSenseResistance"},
@@ -1224,6 +1267,7 @@ std::optional<double> lowered_switching_frequency(const json& peas, const CtasCo
     const json& ctrl = controller_of(peas);
     if (!ctrl.contains("behavioral")) return std::nullopt;
     const json& b = ctrl.at("behavioral");
+    if (is_unclocked_part_scheme(b)) return std::nullopt;   // ABT #3541: variable frequency, no clock
     if (!uses_part_form(peas)) {
         if (b.contains("switchingFrequency")) return req_num(b, "switchingFrequency");
         return std::nullopt;
@@ -2530,6 +2574,757 @@ void check_four_switch_operating_point(const json& peas, const CtasContext& ctx,
                  ": the part runs its unprinted transition mode");
 }
 
+// ── converter ICs with integrated switches (ABT #3541, CTAS 83ccfde) ──────────────────────────────────────────────
+
+namespace {
+const std::string kSwPath = "electrical.integratedPowerStage.switches";
+
+// datasheetInfo.electrical of a bound part, or nullptr.
+const json* electrical_of(const json& ctrl) {
+    const json* ds = datasheet_of(ctrl);
+    if (!ds || !ds->contains("electrical") || !ds->at("electrical").is_object()) return nullptr;
+    return &ds->at("electrical");
+}
+
+const json* behavioral_of(const json& ctrl) {
+    if (!ctrl.contains("behavioral") || !ctrl.at("behavioral").is_object()) return nullptr;
+    return &ctrl.at("behavioral");
+}
+
+// A string field of a law / pin object; MissingBehavioralField naming path.k when absent.
+std::string law_str(const json& o, const char* k, const std::string& path) {
+    if (!o.contains(k) || !o.at(k).is_string() || o.at(k).get<std::string>().empty())
+        fail(CtasConversionReason::MissingBehavioralField, {path + "." + k}, path + " states no " + k);
+    return o.at(k).get<std::string>();
+}
+double law_positive(const json& o, const char* k, const std::string& path) {
+    if (!o.contains(k) || !o.at(k).is_number())
+        fail(CtasConversionReason::MissingBehavioralField, {path + "." + k}, path + " states no " + k);
+    const double v = o.at(k).get<double>();
+    if (!(v > 0.0))
+        fail(CtasConversionReason::InvalidBehavioralValue, {path + "." + k}, path + "." + k + " must be > 0, is " + num(v));
+    return v;
+}
+
+// R_DS(on) of one switch at the context's junction temperature (see integrated_switches).
+double switch_on_resistance(const json& rows, const std::string& p, const CtasContext& ctx) {
+    auto resolved = [&](const json& row, size_t j) {
+        const std::string rp = p + ".onResistancePoints[" + std::to_string(j) + "].onResistance";
+        if (!row.contains("onResistance"))
+            fail(CtasConversionReason::MissingDatasheetField, {std::string(kDs) + rp}, "the R_DS(on) row states no onResistance");
+        const double r = PEAS::resolve_dimensional_values(row.at("onResistance"));
+        if (!(r > 0.0))
+            fail(CtasConversionReason::InvalidDatasheetValue, {std::string(kDs) + rp}, "R_DS(on) must be > 0, is " + num(r));
+        return r;
+    };
+    if (rows.size() == 1 && !rows.at(0).contains("junctionTemperature")) return resolved(rows.at(0), 0);
+    if (!ctx.junctionTemperature)
+        fail(CtasConversionReason::MissingCircuitValue, {"context.junctionTemperature"},
+             "the R_DS(on) rows of " + p + " are printed at stated junction temperatures, and the context gives none");
+    const double tj = *ctx.junctionTemperature;
+    std::vector<std::pair<double, double>> pts;   // (Tj, R)
+    for (size_t j = 0; j < rows.size(); ++j) {
+        const json& row = rows.at(j);
+        if (!row.contains("junctionTemperature") || !row.at("junctionTemperature").is_number())
+            fail(CtasConversionReason::MissingDatasheetField,
+                 {std::string(kDs) + p + ".onResistancePoints[" + std::to_string(j) + "].junctionTemperature"},
+                 "an R_DS(on) row among several states no junctionTemperature");
+        pts.emplace_back(row.at("junctionTemperature").get<double>(), resolved(row, j));
+    }
+    std::sort(pts.begin(), pts.end());
+    for (size_t j = 1; j < pts.size(); ++j)
+        if (pts[j].first == pts[j - 1].first)
+            fail(CtasConversionReason::Unsupported, {std::string(kDs) + p + ".onResistancePoints"},
+                 "two R_DS(on) rows at Tj = " + num(pts[j].first) + " degC (other conditions differ); which one "
+                 "the circuit sees cannot be told");
+    for (const auto& [t, r] : pts)
+        if (t == tj) return r;
+    for (size_t j = 1; j < pts.size(); ++j)
+        if (pts[j - 1].first < tj && tj < pts[j].first) {
+            const double f = (tj - pts[j - 1].first) / (pts[j].first - pts[j - 1].first);
+            return pts[j - 1].second + f * (pts[j].second - pts[j - 1].second);
+        }
+    fail(CtasConversionReason::OutOfCurveRange, {std::string(kDs) + p + ".onResistancePoints", "context.junctionTemperature"},
+         "Tj = " + num(tj) + " degC lies outside the printed R_DS(on) rows of " + p + " (" + num(pts.front().first) +
+             " .. " + num(pts.back().first) + " degC)");
+}
+}  // namespace
+
+bool has_integrated_switches(const json& peas) {
+    const json* el = electrical_of(controller_of(peas));
+    return el && el->contains("integratedPowerStage") && el->at("integratedPowerStage").is_object()
+           && el->at("integratedPowerStage").contains("switches")
+           && el->at("integratedPowerStage").at("switches").is_array();
+}
+
+std::vector<IntegratedSwitchModel> integrated_switches(const json& peas, const CtasContext& ctx) {
+    if (!has_integrated_switches(peas))
+        fail(CtasConversionReason::MissingDatasheetField, {std::string(kDs) + kSwPath},
+             "the record lists no electrical.integratedPowerStage.switches");
+    const json& sws = electrical_of(controller_of(peas))->at("integratedPowerStage").at("switches");
+    std::vector<IntegratedSwitchModel> out;
+    std::vector<std::string> missingOff;
+    int mains = 0, syncs = 0;
+    for (size_t i = 0; i < sws.size(); ++i) {
+        const json& s = sws.at(i);
+        const std::string p = kSwPath + "[" + std::to_string(i) + "]";
+        const std::string fp = std::string(kDs) + p;
+        IntegratedSwitchModel m;
+        const std::string role = s.contains("role") && s.at("role").is_string() ? s.at("role").get<std::string>() : "";
+        if (role == "main") { m.role = IntegratedSwitchModel::Role::Main; ++mains; }
+        else if (role == "synchronous") { m.role = IntegratedSwitchModel::Role::Synchronous; ++syncs; }
+        else fail(CtasConversionReason::InvalidDatasheetValue, {fp + ".role"}, "switch role '" + role + "' is not main / synchronous");
+        if (s.contains("converterChannel") && !(s.at("converterChannel").is_number_integer() && s.at("converterChannel").get<int>() == 1))
+            fail(CtasConversionReason::Unsupported, {fp + ".converterChannel"},
+                 "only a single-channel power stage (converterChannel 1) is lowered");
+        if (s.contains("semiconductorRef"))
+            fail(CtasConversionReason::Unsupported, {fp + ".semiconductorRef"},
+                 "a switch characterised by a semiconductorRef is not lowered (the SAS record is not read here)");
+        for (const char* k : {"drainPin", "sourcePin"})
+            if (!s.contains(k) || !s.at(k).is_string())
+                fail(CtasConversionReason::MissingDatasheetField, {fp + "." + k}, p + " states no " + k);
+        m.drainPin = s.at("drainPin").get<std::string>();
+        m.sourcePin = s.at("sourcePin").get<std::string>();
+        m.drainPort = "sw" + std::to_string(i) + "D";
+        m.sourcePort = "sw" + std::to_string(i) + "S";
+        if (!s.contains("onResistancePoints") || !s.at("onResistancePoints").is_array() || s.at("onResistancePoints").empty())
+            fail(CtasConversionReason::MissingDatasheetField, {fp + ".onResistancePoints"}, p + " prints no R_DS(on)");
+        m.onResistance = switch_on_resistance(s.at("onResistancePoints"), p, ctx);
+        if (s.contains("offStateLeakage")) {
+            const json& lk = s.at("offStateLeakage");
+            const double ilk = PEAS::resolve_dimensional_values(lk.at("current"));
+            const double vlk = lk.at("voltage").get<double>();
+            if (!(ilk > 0.0) || !(vlk > 0.0))
+                fail(CtasConversionReason::InvalidDatasheetValue, {fp + ".offStateLeakage"},
+                     "offStateLeakage current and voltage must be > 0 (" + num(ilk) + " A at " + num(vlk) + " V)");
+            m.offResistance = vlk / ilk;
+            m.offResistanceSource = "offStateLeakage";
+        } else {
+            const std::string key = p + "#offStateResistance";
+            const auto it = ctx.vendorModelValues.find(key);
+            if (it == ctx.vendorModelValues.end()) {
+                missingOff.push_back(key);
+            } else {
+                if (!(it->second > 0.0))
+                    fail(CtasConversionReason::InvalidDatasheetValue, {key},
+                         "the staged vendor-model off-state resistance must be > 0, is " + num(it->second));
+                m.offResistance = it->second;
+                m.offResistanceSource = "vendorModel";
+            }
+        }
+        if (s.contains("currentLimits")) {
+            std::set<std::string> seen;
+            for (size_t j = 0; j < s.at("currentLimits").size(); ++j) {
+                const json& cl = s.at("currentLimits").at(j);
+                const std::string cp = fp + ".currentLimits[" + std::to_string(j) + "]";
+                const std::string kind = cl.at("kind").get<std::string>();
+                if (!seen.insert(kind).second)
+                    fail(CtasConversionReason::Unsupported, {cp},
+                         "more than one '" + kind + "' current limit on " + p + "; which one applies cannot be told");
+                const bool onMain = m.role == IntegratedSwitchModel::Role::Main;
+                if ((kind == "peak") != onMain)
+                    fail(CtasConversionReason::InvalidDatasheetValue, {cp + ".kind"},
+                         "a '" + kind + "' limit on a " + role + " switch (peak is on main; valley / negative / zeroCross "
+                         "on synchronous)");
+                const double v = PEAS::resolve_dimensional_values(cl.at("current"));
+                if (kind == "peak") m.peak = v;
+                else if (kind == "valley") m.valley = v;
+                else if (kind == "negative") m.negative = v;
+                else if (kind == "zeroCross") m.zeroCross = v;
+                else fail(CtasConversionReason::Unsupported, {cp + ".kind"}, "unknown current-limit kind '" + kind + "'");
+            }
+        }
+        out.push_back(m);
+    }
+    if (mains != 1 || syncs > 1)
+        fail(CtasConversionReason::InvalidDatasheetValue, {std::string(kDs) + kSwPath},
+             "a single-channel power stage has exactly one main and at most one synchronous switch (" +
+                 std::to_string(mains) + " / " + std::to_string(syncs) + ")");
+    if (!missingOff.empty())
+        fail(CtasConversionReason::VendorModelValueNotStored, missingOff,
+             "the off-state resistance of " + joined(missingOff) + " is not printed (no offStateLeakage), and no "
+             "vendor-model value is staged for it");
+    return out;
+}
+
+std::vector<std::pair<std::string, std::string>> integrated_pin_ports(const json& peas) {
+    std::vector<std::pair<std::string, std::string>> out;
+    if (!has_integrated_switches(peas)) return out;
+    const json& ctrl = controller_of(peas);
+    const json& sws = electrical_of(ctrl)->at("integratedPowerStage").at("switches");
+    for (size_t i = 0; i < sws.size(); ++i) {
+        const std::string fp = std::string(kDs) + kSwPath + "[" + std::to_string(i) + "]";
+        for (const auto& [k, suffix] : {std::pair<const char*, const char*>{"drainPin", "D"}, {"sourcePin", "S"}}) {
+            if (!sws.at(i).contains(k) || !sws.at(i).at(k).is_string())
+                fail(CtasConversionReason::MissingDatasheetField, {fp + "." + k}, fp + " states no " + k);
+            out.emplace_back(sws.at(i).at(k).get<std::string>(), "sw" + std::to_string(i) + suffix);
+        }
+    }
+    const json* b = behavioral_of(ctrl);
+    if (b && b->contains("onTimeLaw")) {
+        const json& l = b->at("onTimeLaw");
+        const std::string form = law_str(l, "form", "behavioral.onTimeLaw");
+        if (form == "inverseInput" || form == "outputOverInput")
+            out.emplace_back(law_str(l, "inputPin", "behavioral.onTimeLaw"), "tonIn");
+        if (form == "outputOverInput") out.emplace_back(law_str(l, "outputPin", "behavioral.onTimeLaw"), "tonOut");
+    }
+    if (b && b->contains("offTimeLaw")) {
+        const json& l = b->at("offTimeLaw");
+        out.emplace_back(law_str(l, "inputPin", "behavioral.offTimeLaw"), "offIn");
+        out.emplace_back(law_str(l, "outputPin", "behavioral.offTimeLaw"), "offOut");
+    }
+    return out;
+}
+
+std::optional<LawProgramming> law_programming(const json& peas) {
+    const json* b = behavioral_of(controller_of(peas));
+    if (!b) return std::nullopt;
+    if (b->contains("onTimeLaw")) {
+        const json& l = b->at("onTimeLaw");
+        if (law_str(l, "form", "behavioral.onTimeLaw") != "inverseInput") return std::nullopt;
+        return LawProgramming{law_str(l, "programmingPin", "behavioral.onTimeLaw"),
+                              law_str(l, "inputPin", "behavioral.onTimeLaw")};
+    }
+    if (b->contains("offTimeLaw"))
+        return LawProgramming{law_str(b->at("offTimeLaw"), "programmingPin", "behavioral.offTimeLaw"), ""};
+    return std::nullopt;
+}
+
+namespace {
+bool is_cot_part_form(const json& b) {
+    return b.contains("controlScheme") && b.at("controlScheme") == "constantOnTime" && b.contains("onTimeLaw");
+}
+}  // namespace
+
+FeedbackInput feedback_input(const json& peas) {
+    const json& ctrl = controller_of(peas);
+    const json* b = behavioral_of(ctrl);
+    if (b && is_cot_part_form(*b)) {
+        if (!b->contains("feedbackReference"))
+            fail(CtasConversionReason::MissingBehavioralField, {"behavioral.feedbackReference"},
+                 "a constant-on-time part form states no feedbackReference");
+        const std::string fr = b->at("feedbackReference").get<std::string>();
+        if (fr == "internal") return FeedbackInput::Comparator;
+        fail(CtasConversionReason::Unsupported, {"behavioral.feedbackReference"},
+             "a constant-on-time part comparing FB with its error amplifier's output (feedbackReference '" + fr +
+                 "') is not modelled");
+    }
+    // A converter IC (integrated switches / internal sense) with no compensation pin has its compensation inside,
+    // unprinted. Other parts keep the pre-ABT #3541 behaviour (the caller's own pin checks).
+    if (has_integrated_switches(peas) || uses_internal_sense(ctrl)) {
+        const json* ds = datasheet_of(ctrl);
+        bool comp = false;
+        if (ds && ds->contains("pins") && ds->at("pins").is_array())
+            for (const auto& p : ds->at("pins"))
+                if (p.contains("function") && p.at("function") == "compensation") comp = true;
+        if (!comp)
+            fail(CtasConversionReason::VendorModelValueNotStored, {"electrical.errorAmplifier#internalCompensation"},
+                 "the part's error amplifier is compensated internally (no compensation pin), and the datasheet does "
+                 "not print that network");
+    }
+    return FeedbackInput::ErrorAmplifier;
+}
+
+std::optional<std::string> fixed_output_sense_pin(const json& peas) {
+    const json* el = electrical_of(controller_of(peas));
+    if (!el || !el->contains("fixedOutput")) return std::nullopt;
+    const json& fo = el->at("fixedOutput");
+    if (!fo.contains("sensePin") || !fo.at("sensePin").is_string())
+        fail(CtasConversionReason::MissingDatasheetField, {std::string(kDs) + "electrical.fixedOutput.sensePin"},
+             "electrical.fixedOutput states no sensePin");
+    return fo.at("sensePin").get<std::string>();
+}
+
+namespace {
+double law_resistance(const CtasContext& ctx, const std::string& law) {
+    if (!ctx.lawProgrammingResistance)
+        fail(CtasConversionReason::MissingCircuitValue, {"context.lawProgrammingResistance"},
+             law + " reads the resistor on its programmingPin, and the context gives none");
+    if (!(*ctx.lawProgrammingResistance > 0.0))
+        fail(CtasConversionReason::InvalidCircuitValue, {"context.lawProgrammingResistance"},
+             "the programming resistor of " + law + " must be > 0 ohm, is " + num(*ctx.lawProgrammingResistance));
+    return *ctx.lawProgrammingResistance;
+}
+}  // namespace
+
+std::optional<double> steady_state_switching_frequency(const json& peas, const CtasContext& ctx,
+                                                       double vin, double vout) {
+    const json* b = behavioral_of(controller_of(peas));
+    if (!b || !b->contains("controlScheme")) return std::nullopt;
+    const std::string scheme = b->at("controlScheme").get<std::string>();
+    const bool cot = is_cot_part_form(*b);
+    const bool cofft = scheme == "constantOffTime" && b->contains("offTimeLaw");
+    if (!cot && !cofft) return std::nullopt;
+    if (!(vin > 0.0) || !(vout > 0.0))
+        fail(CtasConversionReason::InvalidCircuitValue, {"inputVoltage", "outputVoltage"},
+             "the steady-state frequency of the part's law needs positive input / output voltages (" + num(vin) +
+                 " V, " + num(vout) + " V)");
+    if (cot) {
+        if (!(vout < vin))
+            fail(CtasConversionReason::InvalidCircuitValue, {"inputVoltage", "outputVoltage"},
+                 "a constant-on-time buck needs V_out < V_in (" + num(vout) + " V, " + num(vin) + " V)");
+        const json& l = b->at("onTimeLaw");
+        const std::string form = law_str(l, "form", "behavioral.onTimeLaw");
+        if (form == "inverseInput")
+            return vout / (law_positive(l, "k", "behavioral.onTimeLaw") * law_resistance(ctx, "behavioral.onTimeLaw"));
+        if (form == "outputOverInput") return 1.0 / law_positive(l, "k", "behavioral.onTimeLaw");
+        if (form == "fixed") {
+            const double ton = PEAS::resolve_dimensional_values(l.at("onTime"));
+            if (!(ton > 0.0))
+                fail(CtasConversionReason::InvalidBehavioralValue, {"behavioral.onTimeLaw.onTime"},
+                     "behavioral.onTimeLaw.onTime must be > 0, is " + num(ton));
+            return vout / (vin * ton);
+        }
+        fail(CtasConversionReason::Unsupported, {"behavioral.onTimeLaw.form"}, "unknown onTimeLaw form '" + form + "'");
+    }
+    if (!(vout > vin))
+        fail(CtasConversionReason::InvalidCircuitValue, {"inputVoltage", "outputVoltage"},
+             "a constant-off-time boost needs V_out > V_in (" + num(vout) + " V, " + num(vin) + " V)");
+    const json& l = b->at("offTimeLaw");
+    const std::string lp = "behavioral.offTimeLaw";
+    const std::string form = law_str(l, "form", lp);
+    if (form != "boostFrequencyResistor")
+        fail(CtasConversionReason::Unsupported, {lp + ".form"}, "unknown offTimeLaw form '" + form + "'");
+    const double k = law_positive(l, "k", lp), c = law_positive(l, "capacitance", lp);
+    if (!l.contains("delay") || !l.at("delay").is_number())
+        fail(CtasConversionReason::MissingBehavioralField, {lp + ".delay"}, lp + " states no delay");
+    const double toff = c * law_resistance(ctx, lp) / k * vin / vout + l.at("delay").get<double>();
+    return (vin / vout) / toff;
+}
+
+namespace {
+// Builds a leaf as named nets in first-use order (the order connections are emitted in).
+struct IcLeafNets {
+    json comps = json::array();
+    std::vector<std::string> order;
+    std::map<std::string, json> nets;
+    void add(const std::string& n, json data) { comps.push_back(json{{"name", n}, {"data", std::move(data)}}); }
+    void link(const std::string& net, const std::string& c, const std::string& pin) {
+        endpoint(net, json{{"component", c}, {"pin", pin}});
+    }
+    void port(const std::string& net) {   // idempotent: a port joins its net once
+        if (nets.count(net))
+            for (const auto& e : nets.at(net))
+                if (e.contains("port") && e.at("port") == net) return;
+        endpoint(net, json{{"port", net}});
+    }
+    void endpoint(const std::string& net, json ep) {
+        if (!nets.count(net)) { order.push_back(net); nets[net] = json::array(); }
+        nets[net].push_back(std::move(ep));
+    }
+    json leaf(const std::string& name, const std::vector<std::string>& ports) const {
+        json l; l["name"] = name;
+        l["ports"] = json::array();
+        for (const auto& p : ports) l["ports"].push_back(json{{"name", p}});
+        l["components"] = comps;
+        l["connections"] = json::array();
+        for (const auto& n : order) l["connections"].push_back(json{{"name", n}, {"endpoints", nets.at(n)}});
+        return l;
+    }
+};
+
+json charge_state_atom() {
+    json a;
+    a["behavioral"] = json{{"nature", "charge"}, {"expression", "(1)*v"}};
+    a["inputs"] = seed_inputs_behavioral();
+    return a;
+}
+
+// The integrated power stage on the latch state q (net "q", 0 / 1 logic, SPICE ground "0"). Adds the switch ports.
+// Returns whether the peak (net "pk") and valley (net "vly") comparators exist.
+struct SwitchStage { bool peak = false, valley = false; std::vector<std::string> ports; };
+SwitchStage add_switch_stage(IcLeafNets& L, const std::vector<IntegratedSwitchModel>& sws, const json& el,
+                             const CtasContext& ctx, double w) {
+    SwitchStage st;
+    const IntegratedSwitchModel* main = nullptr;
+    const IntegratedSwitchModel* sync = nullptr;
+    for (const auto& s : sws) (s.role == IntegratedSwitchModel::Role::Main ? main : sync) = &s;
+    // Diode-emulation / negative-limit threshold of the synchronous switch, signed in its conduction direction.
+    std::optional<double> thr;
+    if (sync) {
+        if (el.contains("modeSelect")) {
+            if (!ctx.lightLoadMode)
+                fail(CtasConversionReason::MissingCircuitValue, {"context.lightLoadMode"},
+                     "the part selects its light-load mode on electrical.modeSelect.pin, and the context gives no level");
+            if (*ctx.lightLoadMode == CtasContext::LightLoadMode::AutoLightLoad) {
+                if (!sync->zeroCross)
+                    fail(CtasConversionReason::MissingDatasheetField,
+                         {std::string(kDs) + kSwPath + "[synchronous].currentLimits[zeroCross]"},
+                         "auto light-load mode turns the synchronous switch off at its zero-cross limit, which the "
+                         "record does not print");
+                thr = *sync->zeroCross;
+            } else if (sync->negative) {
+                thr = -std::abs(*sync->negative);
+            }
+        } else if (sync->zeroCross) {
+            thr = *sync->zeroCross;
+        } else if (sync->negative) {
+            thr = -std::abs(*sync->negative);
+        }
+    }
+    for (const auto* s : {main, sync}) {
+        if (!s) continue;
+        const bool isMain = s == main;
+        const std::string n = isMain ? "SwM" : "SwS";
+        L.add(n, controlled_i_atom("d", "s", "v(d,s)*(v(g,ref)/(" + num(s->onResistance) + ")+(1-v(g,ref))/(" +
+                                                 num(s->offResistance) + "))"));
+        L.port(s->drainPort); L.link(s->drainPort, n, "d");
+        L.port(s->sourcePort); L.link(s->sourcePort, n, "s");
+        L.link(isMain ? "q" : "qs", n, "g");
+        L.link("0", n, "ref");
+        st.ports.push_back(s->drainPort);
+        st.ports.push_back(s->sourcePort);
+    }
+    if (sync) {
+        L.add("Qs", controlled_v_atom(thr ? "(1-v(q,ref))*(1-v(z,ref))" : "(1-v(q,ref))"));
+        L.link("qs", "Qs", "out"); L.link("q", "Qs", "q"); L.link("0", "Qs", "ref");
+        if (thr) {
+            L.link("z", "Qs", "z");
+            L.add("ZSet", controlled_v_atom(smooth_step("((" + num(*thr * sync->onResistance) + ")-v(s,d))", w)));
+            L.link(sync->sourcePort, "ZSet", "s"); L.link(sync->drainPort, "ZSet", "d");
+            L.link("zSet", "ZSet", "out"); L.link("0", "ZSet", "ref");
+            L.add("Z", latch_atom(0.5, 0.5, 1.0, 0.0, "reset"));
+            L.link("zSet", "Z", "setPlus"); L.link("0", "Z", "setMinus");
+            L.link("q", "Z", "resetPlus"); L.link("0", "Z", "resetMinus");
+            L.link("z", "Z", "outPlus"); L.link("0", "Z", "outMinus");
+        }
+        if (sync->valley) {
+            L.add("Vly", controlled_v_atom(smooth_step("(v(s,d)*v(g,ref)-(" + num(*sync->valley * sync->onResistance) + "))", w)));
+            L.link(sync->sourcePort, "Vly", "s"); L.link(sync->drainPort, "Vly", "d");
+            L.link("qs", "Vly", "g"); L.link("vly", "Vly", "out"); L.link("0", "Vly", "ref");
+            st.valley = true;
+        }
+    }
+    if (main->peak) {
+        L.add("Pk", controlled_v_atom(smooth_step("(v(d,s)*v(g,ref)-(" + num(*main->peak * main->onResistance) + "))", w)));
+        L.link(main->drainPort, "Pk", "d"); L.link(main->sourcePort, "Pk", "s");
+        L.link("q", "Pk", "g"); L.link("pk", "Pk", "out"); L.link("0", "Pk", "ref");
+        st.peak = true;
+    }
+    return st;
+}
+
+// tau of a state node that must fall from its end level to w of it within t: t / ln(1 / w).
+double decay_tau(double t, double w) {
+    if (!(w < 1.0))
+        fail(CtasConversionReason::InvalidSimulationSetting, {"context.solverVoltageTolerance"},
+             "the timer reset decays to the solver's voltage tolerance, which must be < 1 V, is " + num(w));
+    return t / std::log(1.0 / w);
+}
+
+double printed_time(const json& el, const char* k) {
+    const std::string p = std::string(kDs) + "electrical." + k;
+    if (!el.contains(k) || !el.at(k).is_number())
+        fail(CtasConversionReason::MissingDatasheetField, {p}, std::string("the lowering needs electrical.") + k);
+    const double v = el.at(k).get<double>();
+    if (!(v > 0.0)) fail(CtasConversionReason::InvalidDatasheetValue, {p}, p + " must be > 0, is " + num(v));
+    return v;
+}
+
+// The latch q: reset-dominant, set / reset nets "set" / "rst".
+void add_q_latch(IcLeafNets& L) {
+    L.add("Latch", latch_atom(0.5, 0.5, 1.0, 0.0, "reset"));
+    L.link("set", "Latch", "setPlus"); L.link("0", "Latch", "setMinus");
+    L.link("rst", "Latch", "resetPlus"); L.link("0", "Latch", "resetMinus");
+    L.link("q", "Latch", "outPlus"); L.link("0", "Latch", "outMinus");
+}
+
+// constantOnTime part form with integrated switches (LM5017 SNVS783K): the feedback comparator requests an on-time
+// while V(fb) < V_ref; an on-time state node ts (a 1 F charge element, normalisation) integrates the printed law's
+// rate while q is high and the on-time ends when it reaches its end level:
+//   inverseInput    rate V(tonIn) / (k R), end 1         -> t_on = k R / V_in
+//   outputOverInput rate V(tonIn) / k,     end V(tonOut) -> t_on = k V_out / V_in
+//   fixed           rate 1 / t_on,         end 1
+// While q is low ts decays to w of its end within electrical.minOffTime; the minimum off-time is a falling-edge
+// one-shot on q that masks the request; electrical.minOnTime (when printed) masks the on-time end. The peak current
+// limit ends the on-time; a valley limit holds the next one off. Ports fb / ampRef (the reference ground), tonIn,
+// [tonOut], the switch ports.
+json lower_cot_integrated(const json& ctrl, const json& b, const std::string& name, const CtasContext& ctx,
+                          const std::vector<IntegratedSwitchModel>& sws, double w) {
+    const json& el = *electrical_of(ctrl);
+    if (!b.contains("feedbackReference"))
+        fail(CtasConversionReason::MissingBehavioralField, {"behavioral.feedbackReference"},
+             "a constant-on-time part form states no feedbackReference");
+    if (b.at("feedbackReference") != "internal")
+        fail(CtasConversionReason::Unsupported, {"behavioral.feedbackReference"},
+             "a constant-on-time part comparing FB with its error amplifier's output is not modelled");
+    if (!b.contains("rippleSource"))
+        fail(CtasConversionReason::MissingBehavioralField, {"behavioral.rippleSource"},
+             "a constant-on-time part form states no rippleSource");
+    if (b.at("rippleSource") != "external")
+        fail(CtasConversionReason::VendorModelValueNotStored, {"behavioral#internalRipple"},
+             "the part synthesises its comparator ripple internally, and the datasheet does not print that network");
+    double vref;
+    if (el.contains("fixedOutput")) vref = PEAS::resolve_dimensional_values(el.at("fixedOutput").at("voltage"));
+    else if (el.contains("referenceVoltage")) vref = PEAS::resolve_dimensional_values(el.at("referenceVoltage"));
+    else fail(CtasConversionReason::MissingDatasheetField, {std::string(kDs) + "electrical.referenceVoltage"},
+              "the feedback comparator compares FB with the internal reference, which the record does not print");
+    const double minOff = printed_time(el, "minOffTime");
+    const std::optional<double> minOn = el.contains("minOnTime") ? std::optional<double>(printed_time(el, "minOnTime"))
+                                                                 : std::nullopt;
+    const json& l = b.at("onTimeLaw");
+    const std::string lp = "behavioral.onTimeLaw";
+    const std::string form = law_str(l, "form", lp);
+    std::string rate, end = "1";
+    bool tonOut = false;
+    if (form == "inverseInput") {
+        rate = "v(vi,vr)/(" + num(law_positive(l, "k", lp) * law_resistance(ctx, lp)) + ")";
+    } else if (form == "outputOverInput") {
+        rate = "v(vi,vr)/(" + num(law_positive(l, "k", lp)) + ")";
+        end = "v(vo,vr)";
+        tonOut = true;
+    } else if (form == "fixed") {
+        const double ton = PEAS::resolve_dimensional_values(l.at("onTime"));
+        if (!(ton > 0.0))
+            fail(CtasConversionReason::InvalidBehavioralValue, {lp + ".onTime"}, lp + ".onTime must be > 0, is " + num(ton));
+        rate = "(" + num(1.0 / ton) + ")";
+    } else {
+        fail(CtasConversionReason::Unsupported, {lp + ".form"}, "unknown onTimeLaw form '" + form + "'");
+    }
+    const bool readsVin = form != "fixed";
+    const double tau = decay_tau(minOff, w);
+    IcLeafNets L;
+    L.add("Fbc", controlled_v_atom(smooth_step("((" + num(vref) + ")-v(fb,fr))", w)));
+    L.port("fb"); L.link("fb", "Fbc", "fb");
+    L.port("ampRef"); L.link("ampRef", "Fbc", "fr");
+    L.link("req", "Fbc", "out"); L.link("0", "Fbc", "ref");
+    L.add("Ton", controlled_i_atom("ref", "ts", "v(q,ref)*" + rate + "-(1-v(q,ref))*v(ts,ref)/(" + num(tau) + ")"));
+    L.add("Tst", charge_state_atom());
+    L.add("Tend", controlled_v_atom(smooth_step("(v(ts,ref)-" + end + ")", w)));
+    L.link("0", "Ton", "ref"); L.link("ts", "Ton", "ts"); L.link("q", "Ton", "q");
+    if (readsVin) { L.port("tonIn"); L.link("tonIn", "Ton", "vi"); L.link("ampRef", "Ton", "vr"); }
+    L.link("ts", "Tst", "1"); L.link("0", "Tst", "2");
+    L.link("ts", "Tend", "ts"); L.link("te", "Tend", "out"); L.link("0", "Tend", "ref");
+    if (tonOut) { L.port("tonOut"); L.link("tonOut", "Tend", "vo"); L.link("ampRef", "Tend", "vr"); }
+    L.add("Blank", monostable_atom(1.0, 0.0, 0.5, "fallingEdge", minOff));
+    L.link("q", "Blank", "trgPlus"); L.link("0", "Blank", "trgMinus");
+    L.link("blk", "Blank", "outPlus"); L.link("0", "Blank", "outMinus");
+    if (minOn) {
+        L.add("Mon", monostable_atom(1.0, 0.0, 0.5, "risingEdge", *minOn));
+        L.link("q", "Mon", "trgPlus"); L.link("0", "Mon", "trgMinus");
+        L.link("mn", "Mon", "outPlus"); L.link("0", "Mon", "outMinus");
+    }
+    const SwitchStage st = add_switch_stage(L, sws, el, ctx, w);
+    L.add("SetL", controlled_v_atom(std::string("v(r,ref)*(1-v(b,ref))") + (st.valley ? "*(1-v(y,ref))" : "")));
+    L.link("req", "SetL", "r"); L.link("blk", "SetL", "b"); L.link("set", "SetL", "out"); L.link("0", "SetL", "ref");
+    if (st.valley) L.link("vly", "SetL", "y");
+    const std::string te = minOn ? "v(t,ref)*(1-v(n,ref))" : "v(t,ref)";
+    L.add("RstL", controlled_v_atom(st.peak ? "max(" + te + ",v(p,ref))" : te));
+    L.link("te", "RstL", "t"); L.link("rst", "RstL", "out"); L.link("0", "RstL", "ref");
+    if (minOn) L.link("mn", "RstL", "n");
+    if (st.peak) L.link("pk", "RstL", "p");
+    add_q_latch(L);
+    std::vector<std::string> ports{"fb", "ampRef"};
+    if (readsVin) ports.push_back("tonIn");
+    if (tonOut) ports.push_back("tonOut");
+    for (const auto& p : st.ports) ports.push_back(p);
+    return L.leaf(name, ports);
+}
+
+// constantOffTime (TPS61089 SLVSD38C): the main switch turns on at the end of the off-time and off when
+// transresistance x I(main) reaches the error voltage V(errP, errM). The off-time state to (a 1 F charge element)
+// integrates V(offOut) k / (C R) while q is low; the off-time ends when it reaches V(offIn) + V(offOut) delay k / (C R),
+// i.e. t_off = (C R / k) V_in / V_out + delay (offTimeLaw boostFrequencyResistor). While q is high to decays to w of
+// that level within electrical.minOnTime, which also blanks the current comparator (leading-edge blanking). The law's
+// voltages are read against errM (the amplifier's reference ground once the internal amplifier replaces errP / errM).
+json lower_constant_off_time(const json& ctrl, const json& b, const std::string& name, const CtasContext& ctx,
+                             const std::vector<IntegratedSwitchModel>& sws, double w) {
+    const json& el = *electrical_of(ctrl);
+    const double rt = internal_transresistance(b.at("currentSense"));
+    const json& l = b.at("offTimeLaw");
+    const std::string lp = "behavioral.offTimeLaw";
+    const std::string form = law_str(l, "form", lp);
+    if (form != "boostFrequencyResistor")
+        fail(CtasConversionReason::Unsupported, {lp + ".form"}, "unknown offTimeLaw form '" + form + "'");
+    const double k = law_positive(l, "k", lp), c = law_positive(l, "capacitance", lp);
+    if (!l.contains("delay") || !l.at("delay").is_number())
+        fail(CtasConversionReason::MissingBehavioralField, {lp + ".delay"}, lp + " states no delay");
+    const double delay = l.at("delay").get<double>();
+    const double gain = k / (c * law_resistance(ctx, lp));
+    const double minOn = printed_time(el, "minOnTime");
+    const double tau = decay_tau(minOn, w);
+    const IntegratedSwitchModel* main = nullptr;
+    for (const auto& s : sws) if (s.role == IntegratedSwitchModel::Role::Main) main = &s;
+    IcLeafNets L;
+    L.add("Sense", controlled_v_atom("(" + num(rt / main->onResistance) + ")*v(d,s)*v(g,gr)"));
+    L.port("errM"); L.link("errM", "Sense", "ref");
+    L.port(main->drainPort); L.link(main->drainPort, "Sense", "d");
+    L.port(main->sourcePort); L.link(main->sourcePort, "Sense", "s");
+    L.link("q", "Sense", "g"); L.link("0", "Sense", "gr");
+    L.link("sense", "Sense", "out");
+    L.add("CmpR", smooth_comparator_atom(w));
+    L.link("sense", "CmpR", "inPlus"); L.port("errP"); L.link("errP", "CmpR", "inMinus");
+    L.link("cmp", "CmpR", "out"); L.link("0", "CmpR", "ref");
+    L.add("Leb", monostable_atom(1.0, 0.0, 0.5, "risingEdge", minOn));
+    L.link("q", "Leb", "trgPlus"); L.link("0", "Leb", "trgMinus");
+    L.link("leb", "Leb", "outPlus"); L.link("0", "Leb", "outMinus");
+    L.add("Toff", controlled_i_atom("ref", "to", "(1-v(q,ref))*v(vo,vr)*(" + num(gain) + ")-v(q,ref)*v(to,ref)/(" +
+                                                    num(tau) + ")"));
+    L.add("Tost", charge_state_atom());
+    L.link("0", "Toff", "ref"); L.link("to", "Toff", "to"); L.link("q", "Toff", "q");
+    L.port("offOut"); L.link("offOut", "Toff", "vo"); L.link("errM", "Toff", "vr");
+    L.link("to", "Tost", "1"); L.link("0", "Tost", "2");
+    const SwitchStage st = add_switch_stage(L, sws, el, ctx, w);
+    std::string set = smooth_step("(v(to,ref)-(v(vi,vr)+v(vo,vr)*(" + num(delay * gain) + ")))", w);
+    if (st.valley) set += "*(1-v(y,ref))";
+    L.add("SetL", controlled_v_atom(set));
+    L.link("to", "SetL", "to"); L.port("offIn"); L.link("offIn", "SetL", "vi");
+    L.link("offOut", "SetL", "vo"); L.link("errM", "SetL", "vr");
+    L.link("set", "SetL", "out"); L.link("0", "SetL", "ref");
+    if (st.valley) L.link("vly", "SetL", "y");
+    const std::string cm = "v(c,ref)*(1-v(l,ref))";
+    L.add("RstL", controlled_v_atom(st.peak ? "max(" + cm + ",v(p,ref))" : cm));
+    L.link("cmp", "RstL", "c"); L.link("leb", "RstL", "l"); L.link("rst", "RstL", "out"); L.link("0", "RstL", "ref");
+    if (st.peak) L.link("pk", "RstL", "p");
+    add_q_latch(L);
+    std::vector<std::string> ports{"errP", "errM", "offIn", "offOut"};
+    for (const auto& p : st.ports) ports.push_back(p);
+    return L.leaf(name, ports);
+}
+
+// peakCurrentMode with the internal sense {switch: main, transresistance} (ABT #3541): as lower_peak_current_mode
+// (clock sets, sense + ramp vs the error voltage resets, Arm / Consume one set per clock period) with
+//   sense = transresistance x I(main) = (transresistance / R_on) V(d, s) q, riding on errM;
+//   the slope ramp from behavioral.slopeRamp: perCycle amplitude, slope rate / f_SW, none no ramp, notPrinted refused;
+//   the peak current limit a further reset input, a valley limit holding the set off;
+//   q drives the integrated switches (no gate port).
+json lower_pcm_internal(const json& ctrl, const json& b, const std::string& name, const CtasContext& ctx,
+                        const std::vector<IntegratedSwitchModel>& sws, double fsw, double w) {
+    const json& el = *electrical_of(ctrl);
+    const double rt = internal_transresistance(b.at("currentSense"));
+    if (b.contains("slopeCompensation"))
+        fail(CtasConversionReason::DesignValueOnPart, {"behavioral.slopeCompensation"},
+             "a catalogue part states its ramp in behavioral.slopeRamp, not the design value slopeCompensation");
+    if (!b.contains("slopeRamp") || !b.at("slopeRamp").contains("kind"))
+        fail(CtasConversionReason::MissingBehavioralField, {"behavioral.slopeRamp"},
+             "the internal current sense needs behavioral.slopeRamp");
+    const json& sr = b.at("slopeRamp");
+    const std::string kind = sr.at("kind").get<std::string>();
+    std::optional<double> rampAmp;
+    if (kind == "perCycle") rampAmp = law_positive(sr, "amplitude", "behavioral.slopeRamp");
+    else if (kind == "slope") rampAmp = law_positive(sr, "rate", "behavioral.slopeRamp") / fsw;
+    else if (kind == "notPrinted")
+        fail(CtasConversionReason::MissingDatasheetField, {"behavioral.slopeRamp"},
+             "the part has a slope ramp whose size the datasheet does not print");
+    else if (kind != "none")
+        fail(CtasConversionReason::Unsupported, {"behavioral.slopeRamp.kind"}, "unknown slopeRamp kind '" + kind + "'");
+    const std::optional<double> dmax = opt_num(b, "maximumDutyCycle");
+    if (dmax && (*dmax <= 0.0 || *dmax >= 1.0))
+        fail(CtasConversionReason::InvalidBehavioralValue, {"behavioral.maximumDutyCycle"},
+             "maximumDutyCycle must lie in (0, 1), is " + num(*dmax));
+    const double clkMid = 0.5;
+    const IntegratedSwitchModel* main = nullptr;
+    for (const auto& s : sws) if (s.role == IntegratedSwitchModel::Role::Main) main = &s;
+    IcLeafNets L;
+    L.add("Clk", oscillator_atom("square", fsw, 1.0, 0.0, 0.05));
+    L.link("clk", "Clk", "outPlus"); L.link("0", "Clk", "outMinus");
+    std::string senseExpr = "(" + num(rt / main->onResistance) + ")*v(d,s)*v(g,gr)";
+    if (rampAmp) senseExpr += "+v(rampP,rampM)";
+    L.add("Sense", controlled_v_atom(senseExpr));
+    L.port("errM"); L.link("errM", "Sense", "ref");
+    L.port(main->drainPort); L.link(main->drainPort, "Sense", "d");
+    L.port(main->sourcePort); L.link(main->sourcePort, "Sense", "s");
+    L.link("q", "Sense", "g"); L.link("0", "Sense", "gr"); L.link("sense", "Sense", "out");
+    if (rampAmp) {
+        L.add("Slope", oscillator_atom("sawtooth", fsw, *rampAmp, 0.0));
+        L.link("slopeP", "Slope", "outPlus"); L.link("slopeP", "Sense", "rampP");
+        L.link("0", "Slope", "outMinus"); L.link("0", "Sense", "rampM");
+    }
+    L.add("CmpR", smooth_comparator_atom(w));
+    L.link("sense", "CmpR", "inPlus"); L.port("errP"); L.link("errP", "CmpR", "inMinus");
+    L.link("cmp", "CmpR", "out"); L.link("0", "CmpR", "ref");
+    // Arm: set while the clock is below its midpoint, reset by Consume (one set per period).
+    L.add("Arm", latch_atom(-clkMid, 0.5, 1.0, 0.0, "set"));
+    L.link("clk", "Arm", "setMinus"); L.link("0", "Arm", "setPlus");
+    L.link("consume", "Arm", "resetPlus"); L.link("0", "Arm", "resetMinus");
+    L.link("arm", "Arm", "outPlus"); L.link("0", "Arm", "outMinus");
+    const SwitchStage st = add_switch_stage(L, sws, el, ctx, w);
+    L.add("SetE", controlled_v_atom(std::string("v(c,ref)*v(a,ref)") + (st.valley ? "*(1-v(y,ref))" : "")));
+    L.link("clk", "SetE", "c"); L.link("arm", "SetE", "a"); L.link("set", "SetE", "out"); L.link("0", "SetE", "ref");
+    if (st.valley) L.link("vly", "SetE", "y");
+    std::vector<std::pair<std::string, std::string>> resets{{"cmp", "a"}};
+    if (dmax) {
+        L.add("RampD", oscillator_atom("sawtooth", fsw, 1.0, 0.0));
+        L.add("CmpD", comparator_atom(1.0, 0.0, *dmax));
+        L.link("rampD", "RampD", "outPlus"); L.link("rampD", "CmpD", "inPlus");
+        L.link("0", "RampD", "outMinus"); L.link("0", "CmpD", "inMinus");
+        L.link("rstDuty", "CmpD", "out");
+        resets.push_back({"rstDuty", "b"});
+    }
+    if (st.peak) resets.push_back({"pk", "p"});
+    std::string orExpr = "v(" + resets[0].second + ",ref)";
+    for (size_t i = 1; i < resets.size(); ++i) orExpr = "max(" + orExpr + ",v(" + resets[i].second + ",ref))";
+    L.add("OrR", controlled_v_atom(orExpr));
+    for (const auto& [net, pin] : resets) L.link(net, "OrR", pin);
+    L.link("rst", "OrR", "out"); L.link("0", "OrR", "ref");
+    L.add("Consume", controlled_v_atom("max(v(m,ref),v(r,ref))"));
+    L.link("q", "Consume", "m"); L.link("rst", "Consume", "r");
+    L.link("consume", "Consume", "out"); L.link("0", "Consume", "ref");
+    add_q_latch(L);
+    std::vector<std::string> ports{"errP", "errM"};
+    for (const auto& p : st.ports) ports.push_back(p);
+    return L.leaf(name, ports);
+}
+
+// The early dispatch of converter ICs (integrated switches, the internal sense, the constant-on-time part form, the
+// unclocked part schemes). See the header block of CtasConverter.hpp.
+json lower_converter_ic(const json& peas, const json& ctrl, const json& b, const std::string& scheme,
+                        const std::string& name, const CtasContext& ctx, bool logicDrive) {
+    const bool integrated = has_integrated_switches(peas);
+    if (const json* ds = datasheet_of(ctrl); ds && ds->contains("pins") && ds->at("pins").is_array()) {
+        for (const auto& p : ds->at("pins")) {
+            if (!p.contains("name") || !p.contains("function")) continue;
+            const std::string pn = p.at("name").get<std::string>();
+            if (std::find(ctx.wiredPins.begin(), ctx.wiredPins.end(), pn) == ctx.wiredPins.end()) continue;
+            const std::string fn = p.at("function").get<std::string>();
+            if (fn == "bootstrap") {
+                const std::string key = "pins[" + pn + "]#bootstrapRechargeDiode";
+                if (ctx.vendorModelValues.count(key))
+                    fail(CtasConversionReason::Unsupported, {key},
+                         "the circuit wires the bootstrap pin " + pn + "; a staged recharge-diode value is not lowered");
+                fail(CtasConversionReason::VendorModelValueNotStored, {key},
+                     "the circuit wires the bootstrap pin " + pn + ", and the datasheet does not print its recharge path");
+            }
+            if (fn == "vcc")
+                fail(CtasConversionReason::Unsupported, {std::string(kDs) + "pins[" + pn + "]"},
+                     "the circuit wires the VCC pin " + pn + "; CTAS has no slot for the part's internal regulator");
+        }
+    }
+    if (integrated) {
+        for (const char* k : {"driveHigh", "driveLow"})
+            if (b.contains(k) && !logicDrive)
+                fail(CtasConversionReason::Unsupported, {std::string("behavioral.") + k},
+                     "a part with integrated switches has no gate output for behavioral." + std::string(k));
+        if (logicDrive)
+            fail(CtasConversionReason::Unsupported, {std::string(kDs) + "electrical.gateDrive.outputLevels"},
+                 "a part with integrated switches has no gate output for gateDrive.outputLevels");
+    }
+    if (scheme == "hystereticCurrentMode")
+        fail(CtasConversionReason::VendorModelValueNotStored, {"behavioral#errorToCurrentLaw"},
+             "the hysteretic band's offset follows the error amplifier through a law the datasheet does not print");
+    if (scheme == "valleyCurrentConstantOnTime") {
+        if (!b.contains("onTimeLaw"))
+            fail(CtasConversionReason::MissingBehavioralField, {"behavioral.onTimeLaw"},
+                 "a valley-current constant-on-time part states no onTimeLaw");
+        fail(CtasConversionReason::VendorModelValueNotStored, {"behavioral#errorToCurrentLaw"},
+             "the valley threshold follows the error amplifier through a law the datasheet does not print");
+    }
+    if (!integrated)
+        fail(CtasConversionReason::MissingDatasheetField, {std::string(kDs) + kSwPath},
+             "a '" + scheme + "' part form of this kind drives the part's own switches, and the record lists no "
+             "electrical.integratedPowerStage.switches");
+    const std::vector<IntegratedSwitchModel> sws = integrated_switches(peas, ctx);
+    const double w = solver_voltage_tolerance(ctx);
+    if (is_cot_part_form(b)) return lower_cot_integrated(ctrl, b, name, ctx, sws, w);
+    if (scheme == "constantOffTime") return lower_constant_off_time(ctrl, b, name, ctx, sws, w);
+    if (scheme == "peakCurrentMode" && uses_internal_sense(ctrl))
+        return lower_pcm_internal(ctrl, b, name, ctx, sws, *lowered_switching_frequency(peas, ctx), w);
+    fail(CtasConversionReason::Unsupported, {"behavioral.controlScheme"},
+         "a part with integrated switches and controlScheme '" + scheme + "' (without the internal sense / the part "
+         "form's law) is not lowered");
+}
+}  // namespace
+
 static json lower_scheme(const json& peas, const std::string& name, const CtasContext& context, bool logicDrive);
 
 json ctas_to_cias(const json& peas, const PEAS::Fidelity& /*fidelity*/, const std::string& name,
@@ -2581,6 +3376,10 @@ static json lower_scheme(const json& peas, const std::string& name, const CtasCo
     // throw; optionals whose ABSENCE has a documented meaning (no clamp, no slope compensation,
     // no blanking, zero dead time) simply omit the corresponding sub-network.
     const std::string scheme = req_str(b, "controlScheme");
+    // Converter ICs (ABT #3541): integrated switches, the internal sense, the constant-on-time part form and the
+    // unclocked part schemes are lowered (or refused) as a whole by lower_converter_ic.
+    if (has_integrated_switches(peas) || uses_internal_sense(ctrl) || is_cot_part_form(b) || is_unclocked_part_scheme(b))
+        return lower_converter_ic(peas, ctrl, b, scheme, name, context, logicDrive);
     // Part form (behavioral.currentSense, CTAS c633e52): the clock is the part's oscillator at the circuit's
     // timing component, and the sense gain applied to the CS pin voltage is internalGain (R_i = internalGain x
     // R_shunt, which current_sense_gain checks the caller supplied). Behavioural form: the block's own values.

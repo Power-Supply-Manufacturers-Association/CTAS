@@ -7,6 +7,20 @@
 // component; this expands it). Driven by the agnostic ideal control law in `controller.behavioral`
 // (a complete oneOf keyed by controlScheme, PEAS-RFC 0001 §5.3; recipes per §6).
 //
+// Converter ICs with integrated switches (ABT #3541, CTAS 83ccfde; electrical.integratedPowerStage.switches): the leaf
+// has no gate port. The scheme's latch state q (0 / 1 logic) drives each switch as a PEAS controlled current between its
+// ports sw<i>D / sw<i>S, I = V(d,s) (x / R_on + (1 - x) / R_off), x = q for the main switch and
+// qs = (1 - q)(1 - z) for the synchronous one (z: the diode-emulation / negative-limit latch, absent when the part
+// prints neither limit). R_on is the printed row at CtasContext::junctionTemperature; R_off is the printed
+// offStateLeakage (V / I) or a staged vendor-model value, else VendorModelValueNotStored. The printed current
+// comparators act on I = V(d,s) x / R_on: peak (main) ends the on-time, valley (synchronous) holds the next one off.
+// Lowered schemes: peakCurrentMode with the internal sense {switch: main, transresistance} (slopeRamp printed),
+// the constantOnTime part form (onTimeLaw, an on-time state integrated cycle by cycle, see lower_cot_integrated) and
+// constantOffTime (offTimeLaw). hystereticCurrentMode and valleyCurrentConstantOnTime refuse
+// (VendorModelValueNotStored: their error-to-current law is not printed); a wired bootstrap pin refuses
+// (VendorModelValueNotStored, the recharge diode is not printed), a wired VCC pin refuses (Unsupported: CTAS has no
+// regulator slot).
+//
 // Supported controlScheme values and brick interfaces:
 //   - synchronousRectifier : AAS comparators commutate the SR gates. Two sensing modes:
 //       "current"     — two comparators on the tank-current sign; ports senseP/senseM/gA/gB.
@@ -93,6 +107,7 @@
 // (the latch / comparator high). TPS40200 (belowSupply, onLevel low): gate = v(VDD) - swing * q. See gate_drive_levels().
 
 #include <nlohmann/json.hpp>
+#include <map>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -121,9 +136,16 @@ enum class CtasConversionReason {
     InvalidSimulationSetting,  // a simulation setting in the context cannot be realized (e.g. a tolerance <= 0)
     InvalidBehavioralValue,    // a stated behavioral value cannot be realized (e.g. an SR minimumOnTime <= 0);
                                // missing() names the fields
-    UnmodelledOperatingRegion  // the operating point lies where the part runs a mode its sheet does not print (the
+    UnmodelledOperatingRegion, // the operating point lies where the part runs a mode its sheet does not print (the
                                // four-switch buck-boost's transition region near V_IN = V_OUT); missing() names the
                                // values that put it there
+    VendorModelValueNotStored  // the lowering needs a quantity the datasheet does not print (switch off-state
+                               // resistance, bootstrap recharge, VCC regulator, internal compensation / ripple, ...).
+                               // Alf 2026-12-10: such values come from the vendor's own simulation model, and none is
+                               // stored for this part (the PEAS provenance kind manufacturerSimulationModel has not
+                               // landed, or the vendor model is encrypted and awaits black-box characterisation). The
+                               // caller may stage readable model values in CtasContext::vendorModelValues. missing()
+                               // names each quantity as '<record path>#<quantity>'.
 };
 
 class CtasConversionError : public std::runtime_error {
@@ -165,7 +187,93 @@ struct CtasContext {
     std::optional<StrapTie> modeStrapTie;       // the mode pin tied to the analog ground or to the bias regulator output
     std::optional<double> ditherCapacitance;    // C_DITH on electrical.frequencyDither.pin, farad
     bool ditherDisabled = false;                // the dither pin is tied to the analog ground (the sheet's "dither off")
+    // ── converter ICs with integrated switches (ABT #3541, CTAS 83ccfde) ──
+    // degC: the junction temperature the integrated switches' R_DS(on) rows are read at (Alf 2026-12-10 ruling 2: the
+    // operating point's ambient; self-heating not modelled). Required when a switch prints more than one row, or one row
+    // with a stated junctionTemperature.
+    std::optional<double> junctionTemperature;
+    // ohm: the resistor on the programmingPin of the part's timing law (behavioral.onTimeLaw inverseInput, or
+    // behavioral.offTimeLaw boostFrequencyResistor), found in the circuit by the caller.
+    std::optional<double> lawProgrammingResistance;
+    // The part's datasheet pins (pins[].name) the circuit wires. A converter IC whose bootstrap / VCC pins are wired
+    // needs their recharge and regulator modelled (Alf 2026-12-10 ruling 13); the lowering reads this set to know.
+    std::vector<std::string> wiredPins;
+    // The light-load mode the circuit selects through electrical.modeSelect.pin (the pin's level), when the part has one.
+    enum class LightLoadMode { ForcedPwm, AutoLightLoad };
+    std::optional<LightLoadMode> lightLoadMode;
+    // Values read from the vendor's own PLAIN-TEXT simulation model for quantities the datasheet does not print, keyed
+    // '<record path>#<quantity>' exactly as VendorModelValueNotStored names them (e.g.
+    // 'electrical.integratedPowerStage.switches[0]#offStateResistance', ohm). Staged out of the record until PEAS
+    // provenance.source 'manufacturerSimulationModel' lands (Alf 2026-12-10 rulings 15, 18: a printed value always wins;
+    // the model only fills what is not printed). Never a default: a key the caller does not supply is refused.
+    std::map<std::string, double> vendorModelValues;
 };
+
+// One integrated switch as the lowering realises it (electrical.integratedPowerStage.switches[i]). Currents are signed,
+// positive in the switch's normal conduction direction: drain -> source for 'main', source -> drain for 'synchronous'
+// (the direction it carries the inductor current in CCM power delivery, CTAS switchCurrentLimit).
+struct IntegratedSwitchModel {
+    enum class Role { Main, Synchronous } role = Role::Main;
+    std::string drainPin, sourcePin;
+    double onResistance = 0.0;    // ohm, the row at CtasContext::junctionTemperature, resolved nominal first
+    double offResistance = 0.0;   // ohm, V / I of the printed offStateLeakage, else the staged vendor-model value
+    std::string offResistanceSource;   // "offStateLeakage" | "vendorModel"
+    std::optional<double> peak, valley, negative, zeroCross;   // A, resolved nominal first
+    // Leaf ports of the switch: sw<i>D / sw<i>S, i = its index in switches[].
+    std::string drainPort, sourcePort;
+};
+
+// True when the record lists electrical.integratedPowerStage.switches.
+bool has_integrated_switches(const nlohmann::json& peas);
+
+// The switches as the lowering realises them. Throws CtasConversionError: MissingDatasheetField (no switches[], a
+// switch without onResistancePoints - a semiconductorRef switch is Unsupported), MissingCircuitValue
+// (context.junctionTemperature when the rows need it), OutOfCurveRange (Tj outside the printed rows), InvalidDatasheetValue
+// (non-positive R_DS(on) / leakage), VendorModelValueNotStored (no offStateLeakage and no staged off-state resistance:
+// every such switch is named in one refusal).
+std::vector<IntegratedSwitchModel> integrated_switches(const nlohmann::json& peas, const CtasContext& context);
+
+// The (datasheet pin, leaf port) pairs a converter IC with integrated switches exposes, for the caller to wire:
+// every switch's drainPin -> sw<i>D and sourcePin -> sw<i>S; the constant-on-time part form's onTimeLaw.inputPin ->
+// tonIn and (outputOverInput) outputPin -> tonOut; constantOffTime's offTimeLaw.inputPin -> offIn and outputPin ->
+// offOut. One pin may carry several ports (SW = sw0S and sw1D). Empty for a part without switches[]. Throws
+// CtasConversionError MissingDatasheetField / MissingBehavioralField for an absent pin field.
+std::vector<std::pair<std::string, std::string>> integrated_pin_ports(const nlohmann::json& peas);
+
+// The resistor the part's timing law reads from the circuit (CtasContext::lawProgrammingResistance): the pin it sits
+// on, and the pin its far end must reach (onTimeLaw inverseInput: the law's inputPin, as t_ON = k R / V_IN assumes R
+// is fed from V_IN; empty when the law does not tie it). nullopt when the law reads no resistor.
+struct LawProgramming { std::string pin; std::string farEndPin; };
+std::optional<LawProgramming> law_programming(const nlohmann::json& peas);
+
+// How a wired feedback pin enters the leaf (ABT #3541).
+//   ErrorAmplifier: the part's own amplifier, ports fb / comp / ampRef (CtasContext::internalErrorAmplifier).
+//   Comparator:     the constant-on-time part form with feedbackReference 'internal' (LM5017) compares the pin with the
+//                   reference directly: ports fb / ampRef, no amplifier, no COMP pin. The reference is
+//                   electrical.fixedOutput.voltage when stated (fb is then fixedOutput.sensePin), else referenceVoltage.
+// Throws CtasConversionError: VendorModelValueNotStored 'electrical.errorAmplifier#internalCompensation' when the scheme
+// needs the amplifier and the record lists no compensation pin (the compensation is internal and unprinted);
+// Unsupported for a constant-on-time part comparing FB with its amplifier's output (feedbackReference
+// errorAmplifierOutput: the SS-referenced amplifier of LM5160 is not modelled).
+enum class FeedbackInput { ErrorAmplifier, Comparator };
+FeedbackInput feedback_input(const nlohmann::json& peas);
+
+// The datasheet pin the wired feedback path reads: electrical.fixedOutput.sensePin when the record states a fixed
+// output, else the pin of function 'feedback' the caller found. nullopt when the record states no fixedOutput.
+std::optional<std::string> fixed_output_sense_pin(const nlohmann::json& peas);
+
+// The CCM steady-state switching frequency of a variable-frequency part-form law, Hz, at the circuit's input / output
+// voltages (the caller's operating point and output requirement), for sizing the simulation window and the frequency
+// the deck's capacitors are lowered at (Alf 2026-12-10 ruling 20). It is the printed law solved for its own period:
+//   onTimeLaw inverseInput    t_ON = k R / V_in, D = V_out / V_in            -> f = V_out / (k R)
+//   onTimeLaw outputOverInput t_ON = k V_out / V_in                          -> f = 1 / k
+//   onTimeLaw fixed           t_ON printed                                   -> f = V_out / (V_in t_ON)
+//   offTimeLaw boostFrequencyResistor t_OFF = (C R / k) V_in / V_out + delay, 1 - D = V_in / V_out -> f = (V_in / V_out) / t_OFF
+// It never sets the leaf's timing (the leaf runs the law cycle by cycle). nullopt for a law with a clock or none.
+// Throws as the law's lowering (MissingCircuitValue for the programming resistor, InvalidCircuitValue for a
+// non-positive voltage).
+std::optional<double> steady_state_switching_frequency(const nlohmann::json& peas, const CtasContext& context,
+                                                       double inputVoltage, double outputVoltage);
 
 // The part's internal error amplifier as the lowering models it, from electrical.errorAmplifier.
 struct ErrorAmplifierModel {
