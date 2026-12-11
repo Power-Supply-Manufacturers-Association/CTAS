@@ -1899,11 +1899,13 @@ void rebuild_gate_port(json& leaf, const GateDriveLevels& g, const CtasContext& 
 //           ramp I_slope = gm |V(vinSense, voutSense)| + md I_buckOffset + (1 - md) I_boostOffset charging C_SLOPE from
 //           each clock edge (saw / f_SW = the time since the edge).
 //   E       = gain (V(errP, errM) - offset), electrical.controlInput (CTAS a29af09): the comparator law of LM5175 eq.7/9.
-// Boost leg (peak current, eq.9): the reset-dominant latch Qp is EDGE-SET at clk (ArmP / ConsP / SetEP, exactly the
-//   peakCurrentMode construction) and reset by max(smooth_step(G V(csP, csM) + V_slope - E),
+// Boost leg (peak current, eq.9): the reset-dominant latch Qp is EDGE-SET at clk (ArmP / ConsP / SetEP, the
+//   peakCurrentMode construction except that ArmP is set at mid-period, saw > 1/2, not while clk is low: an arm
+//   condition that turns true at clk's falling edge lets the Newton iterates of that step fire the edge a second
+//   time) and reset by max(smooth_step(G V(csP, csM) + V_slope - E),
 //   smooth_step(V(csP, csM) - currentMode.maxThresholdVoltage)). G = currentSense.internalGain. OutP buffers Qp.
-// Buck leg (valley current, eq.7): the reset-dominant latch Qb (buck high side on) is EDGE-RESET at clk (ArmR: set while
-//   clk is low, consumed by 1 - Qb; RstK = clk ArmR) and set by smooth_step(E + G V(csP, csM) + V_slope) (the low-side
+// Buck leg (valley current, eq.7): the reset-dominant latch Qb (buck high side on) is EDGE-RESET at clk (ArmR: set at
+//   mid-period, saw > 1/2, consumed by 1 - Qb; RstK = clk ArmR) and set by smooth_step(E + G V(csP, csM) + V_slope) (the low-side
 //   shunt carries -R_S i_L, so -G V(cs) - V_slope <= E) AND smooth_step(V(csP, csM) - currentMode.valleyLimitVoltage)
 //   (the printed valley limit: no turn-on while the current is above it) AND Fired1 AND NOT BlkLS1. Fired1 (reset-
 //   dominant, set by max(BlkLS1, 1 - u), reset by Qb) allows one set per off-time only after the low side's dead time
@@ -2292,8 +2294,11 @@ json lower_four_switch_buck_boost(const json& peas, const std::string& name, con
            {{"setPlus", "setP"}, {"setMinus", "0"}, {"resetPlus", "rstB"}, {"resetMinus", "0"}, {"outPlus", "qp"}, {"outMinus", "0"}});
     L.atom("OutP", latch_atom(0.5, -0.5, 1.0, 0.0, "reset"),
            {{"setPlus", "qp"}, {"setMinus", "0"}, {"resetPlus", "0"}, {"resetMinus", "qp"}, {"outPlus", "qpo"}, {"outMinus", "0"}});
-    L.atom("ArmP", latch_atom(-0.5, 0.5, 1.0, 0.0, "set"),
-           {{"setPlus", "0"}, {"setMinus", "clk"}, {"resetPlus", "consP"}, {"resetMinus", "0"}, {"outPlus", "armP"}, {"outMinus", "0"}});
+    // Arming at mid-period (saw > 1/2), not while clk is low: an arm condition that turns true AT clk's falling edge
+    // meets clk = 1 in the Newton iterates of the step that crosses it, and the bistable latch loop then converges on a
+    // fire nothing commanded (seen in buck as a second HDRV1 off-pulse per period, ABT #3543).
+    L.atom("ArmP", latch_atom(0.5, 0.5, 1.0, 0.0, "set"),
+           {{"setPlus", "saw"}, {"setMinus", "0"}, {"resetPlus", "consP"}, {"resetMinus", "0"}, {"outPlus", "armP"}, {"outMinus", "0"}});
     L.logic("ConsP", "max(v(q,ref),v(r,ref))", "consP", {{"q", "qp"}, {"r", "rstB"}});
     L.logic("SetEP", "v(c,ref)*v(a,ref)", "setP", {{"c", "clk"}, {"a", "armP"}});
     // Buck leg: valley set, edge reset.
@@ -2308,8 +2313,8 @@ json lower_four_switch_buck_boost(const json& peas, const std::string& name, con
            {{"setPlus", "setK"}, {"setMinus", "0"}, {"resetPlus", "rstK"}, {"resetMinus", "0"}, {"outPlus", "qb"}, {"outMinus", "0"}});
     L.atom("OutK", latch_atom(0.5, -0.5, 1.0, 0.0, "reset"),
            {{"setPlus", "qb"}, {"setMinus", "0"}, {"resetPlus", "0"}, {"resetMinus", "qb"}, {"outPlus", "qbo"}, {"outMinus", "0"}});
-    L.atom("ArmR", latch_atom(-0.5, 0.5, 1.0, 0.0, "set"),
-           {{"setPlus", "0"}, {"setMinus", "clk"}, {"resetPlus", "consR"}, {"resetMinus", "0"}, {"outPlus", "armR"}, {"outMinus", "0"}});
+    L.atom("ArmR", latch_atom(0.5, 0.5, 1.0, 0.0, "set"),
+           {{"setPlus", "saw"}, {"setMinus", "0"}, {"resetPlus", "consR"}, {"resetMinus", "0"}, {"outPlus", "armR"}, {"outMinus", "0"}});
     L.logic("ConsR", "1-v(q,ref)", "consR", {{"q", "qb"}});
     L.logic("RstEK", "v(c,ref)*v(a,ref)", "rstK", {{"c", "clk"}, {"a", "armR"}});
     L.atom("Fired1", latch_atom(0.5, 0.5, 1.0, 0.0, "reset"),
