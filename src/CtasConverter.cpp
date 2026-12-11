@@ -2923,12 +2923,11 @@ struct IcLeafNets {
     }
 };
 
-json charge_state_atom() {
-    json a;
-    a["behavioral"] = json{{"nature", "charge"}, {"expression", "(1)*v"}};
-    a["inputs"] = seed_inputs_behavioral();
-    return a;
-}
+// A timer's state: a 1 F capacitor (normalisation: its voltage integrates the injected current in A as V/s). A real
+// capacitor, not a behavioral charge element: ngspice realises nature 'charge' as B I=ddt(...), whose ddt() is an
+// explicit finite difference with a constant-0 Jacobian entry, so a timer node fed only by a current source (the
+// on-time ramp while q is high) is singular (ngspice: singular matrix at the timer node).
+json timer_state_atom() { return capacitor_atom(1.0); }
 
 // The integrated power stage on the latch state q (net "q", 0 / 1 logic, SPICE ground "0"). Adds the switch ports.
 // Returns whether the peak (net "pk") and valley (net "vly") comparators exist.
@@ -2996,9 +2995,22 @@ SwitchStage add_switch_stage(IcLeafNets& L, const std::vector<IntegratedSwitchMo
         }
     }
     if (main->peak) {
-        L.add("Pk", controlled_v_atom(smooth_step("(v(d,s)*v(g,ref)-(" + num(*main->peak * main->onResistance) + "))", w)));
+        // The peak limit reads the main switch's ON-state current, v(d,s) / R_DS(on). While q rises the complementary
+        // switches overlap (no dead time, no body diodes: neither is printed), and the overlap's shoot-through current
+        // (up to V_in / (R_main + R_sync)) is an artefact of the 0/1 logic's finite transition, not the inductor
+        // current: read through it, the limit would end every on-time as it starts. So the comparator is enabled by
+        // a state En that sets once q has risen to within w of 1 and clears only when q is back within w of 0. It
+        // stays enabled while q FALLS, so a trip holds the reset (the falling overlap keeps the switch current above
+        // the limit) until the minimum off-time one-shot masks the request; clearing it on the way down would release
+        // the reset at once and the latch would set again (ngspice: timestep too small at the latch).
+        L.add("En", latch_atom(1.0 - w, -w, 1.0, 0.0, "reset"));
+        L.link("q", "En", "setPlus"); L.link("0", "En", "setMinus");
+        L.link("0", "En", "resetPlus"); L.link("q", "En", "resetMinus");
+        L.link("pkEn", "En", "outPlus"); L.link("0", "En", "outMinus");
+        L.add("Pk", controlled_v_atom(smooth_step("(v(d,s)*v(g,ref)-(" + num(*main->peak * main->onResistance) + "))", w) +
+                                      "*v(e,ref)"));
         L.link(main->drainPort, "Pk", "d"); L.link(main->sourcePort, "Pk", "s");
-        L.link("q", "Pk", "g"); L.link("pk", "Pk", "out"); L.link("0", "Pk", "ref");
+        L.link("q", "Pk", "g"); L.link("pkEn", "Pk", "e"); L.link("pk", "Pk", "out"); L.link("0", "Pk", "ref");
         st.peak = true;
     }
     return st;
@@ -3022,21 +3034,27 @@ double printed_time(const json& el, const char* k) {
 }
 
 // The latch q: reset-dominant, set / reset nets "set" / "rst".
+// Power-on reset: the latch is held reset at the operating point (time = 0) and released at the first time step, as a
+// part's latch starts reset when its supply comes up. Without it the unclocked leaves have no operating point: their
+// set / reset loop is a relaxation oscillator with no DC fixed point, and with q high the timer state (a charge
+// element driven only by a current) has no DC conductance -- ngspice stops on a singular matrix at the timer node.
 void add_q_latch(IcLeafNets& L) {
+    L.add("Por", controlled_v_atom("max(v(r,ref),(time>0)?(0):(1))"));
+    L.link("rst", "Por", "r"); L.link("rstPor", "Por", "out"); L.link("0", "Por", "ref");
     L.add("Latch", latch_atom(0.5, 0.5, 1.0, 0.0, "reset"));
     L.link("set", "Latch", "setPlus"); L.link("0", "Latch", "setMinus");
-    L.link("rst", "Latch", "resetPlus"); L.link("0", "Latch", "resetMinus");
+    L.link("rstPor", "Latch", "resetPlus"); L.link("0", "Latch", "resetMinus");
     L.link("q", "Latch", "outPlus"); L.link("0", "Latch", "outMinus");
 }
 
 // constantOnTime part form with integrated switches (LM5017 SNVS783K): the feedback comparator requests an on-time
-// while V(fb) < V_ref; an on-time state node ts (a 1 F charge element, normalisation) integrates the printed law's
+// while V(fb) < V_ref; an on-time state node ts (a 1 F capacitor, normalisation) integrates the printed law's
 // rate while q is high and the on-time ends when it reaches its end level:
 //   inverseInput    rate V(tonIn) / (k R), end 1         -> t_on = k R / V_in
 //   outputOverInput rate V(tonIn) / k,     end V(tonOut) -> t_on = k V_out / V_in
 //   fixed           rate 1 / t_on,         end 1
-// While q is low ts decays to w of its end within electrical.minOffTime; the minimum off-time is a falling-edge
-// one-shot on q that masks the request; electrical.minOnTime (when printed) masks the on-time end. The peak current
+// The minimum off-time is a falling-edge one-shot on q that masks the request; during it ts decays to w of its end
+// level (it lasts electrical.minOffTime); electrical.minOnTime (when printed) masks the on-time end. The peak current
 // limit ends the on-time; a valley limit holds the next one off. Ports fb / ampRef (the reference ground), tonIn,
 // [tonOut], the switch ports.
 json lower_cot_integrated(const json& ctrl, const json& b, const std::string& name, const CtasContext& ctx,
@@ -3088,10 +3106,15 @@ json lower_cot_integrated(const json& ctrl, const json& b, const std::string& na
     L.port("fb"); L.link("fb", "Fbc", "fb");
     L.port("ampRef"); L.link("ampRef", "Fbc", "fr");
     L.link("req", "Fbc", "out"); L.link("0", "Fbc", "ref");
-    L.add("Ton", controlled_i_atom("ref", "ts", "v(q,ref)*" + rate + "-(1-v(q,ref))*v(ts,ref)/(" + num(tau) + ")"));
-    L.add("Tst", charge_state_atom());
+    // The reset runs during the minimum off-time one-shot (blk), not on (1 - q): read on q, the decay starts while q is
+    // still falling, pulls ts back under its end level before the one-shot masks the request, and the latch sets again
+    // at once (q chatters near 1 and the on-time never ends). At the operating point (time = 0, blk low) the reset
+    // term is on, so ts has a defined DC value.
+    L.add("Ton", controlled_i_atom("ref", "ts", "v(q,ref)*" + rate + "-max(v(b,ref),(time>0)?(0):(1))*v(ts,ref)/(" +
+                                                    num(tau) + ")"));
+    L.add("Tst", timer_state_atom());
     L.add("Tend", controlled_v_atom(smooth_step("(v(ts,ref)-" + end + ")", w)));
-    L.link("0", "Ton", "ref"); L.link("ts", "Ton", "ts"); L.link("q", "Ton", "q");
+    L.link("0", "Ton", "ref"); L.link("ts", "Ton", "ts"); L.link("q", "Ton", "q"); L.link("blk", "Ton", "b");
     if (readsVin) { L.port("tonIn"); L.link("tonIn", "Ton", "vi"); L.link("ampRef", "Ton", "vr"); }
     L.link("ts", "Tst", "1"); L.link("0", "Tst", "2");
     L.link("ts", "Tend", "ts"); L.link("te", "Tend", "out"); L.link("0", "Tend", "ref");
@@ -3122,7 +3145,7 @@ json lower_cot_integrated(const json& ctrl, const json& b, const std::string& na
 }
 
 // constantOffTime (TPS61089 SLVSD38C): the main switch turns on at the end of the off-time and off when
-// transresistance x I(main) reaches the error voltage V(errP, errM). The off-time state to (a 1 F charge element)
+// transresistance x I(main) reaches the error voltage V(errP, errM). The off-time state to (a 1 F capacitor)
 // integrates V(offOut) k / (C R) while q is low; the off-time ends when it reaches V(offIn) + V(offOut) delay k / (C R),
 // i.e. t_off = (C R / k) V_in / V_out + delay (offTimeLaw boostFrequencyResistor). While q is high to decays to w of
 // that level within electrical.minOnTime, which also blanks the current comparator (leading-edge blanking). The law's
@@ -3160,7 +3183,7 @@ json lower_constant_off_time(const json& ctrl, const json& b, const std::string&
     L.link("leb", "Leb", "outPlus"); L.link("0", "Leb", "outMinus");
     L.add("Toff", controlled_i_atom("ref", "to", "(1-v(q,ref))*v(vo,vr)*(" + num(gain) + ")-v(q,ref)*v(to,ref)/(" +
                                                     num(tau) + ")"));
-    L.add("Tost", charge_state_atom());
+    L.add("Tost", timer_state_atom());
     L.link("0", "Toff", "ref"); L.link("to", "Toff", "to"); L.link("q", "Toff", "q");
     L.port("offOut"); L.link("offOut", "Toff", "vo"); L.link("errM", "Toff", "vr");
     L.link("to", "Tost", "1"); L.link("0", "Tost", "2");
