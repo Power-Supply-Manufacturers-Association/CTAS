@@ -669,13 +669,13 @@ TEST_CASE("error amplifier: TPS40200's record gives a 10,000 V/V single pole at 
     CHECK(ports == std::vector<std::string>{"comp", "ampRef", "gate", "rampInP", "rampInM", "fb"});
     const std::string net = emit(leaf);
     INFO(net);
-    // State node eaA: tau dV/dt = A0 (V_ref - V_fb) - V, tau = 1 / (2 pi 300 Hz); no resistor, capacitor or output
+    // State node eaA: tau dV/dt = A0 (V_ref - V_fb) - V, tau = 1 / (2 pi 300 Hz), held by C = tau; no resistor or output
     // conductance the record does not state.
     CHECK_THAT(net, ContainsSubstring("I=(10000)*((0.696)-V(fb,ampRef))-V(eaA,ampRef)"));
-    CHECK_THAT(net, ContainsSubstring("I=ddt((0.000530516477)*V(eaA,ampRef))"));
+    CHECK_THAT(net, ContainsSubstring("CEaPole eaA ampRef 0.000530516477"));   // the pole is a capacitor C = tau
     CHECK_THAT(net, ContainsSubstring("BEaOut comp ampRef V=V(eaA,ampRef)"));
     CHECK(net.find("REa") == std::string::npos);
-    CHECK(net.find("CEa") == std::string::npos);
+    CHECK(net.find("ddt(") == std::string::npos);
     CHECK_FALSE(m.outputHigh);   // SLUS659G prints no COMP output levels: the state is not limited
     CHECK_FALSE(m.outputLow);
     // The modulator compares COMP (not a design error input) with the ramp.

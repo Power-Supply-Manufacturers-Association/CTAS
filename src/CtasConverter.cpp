@@ -1791,7 +1791,7 @@ json& ground_net(json& leaf) {
 // Replaces a lowered leaf's errP / errM ports by the part's internal error amplifier (ports fb / comp / ampRef).
 // No component value the record does not state:
 //   voltage:   EaIn   controlled current A0 (V_ref - V(fb, ampRef)) - V(a, ampRef) into the state node a,
-//              EaPole charge element Q = tau V(a, ampRef), tau = 1 / (2 pi f_p), from a to ampRef,
+//              EaPole capacitor C = tau = 1 / (2 pi f_p) (Q = tau V(a, ampRef)), from a to ampRef,
 //              so tau dV(a)/dt = A0 (V_ref - V_fb) - V(a): V(a) = A0 (V_ref - V_fb) / (1 + s / (2 pi f_p)). The node
 //              is a state variable (its current is in units of its voltage, 1 A per V, a normalisation, not a part);
 //              EaOut  ideal voltage output V(comp, ampRef) = V(a, ampRef). The printed source / sink currents are not
@@ -1881,10 +1881,10 @@ void add_error_amplifier(json& leaf, const ErrorAmplifierModel& m, const CtasCon
         if (m.outputHigh) target = "min(" + hi + "," + target + ")";
         if (m.outputLow) target = "max(" + lo + "," + target + ")";
         leaf["components"].push_back(comp("EaIn", controlled_i_atom("ref", "a", target + "-v(a,ref)")));
-        json pole;
-        pole["behavioral"] = json{{"nature", "charge"}, {"expression", "(" + num(tau) + ")*v"}};
-        pole["inputs"] = seed_inputs_behavioral();
-        leaf["components"].push_back(comp("EaPole", pole));
+        // The dominant pole as a linear capacitor on the state node, the form amplifier macromodels use (there the
+        // compensation capacitor driven by the input transconductance). With the node's 1 A per V normalisation its
+        // value is tau (530 uF for TPS40200): a scaled number, not a part.
+        leaf["components"].push_back(comp("EaPole", capacitor_atom(tau)));
         leaf["components"].push_back(comp("EaOut", controlled_v_atom("v(a,ref)")));
         leaf["connections"].push_back(cn("fb", {P("fb"), C("EaIn", "fb")}));
         leaf["connections"].push_back(cn("eaA", {C("EaIn", "a"), C("EaPole", "1"), C("EaOut", "a")}));
