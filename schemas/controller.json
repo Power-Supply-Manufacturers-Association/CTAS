@@ -566,6 +566,515 @@
                     ]
                 },
                 {
+                    "description": "Primary-side-regulated, valley-switching discontinuous flyback controller (2026-12-12 ruling; TI UCC28700 SLUSB41A, UCC28704 SLUSCA8A, UCC28710 SLUSB86C, UCC28722 SLUSBL7B, UCC28730 SLUSBL5A, UCC28740 SLUSBF3D). An internal control voltage V_CL sets both the switching frequency and the peak-current threshold (controlLaw). Turn-on: after the period 1/f_SW(V_CL), at the next valley of the auxiliary-winding ring, or after valley.zeroCrossingTimeout when none is seen. Turn-off: the sensed current reaches peakThreshold(V_CL). Constant current: the demagnetisation duty t_DM/t_SW is held at constantCurrent.demagDutyLimit by stretching the period. PART form only (manufacturerInfo present): every value is a printed part property; the design values (R_CS, the line-compensation resistor, R_CBC, R_IPK, the VS divider, the optocoupler) come from the circuit and may not appear here. Two internals no sheet prints are NOT fields: the speed of the internal voltage regulator (its integrator time constant) and the slope fraction at which the knee sampler holds. They are settings of the simulation run, which a simulator must be given and never assumes. The gate-drive stage is electrical.gateDrive.outputLevels.",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "controlScheme": {
+                            "type": "string",
+                            "const": "primarySideRegulated"
+                        },
+                        "voltageFeedback": {
+                            "description": "What closes the constant-voltage loop. kneeSample: the VS-pin voltage sampled at the end of demagnetisation is regulated to regulationLevel by an internal error amplifier whose output is V_CL. feedbackCurrent: the current into pin sets V_CL = controlLawOffset - controlLawGain x I(pin) (optocoupler loop, UCC28740).",
+                            "type": "object",
+                            "oneOf": [
+                                {
+                                    "additionalProperties": false,
+                                    "required": [
+                                        "kind",
+                                        "pin",
+                                        "regulationLevel"
+                                    ],
+                                    "properties": {
+                                        "kind": {
+                                            "const": "kneeSample"
+                                        },
+                                        "pin": {
+                                            "description": "Voltage-sense pin (VS). Name of the part pin, as in datasheetInfo.pins[].name.",
+                                            "type": "string",
+                                            "minLength": 1
+                                        },
+                                        "regulationLevel": {
+                                            "description": "Printed regulating level at pin, V_VSR, at no load, in V (UCC28710: 4.01 / 4.05 / 4.09).",
+                                            "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance",
+                                            "properties": {
+                                                "minimum": {
+                                                    "exclusiveMinimum": 0
+                                                },
+                                                "nominal": {
+                                                    "exclusiveMinimum": 0
+                                                },
+                                                "maximum": {
+                                                    "exclusiveMinimum": 0
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                {
+                                    "additionalProperties": false,
+                                    "required": [
+                                        "kind",
+                                        "pin",
+                                        "controlLawGain",
+                                        "controlLawOffset"
+                                    ],
+                                    "properties": {
+                                        "kind": {
+                                            "const": "feedbackCurrent"
+                                        },
+                                        "pin": {
+                                            "description": "Feedback-current input pin (FB). Name of the part pin, as in datasheetInfo.pins[].name.",
+                                            "type": "string",
+                                            "minLength": 1
+                                        },
+                                        "controlLawGain": {
+                                            "description": "Printed transresistance from pin current to V_CL, in ohm (UCC28740 block diagram p.9: 480 kohm / 2.5 = 192 kohm).",
+                                            "type": "number",
+                                            "exclusiveMinimum": 0
+                                        },
+                                        "controlLawOffset": {
+                                            "description": "V_CL at zero pin current, in V (UCC28740: 5 V).",
+                                            "type": "number",
+                                            "exclusiveMinimum": 0
+                                        },
+                                        "inputResistance": {
+                                            "description": "Printed input resistance of pin, in ohm (UCC28740 R_FB 10 / 14 / 18 kohm). Absent = not printed: a simulator refuses instead of using 0.",
+                                            "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance",
+                                            "properties": {
+                                                "minimum": {
+                                                    "exclusiveMinimum": 0
+                                                },
+                                                "nominal": {
+                                                    "exclusiveMinimum": 0
+                                                },
+                                                "maximum": {
+                                                    "exclusiveMinimum": 0
+                                                }
+                                            }
+                                        },
+                                        "inputOffset": {
+                                            "description": "Printed voltage in series with inputResistance, from pin to ground, in V (UCC28740 block diagram: 0.55 V). Absent = not printed: a simulator refuses instead of using 0.",
+                                            "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance",
+                                            "properties": {
+                                                "minimum": {
+                                                    "exclusiveMinimum": 0
+                                                },
+                                                "nominal": {
+                                                    "exclusiveMinimum": 0
+                                                },
+                                                "maximum": {
+                                                    "exclusiveMinimum": 0
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            ]
+                        },
+                        "controlLaw": {
+                            "description": "The constant-voltage control law as the sheet prints it: frequency and peak-current threshold against V_CL. Absent = not printed against a control voltage (UCC28910 / UCC28911 plot it only against normalised output power): a simulator refuses (MissingDatasheetField).",
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                                "points",
+                                "frequencyInterpolation",
+                                "belowFirstPoint"
+                            ],
+                            "properties": {
+                                "points": {
+                                    "description": "Breakpoints, strictly ascending by controlVoltage (checked outside the schema). A breakpoint the sheet prints as a figure tick label is stored with provenance naming the figure and page; where a figure label and an electrical-characteristics row name the same quantity the row's typical value is stored. Never a value measured off a curve. The last point holds above itself.",
+                                    "type": "array",
+                                    "minItems": 2,
+                                    "items": {
+                                        "description": "One breakpoint.",
+                                        "type": "object",
+                                        "additionalProperties": false,
+                                        "required": [
+                                            "controlVoltage",
+                                            "frequency",
+                                            "peakThreshold"
+                                        ],
+                                        "properties": {
+                                            "controlVoltage": {
+                                                "description": "V_CL, in V.",
+                                                "type": "number",
+                                                "minimum": 0
+                                            },
+                                            "frequency": {
+                                                "description": "Control-law frequency at controlVoltage, in Hz.",
+                                                "type": "number",
+                                                "exclusiveMinimum": 0
+                                            },
+                                            "peakThreshold": {
+                                                "description": "Peak-current threshold at controlVoltage, in V, referred to the comparator that currentSense feeds; linear between points.",
+                                                "type": "number",
+                                                "exclusiveMinimum": 0
+                                            }
+                                        }
+                                    }
+                                },
+                                "frequencyInterpolation": {
+                                    "description": "Scale of the printed frequency axis, on which the segments are straight lines.",
+                                    "type": "string",
+                                    "enum": [
+                                        "linear",
+                                        "logarithmic"
+                                    ]
+                                },
+                                "belowFirstPoint": {
+                                    "description": "hold: the sheet draws frequency and threshold constant below the first point. unmodelled: the part does something below it that these points do not describe (UCC28730 drops into overlapping light-load ranges below 0.75 V); a simulator refuses an operating point there.",
+                                    "type": "string",
+                                    "enum": [
+                                        "hold",
+                                        "unmodelled"
+                                    ]
+                                }
+                            }
+                        },
+                        "constantCurrent": {
+                            "description": "Constant-current regulation.",
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                                "demagDutyLimit"
+                            ],
+                            "properties": {
+                                "demagDutyLimit": {
+                                    "description": "Printed secondary conduction (demagnetisation) duty t_DM / t_SW held in constant-current mode, a fraction (UCC28710 D_MAGCC 0.425).",
+                                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance",
+                                    "properties": {
+                                        "minimum": {
+                                            "exclusiveMinimum": 0,
+                                            "exclusiveMaximum": 1
+                                        },
+                                        "nominal": {
+                                            "exclusiveMinimum": 0,
+                                            "exclusiveMaximum": 1
+                                        },
+                                        "maximum": {
+                                            "exclusiveMinimum": 0,
+                                            "exclusiveMaximum": 1
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        "currentSense": {
+                            "description": "How the switch current reaches the comparator. shunt: the circuit's resistor at pin, seen through internalGain. senseFetResistor: a part with an integrated FET mirrors its current into the resistor on pin, so I_peak = equivalentThreshold / R; at or below shortedResistanceMax the pin counts as shorted and I_peak = shortedPeakCurrent; between shortedResistanceMax and resistanceMin the sheet allows no value (UCC28910 SLUS769D p.6, p.10).",
+                            "type": "object",
+                            "oneOf": [
+                                {
+                                    "additionalProperties": false,
+                                    "required": [
+                                        "kind",
+                                        "pin",
+                                        "internalGain"
+                                    ],
+                                    "properties": {
+                                        "kind": {
+                                            "const": "shunt"
+                                        },
+                                        "pin": {
+                                            "description": "Current-sense pin (CS). Name of the part pin, as in datasheetInfo.pins[].name.",
+                                            "type": "string",
+                                            "minLength": 1
+                                        },
+                                        "internalGain": {
+                                            "description": "Pin voltage to comparator voltage, V/V, as printed or drawn: 1 when CS goes straight to the comparator.",
+                                            "type": "number",
+                                            "exclusiveMinimum": 0
+                                        }
+                                    }
+                                },
+                                {
+                                    "additionalProperties": false,
+                                    "required": [
+                                        "kind",
+                                        "pin",
+                                        "equivalentThreshold",
+                                        "shortedPeakCurrent",
+                                        "shortedResistanceMax",
+                                        "resistanceMin"
+                                    ],
+                                    "properties": {
+                                        "kind": {
+                                            "const": "senseFetResistor"
+                                        },
+                                        "pin": {
+                                            "description": "Peak-current programming pin (IPK). Name of the part pin, as in datasheetInfo.pins[].name.",
+                                            "type": "string",
+                                            "minLength": 1
+                                        },
+                                        "equivalentThreshold": {
+                                            "description": "Printed maximum peak current times the pin resistor, in A x ohm (UCC28910: 532 / 540 / 548).",
+                                            "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance",
+                                            "properties": {
+                                                "minimum": {
+                                                    "exclusiveMinimum": 0
+                                                },
+                                                "nominal": {
+                                                    "exclusiveMinimum": 0
+                                                },
+                                                "maximum": {
+                                                    "exclusiveMinimum": 0
+                                                }
+                                            }
+                                        },
+                                        "shortedPeakCurrent": {
+                                            "description": "Printed maximum peak current with pin shorted to ground, in A (UCC28910: 0.582 / 0.6 / 0.618).",
+                                            "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance",
+                                            "properties": {
+                                                "minimum": {
+                                                    "exclusiveMinimum": 0
+                                                },
+                                                "nominal": {
+                                                    "exclusiveMinimum": 0
+                                                },
+                                                "maximum": {
+                                                    "exclusiveMinimum": 0
+                                                }
+                                            }
+                                        },
+                                        "shortedResistanceMax": {
+                                            "description": "Largest pin resistance taken as a short, in ohm (200).",
+                                            "type": "number",
+                                            "exclusiveMinimum": 0
+                                        },
+                                        "resistanceMin": {
+                                            "description": "Smallest programming resistance allowed, in ohm (900).",
+                                            "type": "number",
+                                            "exclusiveMinimum": 0
+                                        }
+                                    }
+                                }
+                            ]
+                        },
+                        "lineCompensation": {
+                            "description": "Line feed-forward: during the on-time the part sources I(VS pin) / currentRatio out of the current-sense pin, into the circuit's line-compensation resistor.",
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                                "currentRatio"
+                            ],
+                            "properties": {
+                                "currentRatio": {
+                                    "description": "Printed ratio K_LC, A/A (UCC28710: 24 / 25 / 28.6).",
+                                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance",
+                                    "properties": {
+                                        "minimum": {
+                                            "exclusiveMinimum": 0
+                                        },
+                                        "nominal": {
+                                            "exclusiveMinimum": 0
+                                        },
+                                        "maximum": {
+                                            "exclusiveMinimum": 0
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        "cableCompensation": {
+                            "description": "Printed rise of the regulating level with load, full at the constant-current limit. Absent: the part has none. programmable: set by the circuit's resistor R_CBC from pin to ground; the rise at full load is maxPinVoltage x mirrorResistance / (internalResistance + R_CBC), printed as maxVsShift for R_CBC = 0. fixed: one printed rise.",
+                            "type": "object",
+                            "oneOf": [
+                                {
+                                    "additionalProperties": false,
+                                    "required": [
+                                        "kind",
+                                        "pin",
+                                        "maxPinVoltage",
+                                        "maxVsShift",
+                                        "internalResistance",
+                                        "mirrorResistance"
+                                    ],
+                                    "properties": {
+                                        "kind": {
+                                            "const": "programmable"
+                                        },
+                                        "pin": {
+                                            "description": "Cable-compensation pin (CBC). Name of the part pin, as in datasheetInfo.pins[].name.",
+                                            "type": "string",
+                                            "minLength": 1
+                                        },
+                                        "maxPinVoltage": {
+                                            "description": "Printed pin voltage at full load, open pin, V_CBC(max), in V.",
+                                            "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance",
+                                            "properties": {
+                                                "minimum": {
+                                                    "exclusiveMinimum": 0
+                                                },
+                                                "nominal": {
+                                                    "exclusiveMinimum": 0
+                                                },
+                                                "maximum": {
+                                                    "exclusiveMinimum": 0
+                                                }
+                                            }
+                                        },
+                                        "maxVsShift": {
+                                            "description": "Printed change of the regulating level at full load with the pin at 0 V, V_CVS(max), in V.",
+                                            "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance",
+                                            "properties": {
+                                                "minimum": {
+                                                    "exclusiveMinimum": 0
+                                                },
+                                                "nominal": {
+                                                    "exclusiveMinimum": 0
+                                                },
+                                                "maximum": {
+                                                    "exclusiveMinimum": 0
+                                                }
+                                            }
+                                        },
+                                        "internalResistance": {
+                                            "description": "Printed series resistance inside the pin, in ohm (28 kohm).",
+                                            "type": "number",
+                                            "exclusiveMinimum": 0
+                                        },
+                                        "mirrorResistance": {
+                                            "description": "Printed resistance turning the pin current into the rise, V_CVS = I_CBC x 3 kohm, in ohm.",
+                                            "type": "number",
+                                            "exclusiveMinimum": 0
+                                        }
+                                    }
+                                },
+                                {
+                                    "additionalProperties": false,
+                                    "required": [
+                                        "kind",
+                                        "vsShiftAtFullLoad"
+                                    ],
+                                    "properties": {
+                                        "kind": {
+                                            "const": "fixed"
+                                        },
+                                        "vsShiftAtFullLoad": {
+                                            "description": "Printed change of the regulating level at full load, in V (UCC28704: 0.18 / 0.22 / 0.26). May be zero or straddle it on a no-compensation option.",
+                                            "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
+                                        }
+                                    }
+                                }
+                            ]
+                        },
+                        "valley": {
+                            "description": "Auxiliary-winding timing at the voltage-sense pin.",
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                                "zeroCrossingTimeout",
+                                "negativeClampLevel"
+                            ],
+                            "properties": {
+                                "zeroCrossingTimeout": {
+                                    "description": "Printed delay after which the part turns on without having seen a zero crossing, t_ZTO, in s.",
+                                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance",
+                                    "properties": {
+                                        "minimum": {
+                                            "exclusiveMinimum": 0
+                                        },
+                                        "nominal": {
+                                            "exclusiveMinimum": 0
+                                        },
+                                        "maximum": {
+                                            "exclusiveMinimum": 0
+                                        }
+                                    }
+                                },
+                                "negativeClampLevel": {
+                                    "description": "Printed level the pin is clamped to during the on-time, in V, negative: a sheet that prints '250 mV below ground' is stored as -0.25.",
+                                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance",
+                                    "properties": {
+                                        "minimum": {
+                                            "exclusiveMaximum": 0
+                                        },
+                                        "nominal": {
+                                            "exclusiveMaximum": 0
+                                        },
+                                        "maximum": {
+                                            "exclusiveMaximum": 0
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        "leadingEdgeBlanking": {
+                            "description": "Printed time after turn-on during which the current comparator is ignored, in s.",
+                            "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance",
+                            "properties": {
+                                "minimum": {
+                                    "exclusiveMinimum": 0
+                                },
+                                "nominal": {
+                                    "exclusiveMinimum": 0
+                                },
+                                "maximum": {
+                                    "exclusiveMinimum": 0
+                                }
+                            }
+                        },
+                        "startup": {
+                            "description": "Printed start-up behaviour of the control law.",
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                                "limitedCycles"
+                            ],
+                            "properties": {
+                                "limitedCycles": {
+                                    "description": "Number of first switching cycles held at the minimum peak-current threshold (3; UCC28730: 4).",
+                                    "type": "integer",
+                                    "minimum": 1
+                                },
+                                "specialMode": {
+                                    "description": "After limitedCycles, while the sampled VS voltage is below entryVsLevel and until it exceeds exitVsLevel, the peak threshold is limited to peakFraction of its maximum and the demagnetisation duty limit is demagDutyLimit (UCC28740 p.12, UCC28730 p.18). Absent: the sheet describes none.",
+                                    "type": "object",
+                                    "additionalProperties": false,
+                                    "required": [
+                                        "entryVsLevel",
+                                        "exitVsLevel",
+                                        "peakFraction",
+                                        "demagDutyLimit"
+                                    ],
+                                    "properties": {
+                                        "entryVsLevel": {
+                                            "description": "In V (UCC28740: 1.33).",
+                                            "type": "number",
+                                            "exclusiveMinimum": 0
+                                        },
+                                        "exitVsLevel": {
+                                            "description": "In V, above entryVsLevel (checked outside the schema) (UCC28740: 1.38).",
+                                            "type": "number",
+                                            "exclusiveMinimum": 0
+                                        },
+                                        "peakFraction": {
+                                            "description": "Fraction of the maximum peak threshold (UCC28740: 0.63).",
+                                            "type": "number",
+                                            "exclusiveMinimum": 0,
+                                            "maximum": 1
+                                        },
+                                        "demagDutyLimit": {
+                                            "description": "Demagnetisation duty limit in this mode, a fraction (UCC28740: 0.735).",
+                                            "type": "number",
+                                            "exclusiveMinimum": 0,
+                                            "exclusiveMaximum": 1
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "required": [
+                        "controlScheme",
+                        "voltageFeedback",
+                        "constantCurrent",
+                        "currentSense",
+                        "valley",
+                        "leadingEdgeBlanking"
+                    ]
+                },
+                {
                     "description": "Four-switch buck-boost current-mode controller (ABT #3543, Alf approved 2026-12-10; LM5175 SNVSA37A p12-p18, LM5176 SNVSAI1D p13-p19). One PWM comparator runs two modulators on one inductor: in buck mode (V(modeSelection.inputSensePin) > V(modeSelection.outputSensePin)) the buck leg switches under buckModulation while the boost high side is held on; in boost mode the boost leg switches under boostModulation while the buck high side is held on. Comparator law (LM5175 eq.7/9 p18): buck V_COMP = offset + internalGain x V(sense) - V_slope at the current valley; boost V_COMP = offset + internalGain x V(sense) + V_slope at the current peak, V(sense) = V(currentSense.pin, currentSense.returnPin); offset and the COMP gain are electrical.controlInput (offset, gain 1), which such a part must state (root allOf). Any transition mode near V_IN = V_OUT that a sheet does not print is not described here. PART form only: a catalogue part (manufacturerInfo present); the design values (R_T, C_SLOPE, R_SENSE, MODE strap, C_SS, R_SNS, C_DITH, EN divider) come from the circuit and may not appear in this block.",
                     "type": "object",
                     "additionalProperties": false,
@@ -1234,11 +1743,20 @@
             }
         },
         "gateDriveOutput": {
-            "description": "The pin(s) of one gate-drive output (2026-12-03). single: one pin carries both levels (TPS40200 GDRV, LM3478 DR). split: sourcePin carries the HIGH level through pullUpResistance and sinkPin the LOW level through pullDownResistance; each pin is open (high impedance) while the other is active (UCC27531 OUTH / OUTL). Resistances are the driver's output resistances in ohms, as printed (DC values; their test current goes in the provenance verificationMethod). They are required for split (an open pin needs a switch with a finite on-resistance) and optional for single (absent: the output is an ideal level source; no value is substituted).",
+            "description": "The pin(s) of one gate-drive output (2026-12-03). single: one pin carries both levels (TPS40200 GDRV, LM3478 DR). split: sourcePin carries the HIGH level through pullUpResistance and sinkPin the LOW level through pullDownResistance; each pin is open (high impedance) while the other is active (UCC27531 OUTH / OUTL). Resistances are the driver's output resistances in ohms, as printed (DC values; their test current goes in the provenance verificationMethod). They are required for split (an open pin needs a switch with a finite on-resistance) and optional for single (absent: the output is an ideal level source; no value is substituted). single may state pullUpCurrent where the sheet prints a source current instead of a pull-up resistance (2026-12-12).",
             "oneOf": [
                 { "additionalProperties": false, "required": [ "kind", "pin" ],
                   "properties": { "kind": { "const": "single" }, "pin": { "description": "Name of the part pin, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 },
-                                  "pullUpResistance": { "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" }, "pullDownResistance": { "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" } } },
+                                  "pullUpResistance": { "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" }, "pullDownResistance": { "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" },
+                                  "pullUpCurrent": {
+                                      "description": "Printed source current of a driver whose high side is a current source, in A, up to the high level (UCC28710 I_DRS 20 mA min / 25 mA typ). thresholdScaled: the current scales linearly with the peak-current threshold of behavioral.primarySideRegulated, from atMinimumThreshold to atMaximumThreshold (UCC28722 base drive, SLUSBL7B p.5, p.10: 19 mA to 37 mA typ). Not a pull-up resistance and never converted to one.",
+                                      "type": "object",
+                                      "oneOf": [
+                                          {"$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance", "properties": {"minimum": {"exclusiveMinimum": 0}, "nominal": {"exclusiveMinimum": 0}, "maximum": {"exclusiveMinimum": 0}}},
+                                          { "additionalProperties": false, "required": [ "thresholdScaled" ],
+                                            "properties": { "thresholdScaled": { "type": "object", "additionalProperties": false, "required": [ "atMinimumThreshold", "atMaximumThreshold" ],
+                                              "properties": { "atMinimumThreshold": {"$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance", "properties": {"minimum": {"exclusiveMinimum": 0}, "nominal": {"exclusiveMinimum": 0}, "maximum": {"exclusiveMinimum": 0}}}, "atMaximumThreshold": {"$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance", "properties": {"minimum": {"exclusiveMinimum": 0}, "nominal": {"exclusiveMinimum": 0}, "maximum": {"exclusiveMinimum": 0}}} } } } }
+                                      ] } } },
                 { "additionalProperties": false, "required": [ "kind", "sourcePin", "sinkPin", "pullUpResistance", "pullDownResistance" ],
                   "properties": { "kind": { "const": "split" }, "sourcePin": { "description": "Name of the part pin that pulls up (carries the high level), as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 },
                                   "sinkPin": { "description": "Name of the part pin that pulls down (carries the low level), as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 },

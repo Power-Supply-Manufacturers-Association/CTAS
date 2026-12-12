@@ -79,6 +79,7 @@ Separate from the datasheet `electrical` capability sub-objects (which describe 
 - **`pfcAverageCurrentMode`** — `switchingFrequency`* (Hz), `currentSenseGain`* (V/A), `driveHigh`/`driveLow`.
 - **`fourSwitchBuckBoost`** (ABT #3543; LM5175 class) — part form only, see "Four-switch buck-boost controllers" below.
 - **`quasiResonant`** (valley-switching offline flyback: LM5023, NCP1342 class) — `currentSenseGain`* (V/A), `maximumFrequency`* (Hz clamp), `valleyDetectThreshold`* (V, falling crossing on the auxiliary-winding sense triggers turn-on), `blankingTime` (s), `maximumDutyCycle`, `driveHigh`/`driveLow`. No clock, so no `switchingFrequency`.
+- **`primarySideRegulated`** (valley-switching flyback controllers regulated from the auxiliary winding or an FB-pin current: UCC28700 / 704 / 710 / 722 / 730 / 740) — part form only, see "Primary-side-regulated flyback controllers" below.
 
 **Part form vs behavioural form (2026-12-01).** In `peakCurrentMode`, `pfcAverageCurrentMode` and `quasiResonant`,
 `switchingFrequency` and `currentSenseGain` are DESIGN values (the design's R_T and sense resistor), so:
@@ -203,6 +204,40 @@ pin's `function` is a gate-drive role (`gate`, `pwmOutput`, `gateHighSide`, `gat
 - `validate.py` checks that every pin these blocks name is a pin of the part, the `gateOutputs` rule above, ascending
   `modeStrap.levels[]` and `frequencyDither.upperThreshold` > `lowerThreshold`. Example:
   `examples/lm5175-four-switch-buck-boost.json`.
+
+**Primary-side-regulated flyback controllers (Alf approved 2026-12-12; UCC28700 SLUSB41A, UCC28700-Q1 SLUSC61A, UCC28704
+SLUSCA8A, UCC28710 SLUSB86C, UCC28722 SLUSBL7B, UCC28730 SLUSBL5A, UCC28740 SLUSBF3D).**
+- `behavioral.primarySideRegulated` (PART form only: a part-less block is refused). An internal control voltage V_CL sets the
+  frequency and the peak-current threshold. Turn-on at the first valley after 1/f_SW(V_CL) has elapsed, or after the
+  zero-crossing timeout; turn-off when the sensed current reaches the threshold; constant current by holding the
+  demagnetisation duty. Closed, `*` required; dWT = PEAS `dimensionWithTolerance`:
+  - `voltageFeedback`* by `kind`: `kneeSample` `{pin*, regulationLevel* (dWT, V)}` (VS sampled at the end of
+    demagnetisation), or `feedbackCurrent` `{pin*, controlLawGain* (ohm), controlLawOffset* (V), inputResistance (dWT, ohm),
+    inputOffset (dWT, V)}`: V_CL = offset − gain·I(pin) (UCC28740: 5 V − 192 kohm·I_FB, 10 / 14 / 18 kohm + 0.55 V; p.5, p.9).
+  - `controlLaw` `{points*[] {controlVoltage* V, frequency* Hz, peakThreshold* V}, frequencyInterpolation* linear |
+    logarithmic, belowFirstPoint* hold | unmodelled}`: at least two points, strictly ascending (`validate.py`). The points are
+    numbers the sheet prints (figure tick labels, provenance naming figure and page; the electrical-characteristics typical
+    where both exist), never read off a curve. Absent = not printed against a control voltage (UCC28910 / UCC28911, only
+    against normalised power): a simulator refuses. `unmodelled`: UCC28730 below 0.75 V.
+  - `constantCurrent`* `{demagDutyLimit* (dWT, fraction in (0, 1))}`.
+  - `currentSense`* by `kind`: `shunt` `{pin*, internalGain*}`, or `senseFetResistor` `{pin*, equivalentThreshold* (dWT, A·ohm),
+    shortedPeakCurrent* (dWT, A), shortedResistanceMax* (ohm), resistanceMin* (ohm)}` (integrated FET, UCC28910 p.6, p.10).
+  - `lineCompensation` `{currentRatio* (dWT, A/A)}` (K_LC).
+  - `cableCompensation` by `kind`: `programmable` `{pin*, maxPinVoltage* (dWT, V), maxVsShift* (dWT, V), internalResistance*
+    (ohm), mirrorResistance* (ohm)}`, or `fixed` `{vsShiftAtFullLoad* (dWT, V)}`. Absent = the part has none (UCC28740).
+  - `valley`* `{zeroCrossingTimeout* (dWT, s), negativeClampLevel* (dWT, V, NEGATIVE: "250 mV below ground" is −0.25)}`.
+  - `leadingEdgeBlanking`* (dWT, s).
+  - `startup` `{limitedCycles*, specialMode {entryVsLevel* V, exitVsLevel* V, peakFraction*, demagDutyLimit*}}`; exit above
+    entry (`validate.py`).
+- **Not schema fields, but run settings:** the speed (integrator time constant) of the internal voltage regulator and the
+  slope fraction at which the knee sampler holds. No sheet prints them, so they are never stored on a part: the simulation
+  run states them explicitly and a simulator refuses when they are missing. Steady state does not depend on the first.
+- Design values (R_CS, the line-compensation resistor, R_CBC, R_IPK, the VS divider, the optocoupler) come from the circuit.
+- `electrical.gateDrive.outputLevels[].output` of kind `single` may state `pullUpCurrent` (A): the printed source current of a
+  driver whose high side is a current source, a dWT (UCC28710 20 mA min / 25 mA typ) or `{thresholdScaled
+  {atMinimumThreshold*, atMaximumThreshold*}}` (dWT each), linear with the scheme's peak-current threshold (UCC28722 base
+  drive, 15 / 19 / 23 mA to 31 / 37 / 42 mA). It is never converted to a pull-up resistance.
+- Example: `examples/ucc28710-primary-side-regulated-flyback.json`.
 
 **COMP / CTL to the PWM comparator (2026-12-10 ruling, `docs/proposals/comp-to-pwm-gain-and-oscillator-range.md`).**
 - `electrical.controlInput` `{pin*, offset, gain}`, closed, one field for every scheme that compares a control pin with a

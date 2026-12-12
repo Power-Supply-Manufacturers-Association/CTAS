@@ -28,6 +28,9 @@ Four gates:
      inverseROffset / inverseAffineR / polynomialRC; frequencyRange needs at least one bound.
   9. oscillator.frequencyAccuracy (2026-12-12 ruling): closed, frequency and conditions (R_T and / or C_T) both required,
      only for a part programmed by R and / or C.
+ 10. primarySideRegulated (2026-12-12 ruling): every object of the branch closed, its required fields required, the
+     unions pinned by kind, part form only; gateDriveOutput.single.pullUpCurrent in both forms; the pins it names are
+     pins of the part, controlLaw.points strictly ascending, startup.specialMode exit level above entry (psr_problems).
 """
 import glob
 import json
@@ -132,6 +135,26 @@ def pin_problems(c):
             problems.append(f"gateDriver outputLevels entries share an inputPin: {inputs}")
     problems += switch_problems(c)
     problems += fbb_problems(c)
+    problems += psr_problems(c)
+    return problems
+
+
+def psr_problems(c):
+    """primarySideRegulated rules the schema cannot express (2026-12-12). Returns a list of problem strings."""
+    beh = c.get("behavioral", {})
+    if beh.get("controlScheme") != "primarySideRegulated":
+        return []
+    names = {p.get("name") for p in c.get("manufacturerInfo", {}).get("datasheetInfo", {}).get("pins", [])}
+    problems = []
+    for blk in ("voltageFeedback", "cableCompensation"):   # currentSense.pin is checked for every scheme
+        if "pin" in beh.get(blk, {}) and beh[blk]["pin"] not in names:
+            problems.append(f"behavioral.{blk}.pin = {beh[blk]['pin']!r} is not in datasheetInfo.pins[].name")
+    vs = [p["controlVoltage"] for p in beh.get("controlLaw", {}).get("points", [])]
+    if any(b <= a for a, b in zip(vs, vs[1:])):
+        problems.append(f"behavioral.controlLaw.points controlVoltage not strictly ascending: {vs}")
+    sm = beh.get("startup", {}).get("specialMode")
+    if sm and not sm["exitVsLevel"] > sm["entryVsLevel"]:
+        problems.append(f"behavioral.startup.specialMode: exitVsLevel {sm['exitVsLevel']} <= entryVsLevel {sm['entryVsLevel']}")
     return problems
 
 
@@ -849,6 +872,100 @@ def main():
         ("frequencyRange", False, {"maximum": 0}),
         ("frequencyRange", False, {"maximum": 1e6, "minimumNotPrinted": True}),
     ]
+    # 2026-12-12 (Alf): primarySideRegulated + gateDriveOutput.single.pullUpCurrent. Test inputs, not part data.
+    def edit(doc, path, **kw):
+        """Deep copy of doc with the object at path (list of keys) updated by kw; a value of None drops the key."""
+        doc = json.loads(json.dumps(doc))
+        at = doc
+        for k in path:
+            at = at[k]
+        for k, val in kw.items():
+            at.pop(k, None) if val is None else at.__setitem__(k, val)
+        return doc
+    knee = {"kind": "kneeSample", "pin": "VS", "regulationLevel": {"nominal": 4}}
+    fbi = {"kind": "feedbackCurrent", "pin": "FB", "controlLawGain": 2e5, "controlLawOffset": 5,
+           "inputResistance": {"nominal": 1e4}, "inputOffset": {"nominal": 0.5}}
+    sfet = {"kind": "senseFetResistor", "pin": "IPK", "equivalentThreshold": {"nominal": 500}, "shortedPeakCurrent": {"nominal": 0.5},
+            "shortedResistanceMax": 200, "resistanceMin": 900}
+    psr = {"controlScheme": "primarySideRegulated", "voltageFeedback": knee,
+           "controlLaw": {"frequencyInterpolation": "linear", "belowFirstPoint": "hold", "points": [
+               {"controlVoltage": 1, "frequency": 1e3, "peakThreshold": 0.2}, {"controlVoltage": 5, "frequency": 1e5, "peakThreshold": 0.8}]},
+           "constantCurrent": {"demagDutyLimit": {"nominal": 0.4}},
+           "currentSense": {"kind": "shunt", "pin": "CS", "internalGain": 1},
+           "lineCompensation": {"currentRatio": {"nominal": 25}},
+           "cableCompensation": {"kind": "programmable", "pin": "CBC", "maxPinVoltage": {"nominal": 3}, "maxVsShift": {"nominal": 0.3},
+                                 "internalResistance": 28e3, "mirrorResistance": 3e3},
+           "valley": {"zeroCrossingTimeout": {"nominal": 2e-6}, "negativeClampLevel": {"nominal": -0.25}},
+           "leadingEdgeBlanking": {"nominal": 2e-7},
+           "startup": {"limitedCycles": 3, "specialMode": {"entryVsLevel": 1.3, "exitVsLevel": 1.4, "peakFraction": 0.6, "demagDutyLimit": 0.7}}}
+    psr_fb = edit(psr, [], voltageFeedback=fbi, cableCompensation={"kind": "fixed", "vsShiftAtFullLoad": {"nominal": 0.2}})
+    psr_fet = edit(psr, [], currentSense=sfet, controlLaw=None)
+    psr_min = edit(psr, [], controlLaw=None, lineCompensation=None, cableCompensation=None, startup=None)
+    cases += [("behavioral", True, d) for d in (psr, psr_fb, psr_fet, psr_min, edit(psr_fb, ["voltageFeedback"], inputResistance=None, inputOffset=None),
+                                                edit(psr, ["startup"], specialMode=None), edit(psr, ["controlLaw"], frequencyInterpolation="logarithmic", belowFirstPoint="unmodelled"))]
+    cases += [("@root", True, {**part, "behavioral": psr}), ("@root", False, {"behavioral": psr})]     # part form only
+    every = {(): ("controlScheme", "voltageFeedback", "constantCurrent", "currentSense", "valley", "leadingEdgeBlanking"),
+             ("controlLaw",): ("points", "frequencyInterpolation", "belowFirstPoint"),
+             ("controlLaw", "points", 0): ("controlVoltage", "frequency", "peakThreshold"),
+             ("constantCurrent",): ("demagDutyLimit",), ("lineCompensation",): ("currentRatio",),
+             ("valley",): ("zeroCrossingTimeout", "negativeClampLevel"), ("startup",): ("limitedCycles",),
+             ("startup", "specialMode"): ("entryVsLevel", "exitVsLevel", "peakFraction", "demagDutyLimit")}
+    unions = [(psr, "voltageFeedback", ("kind", "pin", "regulationLevel")),
+              (psr_fb, "voltageFeedback", ("kind", "pin", "controlLawGain", "controlLawOffset")),
+              (psr, "currentSense", ("kind", "pin", "internalGain")),
+              (psr_fet, "currentSense", ("kind", "pin", "equivalentThreshold", "shortedPeakCurrent", "shortedResistanceMax", "resistanceMin")),
+              (psr, "cableCompensation", ("kind", "pin", "maxPinVoltage", "maxVsShift", "internalResistance", "mirrorResistance")),
+              (psr_fb, "cableCompensation", ("kind", "vsShiftAtFullLoad"))]
+    for path, required in every.items():                                                                # missing field, extra key
+        cases += [("behavioral", False, edit(psr, path, **{k: None})) for k in required] + [("behavioral", False, edit(psr, path, extra=1))]
+    for doc, key, required in unions:                                                                   # ... and wrong kind, empty pin
+        cases += [("behavioral", False, edit(doc, [key], **{k: None})) for k in required]
+        cases += [("behavioral", False, edit(doc, [key], extra=1)), ("behavioral", False, edit(doc, [key], kind="other"))]
+        if "pin" in required:
+            cases.append(("behavioral", False, edit(doc, [key], pin="")))
+    bad = {"negative": {"nominal": -1}, "zero": {"maximum": 0}, "low": {"minimum": 0, "nominal": 1e-9}}
+    for doc, path, key in ((psr, ["voltageFeedback"], "regulationLevel"), (psr_fb, ["voltageFeedback"], "inputResistance"),
+                           (psr_fb, ["voltageFeedback"], "inputOffset"), (psr, ["constantCurrent"], "demagDutyLimit"),
+                           (psr_fet, ["currentSense"], "equivalentThreshold"), (psr_fet, ["currentSense"], "shortedPeakCurrent"),
+                           (psr, ["lineCompensation"], "currentRatio"), (psr, ["cableCompensation"], "maxPinVoltage"),
+                           (psr, ["cableCompensation"], "maxVsShift"), (psr, ["valley"], "zeroCrossingTimeout"), (psr, [], "leadingEdgeBlanking")):
+        cases += [("behavioral", False, edit(doc, path, **{key: b})) for b in bad.values()] + [("behavioral", False, edit(doc, path, **{key: 1}))]
+    for doc, path, key in ((psr_fb, ["voltageFeedback"], "controlLawGain"), (psr_fb, ["voltageFeedback"], "controlLawOffset"),
+                           (psr, ["controlLaw", "points", 0], "frequency"), (psr, ["controlLaw", "points", 0], "peakThreshold"),
+                           (psr, ["currentSense"], "internalGain"), (psr_fet, ["currentSense"], "shortedResistanceMax"),
+                           (psr_fet, ["currentSense"], "resistanceMin"), (psr, ["cableCompensation"], "internalResistance"),
+                           (psr, ["cableCompensation"], "mirrorResistance"), (psr, ["startup"], "limitedCycles"),
+                           (psr, ["startup", "specialMode"], "entryVsLevel"), (psr, ["startup", "specialMode"], "exitVsLevel"),
+                           (psr, ["startup", "specialMode"], "peakFraction"), (psr, ["startup", "specialMode"], "demagDutyLimit")):
+        cases += [("behavioral", False, edit(doc, path, **{key: 0})), ("behavioral", False, edit(doc, path, **{key: "1"}))]
+    cases += [("behavioral", False, d) for d in (
+        edit(psr, ["controlLaw"], points=[]), edit(psr, ["controlLaw"], points=psr["controlLaw"]["points"][:1]),
+        edit(psr, ["controlLaw"], points={}), edit(psr, ["controlLaw"], frequencyInterpolation="cubic"), edit(psr, ["controlLaw"], belowFirstPoint="zero"),
+        edit(psr, ["controlLaw", "points", 0], controlVoltage=-1), edit(psr, ["controlLaw", "points", 0], controlVoltage="1"),
+        edit(psr, ["constantCurrent"], demagDutyLimit={"nominal": 1}), edit(psr, ["constantCurrent"], demagDutyLimit={"minimum": 0.4, "maximum": 1}),
+        edit(psr, ["constantCurrent"], demagDutyLimit={"minimum": 1}),
+        edit(psr, ["valley"], negativeClampLevel={"nominal": 0.25}), edit(psr, ["valley"], negativeClampLevel={"minimum": 0}),
+        edit(psr, ["valley"], negativeClampLevel={"minimum": -0.3, "maximum": 0}), edit(psr, ["valley"], negativeClampLevel=-0.25),
+        edit(psr_fb, ["cableCompensation"], vsShiftAtFullLoad=0.2),
+        edit(psr, ["startup"], limitedCycles=2.5), edit(psr, ["startup", "specialMode"], peakFraction=1.1), edit(psr, ["startup", "specialMode"], demagDutyLimit=1),
+        edit(psr, [], switchingFrequency=1e5), edit(psr, [], currentSenseGain=1), edit(psr, [], driveHigh=12), edit(psr, [], controlScheme="quasiResonant"),
+        *(edit(psr, [], **{k: 1}) for k in ("voltageFeedback", "controlLaw", "constantCurrent", "currentSense", "lineCompensation", "cableCompensation", "valley", "startup")),
+        edit(psr, ["startup"], specialMode=1), edit(psr, ["controlLaw"], points=[1, 2]))]
+    for doc, path in ((psr, "voltageFeedback"), (psr_fb, "voltageFeedback"), (psr, "currentSense"), (psr_fet, "currentSense"), (psr, "cableCompensation")):
+        cases.append(("behavioral", False, edit(doc, [path], pin=1)))
+    sc = {"atMinimumThreshold": {"nominal": 0.02}, "atMaximumThreshold": {"nominal": 0.04}}
+    one = {"kind": "single", "pin": "DRV"}
+    cases += [("gateDriveOutput", ok, {**one, "pullUpCurrent": v}) for ok, v in (
+        (True, {"minimum": 0.02, "nominal": 0.025}), (True, {"thresholdScaled": sc}), (False, 0.025), (False, {}), (False, {"nominal": -0.02}),
+        (False, {"minimum": 0}), (False, {"maximum": 0}), (False, {"thresholdScaled": sc, "nominal": 0.02}), (False, {"thresholdScaled": 1}),
+        (False, {"thresholdScaled": {**sc, "extra": 1}}), (False, {"thresholdScaled": {**sc, "atMinimumThreshold": {"nominal": 0}}}),
+        (False, {"thresholdScaled": {**sc, "atMinimumThreshold": {"minimum": 0}}}), (False, {"thresholdScaled": {**sc, "atMinimumThreshold": {"maximum": 0}}}),
+        (False, {"thresholdScaled": {**sc, "atMaximumThreshold": {"nominal": 0}}}), (False, {"thresholdScaled": {**sc, "atMaximumThreshold": {"minimum": 0}}}),
+        (False, {"thresholdScaled": {**sc, "atMaximumThreshold": {"maximum": 0}}}), (False, {"thresholdScaled": {**sc, "atMinimumThreshold": 0.02}}), (False, {"thresholdScaled": {**sc, "atMaximumThreshold": 0.02}}),
+        (False, {"thresholdScaled": {"atMinimumThreshold": {"nominal": 0.02}}}),
+        (False, {"thresholdScaled": {"atMaximumThreshold": {"nominal": 0.02}}}))]
+    cases += [("gateDriveOutput", False, {"kind": "split", "sourcePin": "OUTH", "sinkPin": "OUTL", "pullUpResistance": {"nominal": 1},   # single only
+                                          "pullDownResistance": {"nominal": 1}, "pullUpCurrent": {"nominal": 0.02}})]
     for name, ok, inst in cases:
         ref = "https://psma.com/ctas/controller.json" if name == "@root" else C + name
         v = Draft202012Validator({"$ref": ref}, registry=registry)
@@ -959,6 +1076,17 @@ def main():
         (True,  mk(cpins, {"controlInput": {"pin": "COMP"}})),
         (False, mk(pins, {"controlInput": {"pin": "COMP"}})),                                       # COMP not listed
         (False, mk(cpins, {"controlInput": {"pin": "CTL"}})),
+    ]
+    # 2026-12-12 primarySideRegulated: pins, ascending control law, start-up window
+    ppins = [{"pin": str(i + 1), "name": n, "function": f} for i, (n, f) in enumerate([("VS", "vSense"), ("CS", "currentSense"), ("CBC", "other")])]
+    def mkp(beh, p=ppins):
+        return {**mk(p, {}), "behavioral": beh}
+    pin_cases += [
+        (True,  mkp(psr)),
+        (False, mkp(psr, ppins[1:])), (False, mkp(psr, [ppins[0], ppins[2]])), (False, mkp(psr, ppins[:2])),      # VS / CS / CBC not listed
+        (False, mkp(edit(psr, ["controlLaw"], points=psr["controlLaw"]["points"][::-1]))),                        # descending
+        (False, mkp(edit(psr, ["controlLaw", "points", 1], controlVoltage=1))),                                   # repeated
+        (False, mkp(edit(psr, ["startup", "specialMode"], exitVsLevel=1.3))),
     ]
     for ok, c in pin_cases:
         got = not pin_problems(c)

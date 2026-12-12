@@ -55,6 +55,7 @@ schemas/
   outputs.json             per-operating-point results (bias loss, junction temperature, selection margins)
 examples/
   ucc256301-llc-resonant.json       hybrid-hysteretic LLC controller, both tiers
+  ucc28710-primary-side-regulated-flyback.json primary-side-regulated valley-switching flyback controller (behavioral.primarySideRegulated)
   ucc21520-isolated-gate-driver.json reinforced dual gate driver (isolation + dual UVLO)
   tlv75733p-ldo.json                 1 A fixed-output LDO (the linearRegulator capability sub-object)
   tps60403-q1-charge-pump-inverter.json 60 mA unregulated inverting charge pump (the chargePump capability sub-object)
