@@ -811,14 +811,15 @@ TEST_CASE("error amplifier outputLevels: LM3478's gm source stops driving COMP o
         CHECK(e0.reason() == CtasConversionReason::MissingSimulationSetting);
         CHECK(e0.missing() == std::vector<std::string>{"context.solverVoltageTolerance"});
     }
-    // A voltage amplifier (TPS40200 + TEST INPUT levels 0.5 / 3 V from GND): the pole state's target is clamped.
+    // A voltage amplifier (TPS40200 + TEST INPUT levels 0.5 / 3 V from GND): the pole state itself is limited, the outward
+    // current to (level - V) / w with w the 1 uV solver tolerance (ABT #3560).
     json t = tps40200_levels();
     electrical(t)["errorAmplifier"]["outputLevels"] = {{"high", {{"referencePin", "GND"}, {"level", {{"nominal", 3.0}}}}},
                                                       {"low", {{"referencePin", "GND"}, {"level", {{"nominal", 0.5}}}}}};
     net = emit(CTAS::ctas_to_cias(t, ds_fid(), "U1", with_amp(rc(68.1e3, 470e-12))));
     INFO(net);
-    CHECK_THAT(net, ContainsSubstring("I=max((V(eaLowRef,ampRef)+(0.5)),min((V(eaHighRef,ampRef)+(3)),(10000)*((0.696)-"
-                                      "V(fb,ampRef))))-V(eaA,ampRef)"));
+    CHECK_THAT(net, ContainsSubstring("I=max(((V(eaLowRef,ampRef)+(0.5))-V(eaA,ampRef))/(1e-06),min(((V(eaHighRef,ampRef)+(3))-"
+                                      "V(eaA,ampRef))/(1e-06),(10000)*((0.696)-V(fb,ampRef))-V(eaA,ampRef)))"));
     // Typed refusals.
     json x = lm3478_row_amp_levels();
     electrical(x)["errorAmplifier"]["outputLevels"]["high"]["referencePin"] = "VREF";
@@ -913,6 +914,21 @@ TEST_CASE("bias regulator levels: only printed bounds are returned; a pin pins[]
     e = typed_error([&] { CTAS::bias_regulator_levels(x); });
     CHECK(e.reason() == CtasConversionReason::MissingDatasheetField);
     CHECK(e.missing() == std::vector<std::string>{bp + "inputPin"});
+}
+
+TEST_CASE("error amplifier outputLevels: a voltage amplifier's levels take their width from the solver's tolerance; without "
+          "one it is MissingSimulationSetting",
+          "[ctas][erroramp][eaclamp][abt3560]") {
+    json t = tps40200_levels();   // + a TEST INPUT level; voltageModePWM has no comparator asking for the tolerance first
+    electrical(t)["errorAmplifier"]["outputLevels"] = {{"high", {{"referencePin", "GND"}, {"level", {{"nominal", 3.0}}}}}};
+    CTAS::CtasContext c = with_amp(rc(68.1e3, 470e-12));
+    c.solverVoltageTolerance.reset();
+    const auto e = typed_error([&] { CTAS::ctas_to_cias(t, ds_fid(), "U1", c); });
+    CHECK(e.reason() == CtasConversionReason::MissingSimulationSetting);
+    CHECK(e.missing() == std::vector<std::string>{"context.solverVoltageTolerance"});
+    // Without printed levels the voltage amplifier needs none.
+    electrical(t)["errorAmplifier"].erase("outputLevels");
+    CHECK_NOTHROW(CTAS::ctas_to_cias(t, ds_fid(), "U1", c));
 }
 
 // ── gate drive output levels (CTAS 404684e; array form CTAS fd30421) ───────────────────────────────────────────

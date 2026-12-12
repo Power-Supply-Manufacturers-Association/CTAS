@@ -1875,12 +1875,25 @@ void add_error_amplifier(json& leaf, const ErrorAmplifierModel& m, const CtasCon
         leaf["connections"].push_back(cn("fb", {P("fb"), C("EaGm", "fb")}));
     } else {
         const double tau = 1.0 / (2.0 * M_PI * m.dominantPole);
-        // The pole state relaxes toward the clamped target: it saturates at a printed level and leaves it as soon as
-        // A0 e returns inside the window (no wind-up).
-        std::string target = "(" + num(m.openLoopGain) + ")*" + err;
-        if (m.outputHigh) target = "min(" + hi + "," + target + ")";
-        if (m.outputLow) target = "max(" + lo + "," + target + ")";
-        leaf["components"].push_back(comp("EaIn", controlled_i_atom("ref", "a", target + "-v(a,ref)")));
+        // The current into the pole, A0 e - V(a): between the printed levels it drives the state in full, so V(a) moves
+        // at 2 pi GBW e whatever the size of the error.
+        std::string i = "(" + num(m.openLoopGain) + ")*" + err + "-v(a,ref)";
+        // A printed level limits the STATE (ABT #3560), with w = solverVoltageTolerance: the current into the node never
+        // exceeds (level - V(a)) / w outward (the node's 1 A per V normalisation over w). At the level the outward
+        // current is zero, past it the state is driven back, and the inward current is not limited, so the state
+        // leaves the level as soon as the error reverses. Limiting only the target A0 e (the same expression without
+        // the 1 / w) leaves the state creeping at the open-loop pole's rate.
+        // Unlike the gm branch, the slope at the level is 1 / w whatever the drive: A0 e is not bounded by a printed
+        // current (7,000 A in this normalisation for TPS40200 at V_fb = 0), and a fall over w of such a drive is too
+        // steep to hold at ngspice's default current tolerance (the run stalls there). tau w (0.5 ns) is then the time
+        // constant at the level: hold it with a damped integration method (Gear, as Kirchhoff's decks state);
+        // trapezoidal integration rings on it.
+        if (m.outputHigh || m.outputLow) {
+            const std::string w = "(" + num(solver_voltage_tolerance(context)) + ")";
+            if (m.outputHigh) i = "min((" + hi + "-v(a,ref))/" + w + "," + i + ")";
+            if (m.outputLow) i = "max((" + lo + "-v(a,ref))/" + w + "," + i + ")";
+        }
+        leaf["components"].push_back(comp("EaIn", controlled_i_atom("ref", "a", i)));
         // The dominant pole as a linear capacitor on the state node, the form amplifier macromodels use (there the
         // compensation capacitor driven by the input transconductance). With the node's 1 A per V normalisation its
         // value is tau (530 uF for TPS40200): a scaled number, not a part.

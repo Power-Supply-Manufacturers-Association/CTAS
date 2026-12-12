@@ -92,9 +92,9 @@
 //                      driving the design's own COMP network.
 // The non-inverting input is electrical.referenceVoltage (resolved). The printed COMP levels
 // (errorAmplifier.outputLevels {high?, low?}, CTAS 3abdfaa), each v(referencePin) + level read on the leaf ports
-// eaHighRef / eaLowRef, limit the output: the voltage type limits its pole STATE (target = clamp(A0 e) so the state
-// saturates and recovers without wind-up), the transconductance type stops driving COMP outward at a level (it
-// still drives back toward the window). A side the record does not print is not limited; a caller that closes a
+// eaHighRef / eaLowRef, limit the output: the voltage type limits its pole STATE (the current into it goes to zero at
+// a level, so the state stops there and leaves at 2 pi GBW e once the error reverses; ABT #3560), the
+// transconductance type stops driving COMP outward at a level (it still drives back toward the window). A side the record does not print is not limited; a caller that closes a
 // switching loop through an amplifier missing a side must refuse (Kirchhoff does). See error_amplifier().
 //
 // Gate drive output levels (CTAS 404684e, electrical.gateDrive.outputLevels): a catalogue part that states them
@@ -187,7 +187,8 @@ struct CtasContext {
     // that writes the deck. It is the width of the transitions that would otherwise be discontinuous: the current-
     // sense reset comparator (peakCurrentMode / quasiResonant) goes from 0 to 1 over this width of its input,
     // centred on the trip point, and a transconductance amplifier's outward current falls to zero over this width
-    // of V(COMP) below (above) a printed output level. A narrower transition is below what the solver resolves; the
+    // of V(COMP) below (above) a printed output level; a voltage amplifier's pole state is held at a printed level with
+    // the slope 1 A per V over this width. A narrower transition is below what the solver resolves; the
     // step it replaced left ngspice no step size to land on (ABT #2730). Required by those lowerings:
     // MissingSimulationSetting when absent, InvalidSimulationSetting when <= 0.
     std::optional<double> solverVoltageTolerance;
