@@ -941,3 +941,60 @@ TEST_CASE("gate drive outputLevels: drive rails next to it are DesignValueOnPart
     // No outputLevels: the behavioural rails are still required (the record as catalogued).
     CHECK_FALSE(CTAS::gate_drive_levels(fixture("tps40200.json")));
 }
+
+// ── synchronised clock (ABT #3049): CtasContext::synchronizedFrequency / clockPhaseDelay ──────────────────────────
+
+TEST_CASE("sync input: synchronizedFrequency is the programmed oscillator's clock in place of R_T",
+          "[ctas][abt3049][sync]") {
+    const json d = lm3478_part_form();
+    auto ctx = circuit(40e3, 0.05);                  // R_T alone: 300 kHz
+    ctx.synchronizedFrequency = 230e3;
+    CHECK(*CTAS::oscillator_frequency(d, ctx) == 230e3);
+    CHECK(*CTAS::lowered_switching_frequency(d, ctx) == 230e3);
+    ctx.timingResistance.reset();                    // the pin carries the sync signal, no R_T
+    CHECK(*CTAS::oscillator_frequency(d, ctx) == 230e3);
+    CHECK_THAT(emit(CTAS::ctas_to_cias(d, ds_fid(), "U1", ctx)), ContainsSubstring(" 4.347826087e-06)"));
+    for (const double bad : {0.0, -1.0}) {
+        ctx.synchronizedFrequency = bad;
+        const auto e = typed_error([&] { CTAS::oscillator_frequency(d, ctx); });
+        CHECK(e.reason() == CtasConversionReason::InvalidCircuitValue);
+        CHECK(e.missing() == std::vector<std::string>{"context.synchronizedFrequency"});
+    }
+    json fixed = d;
+    fixed["controller"]["manufacturerInfo"]["datasheetInfo"]["electrical"]["oscillator"] =
+        {{"programming", "fixed"}, {"fixedFrequency", {{"nominal", 100e3}}}};
+    ctx.synchronizedFrequency = 230e3;
+    CHECK(typed_error([&] { CTAS::oscillator_frequency(fixed, ctx); }).reason() == CtasConversionReason::Unsupported);
+}
+
+TEST_CASE("clockPhaseDelay starts every clock source of the leaf that much later; unset and 0 change nothing",
+          "[ctas][abt3049][sync]") {
+    json d = lm3478_part_form();
+    d["controller"]["behavioral"]["slopeCompensation"] = 1e5;
+    d["controller"]["behavioral"]["maximumDutyCycle"] = 0.9;
+    auto ctx = circuit(40e3, 0.05);                  // 300 kHz, period 3.333 us
+    const json plain = CTAS::ctas_to_cias(d, ds_fid(), "U1", ctx);
+    ctx.clockPhaseDelay = 0.0;
+    CHECK(CTAS::ctas_to_cias(d, ds_fid(), "U1", ctx).dump() == plain.dump());
+    CHECK(plain.dump().find("phase") == std::string::npos);
+    ctx.clockPhaseDelay = 90.0;                      // a quarter period: 833.3 ns
+    const std::string net = emit(CTAS::ctas_to_cias(d, ds_fid(), "U1", ctx));
+    CHECK_THAT(net, ContainsSubstring("VClk clk 0 PULSE(0 1 8.333333333e-07 "));
+    size_t pulses = 0, delayed = 0;
+    for (size_t p = net.find("PULSE("); p != std::string::npos; p = net.find("PULSE(", p + 1)) {
+        ++pulses;
+        if (net.find(" 8.333333333e-07 ", p) < net.find(')', p)) ++delayed;
+    }
+    CHECK(pulses == 3);                              // clock, slope ramp, duty ramp
+    CHECK(delayed == 3);
+    for (const double bad : {-1.0, 360.0}) {
+        ctx.clockPhaseDelay = bad;
+        const auto e = typed_error([&] { CTAS::ctas_to_cias(d, ds_fid(), "U1", ctx); });
+        CHECK(e.reason() == CtasConversionReason::InvalidCircuitValue);
+        CHECK(e.missing() == std::vector<std::string>{"context.clockPhaseDelay"});
+    }
+    auto qr = circuit(40e3, 0.05);                   // valley-switched: no clock to delay
+    qr.clockPhaseDelay = 90.0;
+    CHECK(typed_error([&] { CTAS::ctas_to_cias(lm3478_part_form("quasiResonant"), ds_fid(), "U1", qr); }).reason() ==
+          CtasConversionReason::Unsupported);
+}

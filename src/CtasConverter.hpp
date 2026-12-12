@@ -166,6 +166,13 @@ private:
 struct CtasContext {
     std::optional<double> timingResistance;   // R_T at electrical.oscillator.programmingPin, ohm
     std::optional<double> timingCapacitance;  // C_T at electrical.oscillator.programmingPin, farad
+    // Hz, > 0: the clock the circuit drives the part's oscillator programming pin with (another controller's sync
+    // output, ABT #3049). When set, a resistor- / capacitor-programmed oscillator runs at it and R_T / C_T are not read.
+    std::optional<double> synchronizedFrequency;
+    // Degrees, [0, 360): how much later than t = 0 the lowered leaf's clock starts its first cycle, i.e. its delay
+    // behind a leaf at the same frequency with no delay (a synchronised controller behind its master). Unset: the leaf
+    // is exactly the undelayed one. Unsupported for a leaf without a fixed-frequency clock (or with an active dither).
+    std::optional<double> clockPhaseDelay;
     // R_shunt, ohm: the shunt that behavioral.currentSense.pin senses (part form, CTAS c633e52) — the resistor
     // carrying the switch current to the controller's ground, found in the circuit by the caller.
     std::optional<double> currentSenseResistance;
@@ -355,6 +362,8 @@ nlohmann::json ctas_to_cias(const nlohmann::json& peas,
 // The part's oscillator frequency in Hz from electrical.oscillator: fixedFrequency (resolved), or
 // frequencyCurve read at the context's R_T / C_T (log-log interpolation between the two
 // bracketing points). nullopt when the record has no oscillator or programming is 'variable'.
+// context.synchronizedFrequency, when set, is the frequency of a programmed oscillator (InvalidCircuitValue unless
+// > 0); a 'fixed' or 'variable' oscillator has no programming pin to be synchronised through: Unsupported.
 // Throws CtasConversionError (MissingDatasheetField / InvalidDatasheetValue / MissingCircuitValue /
 // OutOfCurveRange).
 std::optional<double> oscillator_frequency(const nlohmann::json& peas, const CtasContext& context);

@@ -1298,6 +1298,14 @@ std::optional<double> oscillator_frequency(const json& peas, const CtasContext& 
         fail(CtasConversionReason::MissingDatasheetField, {path + ".programming"},
              "electrical.oscillator has no programming");
     const std::string prog = osc.at("programming").get<std::string>();
+    if (ctx.synchronizedFrequency) {
+        if (!(*ctx.synchronizedFrequency > 0.0) || !std::isfinite(*ctx.synchronizedFrequency))
+            fail(CtasConversionReason::InvalidCircuitValue, {"context.synchronizedFrequency"},
+                 "the clock that drives the part must be > 0 Hz, is " + num(*ctx.synchronizedFrequency));
+        if (prog == "fixed" || prog == "variable")
+            fail(CtasConversionReason::Unsupported, {path + ".programming", "context.synchronizedFrequency"},
+                 "a '" + prog + "' oscillator has no programming pin to be synchronised through");
+    }
     if (prog == "variable") return std::nullopt;
     if (prog == "fixed") {
         if (!osc.contains("fixedFrequency"))
@@ -1308,6 +1316,7 @@ std::optional<double> oscillator_frequency(const json& peas, const CtasContext& 
     if (prog != "resistor" && prog != "capacitor" && prog != "resistorCapacitor")
         fail(CtasConversionReason::Unsupported, {path + ".programming"},
              "unknown oscillator programming '" + prog + "'");
+    if (ctx.synchronizedFrequency) return *ctx.synchronizedFrequency;
     const bool hasCurve = osc.contains("frequencyCurve"), hasEq = osc.contains("frequencyEquation");
     if (!hasCurve && !hasEq)
         fail(CtasConversionReason::MissingDatasheetField, {path + ".frequencyCurve", path + ".frequencyEquation"},
@@ -3350,8 +3359,39 @@ json lower_converter_ic(const json& peas, const json& ctrl, const json& b, const
 
 static json lower_scheme(const json& peas, const std::string& name, const CtasContext& context, bool logicDrive);
 
+static json lower_leaf(const json& peas, const std::string& name, const CtasContext& context);
+
+// The leaf with its clock started context.clockPhaseDelay later. Every oscillator atom of a clocked leaf (clock, ramps)
+// is in phase with the part's clock, so all take the same delay; a CIAS fixed-frequency oscillator's `phase` is the
+// time delay phase / (2 pi f) of its first cycle. A VCO (the dithered four-switch clock, frequencyControl) is not a
+// fixed clock: refused.
+static void delay_clock(json& leaf, double degrees) {
+    if (!(degrees >= 0.0 && degrees < 360.0))
+        fail(CtasConversionReason::InvalidCircuitValue, {"context.clockPhaseDelay"},
+             "the clock's phase delay must lie in [0, 360) degrees, is " + num(degrees));
+    bool clocked = false;
+    for (auto& c : leaf.at("components")) {
+        json& d = c.at("data");
+        if (!d.contains("timeBase") || !d.at("timeBase").contains("oscillator")) continue;
+        json& o = d.at("timeBase").at("oscillator").at("behavioral");
+        if (o.contains("frequencyControl"))
+            fail(CtasConversionReason::Unsupported, {"context.clockPhaseDelay"},
+                 "a leaf whose clock frequency is controlled cannot be delayed by a fixed phase");
+        clocked = true;
+        if (degrees > 0.0) o["phase"] = degrees * std::acos(-1.0) / 180.0;
+    }
+    if (!clocked)
+        fail(CtasConversionReason::Unsupported, {"context.clockPhaseDelay"}, "the lowered leaf has no clock to delay");
+}
+
 json ctas_to_cias(const json& peas, const PEAS::Fidelity& /*fidelity*/, const std::string& name,
                   const CtasContext& context) {
+    json leaf = lower_leaf(peas, name, context);
+    if (context.clockPhaseDelay) delay_clock(leaf, *context.clockPhaseDelay);
+    return leaf;
+}
+
+static json lower_leaf(const json& peas, const std::string& name, const CtasContext& context) {
     const json& c0 = controller_of(peas);
     // The four-switch buck-boost drives four gate outputs and models its own amplifier reference (soft start): one
     // lowering builds the whole leaf (before the single-output gate-drive path, which refuses four entries).
