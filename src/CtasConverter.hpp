@@ -139,13 +139,17 @@ enum class CtasConversionReason {
     UnmodelledOperatingRegion, // the operating point lies where the part runs a mode its sheet does not print (the
                                // four-switch buck-boost's transition region near V_IN = V_OUT); missing() names the
                                // values that put it there
-    VendorModelValueNotStored  // the lowering needs a quantity the datasheet does not print (switch off-state
+    VendorModelValueNotStored, // the lowering needs a quantity the datasheet does not print (switch off-state
                                // resistance, bootstrap recharge, VCC regulator, internal compensation / ripple, ...).
                                // Alf 2026-12-10: such values come from the vendor's own simulation model, and none is
                                // stored for this part (the PEAS provenance kind manufacturerSimulationModel has not
                                // landed, or the vendor model is encrypted and awaits black-box characterisation). The
                                // caller may stage readable model values in CtasContext::vendorModelValues. missing()
                                // names each quantity as '<record path>#<quantity>'.
+    NoFrequencySolution,       // a printed oscillator equation that must be solved for f (polynomialRC) has no f > 0 at
+                               // the circuit's R_T / C_T. (Solutions that all lie outside validRange: OutOfCurveRange.)
+    AmbiguousFrequencySolution // several f inside validRange solve that equation: the sheet does not say which one
+                               // the part runs at
 };
 
 class CtasConversionError : public std::runtime_error {
@@ -370,7 +374,10 @@ std::optional<double> oscillator_frequency(const nlohmann::json& peas, const Cta
 
 // Oscillator frequency forms: frequencyCurve (log-log, OutOfCurveRange outside the curve) and frequencyEquation
 // (CTAS c9bf2fb: inverseRC f = 1/(k R C), inverseR f = k/R, inverseC f = k/C, powerR f = k R^-n, evaluated at the
-// context's R_T / C_T; OutOfCurveRange when the result leaves validRange). A record stating both reads the curve
+// context's R_T / C_T; OutOfCurveRange when the result leaves validRange). polynomialRC prints R_T as a function of f
+// and C_T, 1/R = kFC f C + kF2 f^2 + kF f + k0 + kC C + kC2 C^2, and is solved for f > 0: NoFrequencySolution when no f
+// solves it, OutOfCurveRange when none of the solutions lies in validRange, AmbiguousFrequencySolution when several do,
+// InvalidDatasheetValue when the stated coefficients leave no term in f. A record stating both reads the curve
 // when the circuit's value lies inside the curve, and the equation otherwise (the schema's stated preference).
 
 // Part form of the current-mode schemes (CTAS c633e52; peakCurrentMode / pfcAverageCurrentMode /

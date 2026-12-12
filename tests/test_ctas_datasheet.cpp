@@ -485,6 +485,89 @@ TEST_CASE("frequencyEquation inverseR / inverseC / powerR, and a form that does 
     CHECK(e.reason() == CtasConversionReason::InvalidDatasheetValue);
 }
 
+// TPS40210 (examples/tps40210-current-mode-boost.json, SLUS772G). Eq.14 p.16 in its PRINTED units, as the independent
+// reference: R_T [kohm] for f [kHz] and C_T [pF].
+namespace {
+json tps40210() {
+    std::ifstream f(std::string(CTAS_TEST_FIXTURES) + "/../../examples/tps40210-current-mode-boost.json");
+    REQUIRE(f.good());
+    return json::parse(f);
+}
+double slus772g_eq14_kohm(double f, double c) {
+    return 1.0 / (5.8e-8 * f * c + 8e-10 * f * f + 1.4e-7 * f - 1.5e-4 + 1.7e-6 * c - 4e-9 * c * c);
+}
+const std::string kEqPath = "manufacturerInfo.datasheetInfo.electrical.oscillator.frequencyEquation";
+}  // namespace
+
+TEST_CASE("frequencyEquation polynomialRC: TPS40210 eq.14 solved for f at the circuit's R and C",
+          "[ctas][abt3049][equation][polynomialRC]") {
+    const json d = tps40210();
+    // Round trip through the printed equation over the sheet's C_T and f_SW.
+    for (double c : {47.0, 68.0, 100.0, 220.0, 330.0, 470.0})
+        for (double f : {40.0, 130.0, 300.0, 600.0, 990.0}) {
+            INFO("C_T " << c << " pF, f " << f << " kHz");
+            CHECK_THAT(*CTAS::oscillator_frequency(d, rc(slus772g_eq14_kohm(f, c) * 1e3, c * 1e-12)), WithinRel(f * 1e3, 1e-9));
+        }
+    // 8.2.1.2.12 p.31: 600 kHz, 100 pF, 261 kohm selected.
+    CHECK_THAT(*CTAS::oscillator_frequency(d, rc(261e3, 100e-12)), WithinRel(600e3, 1e-3));
+    // Electrical Characteristics p.5: 182 kohm and 330 pF, 260 / 300 / 340 kHz.
+    const double ec = *CTAS::oscillator_frequency(d, rc(182e3, 330e-12));
+    CHECK(ec > 260e3);
+    CHECK(ec < 340e3);
+    CHECK_THAT(*CTAS::lowered_switching_frequency(d, rc(261e3, 100e-12)), WithinRel(600e3, 1e-3));
+
+    auto e = typed_error([&] { CTAS::oscillator_frequency(d, rc(261e3, std::nullopt)); });
+    CHECK(e.reason() == CtasConversionReason::MissingCircuitValue);
+    CHECK(e.missing() == std::vector<std::string>{"context.timingCapacitance"});
+    // 10 kohm x 100 pF: 8.5 MHz, above the printed 1 MHz. 10 Mohm x 470 pF: 12 kHz, below 35 kHz.
+    for (const auto& x : {rc(10e3, 100e-12), rc(10e6, 470e-12)}) {
+        e = typed_error([&] { CTAS::oscillator_frequency(d, x); });
+        CHECK(e.reason() == CtasConversionReason::OutOfCurveRange);
+        CHECK(e.missing() == std::vector<std::string>{kEqPath + ".validRange"});
+    }
+    // 1 Gohm x 200 pF: the C_T terms alone (3e-8 S) exceed 1/R_T, so no f > 0 solves the equation.
+    e = typed_error([&] { CTAS::oscillator_frequency(d, rc(1e9, 200e-12)); });
+    CHECK(e.reason() == CtasConversionReason::NoFrequencySolution);
+    CHECK(e.missing() == std::vector<std::string>{kEqPath, "context.timingResistance", "context.timingCapacitance"});
+}
+
+TEST_CASE("frequencyEquation polynomialRC: none, one or several solutions in the valid range",
+          "[ctas][abt3049][equation][polynomialRC]") {
+    // TEST INPUT (not catalogue data): at R_T = 100 kohm, 1e-18 (f - 200 kHz)(f - 500 kHz) = 0.
+    json d = tps40210();
+    json& eq = oscillator(d)["frequencyEquation"];
+    eq = {{"form", "polynomialRC"}, {"kFC", 0.0}, {"kF2", 1e-18}, {"kF", -7e-13}, {"k0", 1e-5 + 1e-7}, {"kC", 0.0}, {"kC2", 0.0},
+          {"validRange", {{"minimum", 1e5}, {"maximum", 1e6}}}};
+    const auto x = rc(100e3, 100e-12);
+    auto e = typed_error([&] { CTAS::oscillator_frequency(d, x); });
+    CHECK(e.reason() == CtasConversionReason::AmbiguousFrequencySolution);
+    CHECK(e.missing() == std::vector<std::string>{kEqPath});
+    eq["validRange"] = {{"maximum", 3e5}};
+    CHECK_THAT(*CTAS::oscillator_frequency(d, x), WithinRel(200e3, 1e-6));
+    eq["validRange"] = {{"minimum", 3e5}};
+    CHECK_THAT(*CTAS::oscillator_frequency(d, x), WithinRel(500e3, 1e-6));
+    eq["validRange"] = {{"minimum", 2.5e5}, {"maximum", 4e5}};
+    CHECK(typed_error([&] { CTAS::oscillator_frequency(d, x); }).reason() == CtasConversionReason::OutOfCurveRange);
+    eq["k0"] = 1e-5 + 2e-7;   // discriminant < 0
+    CHECK(typed_error([&] { CTAS::oscillator_frequency(d, x); }).reason() == CtasConversionReason::NoFrequencySolution);
+    // No f^2 term: 1/R = kF f.
+    eq["kF2"] = 0.0;
+    eq["kF"] = 1e-11;
+    eq["k0"] = 0.0;
+    eq["validRange"] = {{"maximum", 2e6}};
+    CHECK_THAT(*CTAS::oscillator_frequency(d, x), WithinRel(1e6, 1e-12));
+    // No term in f at all: the record states no frequency law.
+    eq["kF"] = 0.0;
+    CHECK(typed_error([&] { CTAS::oscillator_frequency(d, x); }).reason() == CtasConversionReason::InvalidDatasheetValue);
+    eq.erase("kC2");
+    e = typed_error([&] { CTAS::oscillator_frequency(d, x); });
+    CHECK(e.reason() == CtasConversionReason::MissingDatasheetField);
+    CHECK(e.missing() == std::vector<std::string>{kEqPath + ".kC2"});
+    // The form needs both R_T and C_T: a resistor-programmed record contradicts itself.
+    oscillator(d)["programming"] = "resistor";
+    CHECK(typed_error([&] { CTAS::oscillator_frequency(d, x); }).reason() == CtasConversionReason::InvalidDatasheetValue);
+}
+
 TEST_CASE("a record with a curve and an equation reads the curve inside its range and the equation outside it",
           "[ctas][abt2730][equation]") {
     json d = lm3478_with_test_oscillator();   // test curve 10k..100k ohm

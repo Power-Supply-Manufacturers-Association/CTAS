@@ -1,0 +1,165 @@
+{
+  "inputs": {
+    "designRequirements": {
+      "name": "12 V to 24 V boost controller, SLUS772G Table 8-1",
+      "category": "pwmController",
+      "topology": "boostConverter",
+      "modulation": "peakCurrentMode",
+      "switchingFrequency": {
+        "nominal": 600000.0
+      }
+    }
+  },
+  "controller": {
+    "manufacturerInfo": {
+      "name": "Texas Instruments",
+      "reference": "TPS40210",
+      "status": "production",
+      "datasheetUrl": "https://www.ti.com/lit/ds/symlink/tps40210.pdf",
+      "datasheetInfo": {
+        "part": {
+          "deviceType": "controller",
+          "partNumber": "TPS40210"
+        },
+        "function": {
+          "category": "pwmController",
+          "intendedTopologies": [
+            "boostConverter",
+            "flybackConverter",
+            "sepicConverter"
+          ]
+        },
+        "electrical": {
+          "supplyVoltage": {
+            "minimum": 4.5,
+            "maximum": 52.0
+          },
+          "maxDutyCycle": 0.95,
+          "referenceVoltage": {
+            "minimum": 0.693,
+            "nominal": 0.7,
+            "maximum": 0.707
+          },
+          "errorAmplifier": {
+            "type": "voltage",
+            "openLoopGain": 80.0,
+            "gainBandwidth": 3000000.0,
+            "outputSourceCurrent": 0.00025,
+            "outputSinkCurrent": 0.0025
+          },
+          "slopeCompensation": "internal",
+          "oscillator": {
+            "programming": "resistorCapacitor",
+            "programmingPin": "RC",
+            "frequencyEquation": {
+              "form": "polynomialRC",
+              "kFC": 0.058,
+              "kF2": 8e-19,
+              "kF": 1.4e-13,
+              "k0": -1.5e-07,
+              "kC": 1700.0,
+              "kC2": -4000000000000.0,
+              "validRange": {
+                "minimum": 35000.0,
+                "maximum": 1000000.0
+              }
+            }
+          },
+          "switchingFrequencyMin": 35000.0,
+          "switchingFrequencyMax": 1000000.0,
+          "uvlo": [
+            {
+              "startThreshold": 4.25,
+              "side": "input"
+            }
+          ],
+          "minOffTime": 1.7e-07,
+          "leadingEdgeBlanking": 7.5e-08,
+          "gateDrive": {
+            "outputLevels": [
+              {
+                "kind": "railToRail",
+                "highPin": "BP",
+                "lowPin": "GND",
+                "onLevel": "high",
+                "output": {
+                  "kind": "single",
+                  "pin": "GDRV"
+                }
+              }
+            ]
+          },
+          "controlInput": {
+            "pin": "COMP",
+            "offset": {
+              "nominal": 1.2
+            },
+            "gain": {
+              "nominal": 1
+            }
+          }
+        },
+        "pins": [
+          {
+            "pin": "1",
+            "name": "RC",
+            "function": "rtct"
+          },
+          {
+            "pin": "2",
+            "name": "SS",
+            "function": "softStart"
+          },
+          {
+            "pin": "3",
+            "name": "DIS/EN",
+            "function": "enable"
+          },
+          {
+            "pin": "4",
+            "name": "COMP",
+            "function": "compensation"
+          },
+          {
+            "pin": "5",
+            "name": "FB",
+            "function": "feedback"
+          },
+          {
+            "pin": "6",
+            "name": "GND",
+            "function": "ground"
+          },
+          {
+            "pin": "7",
+            "name": "ISNS",
+            "function": "currentSense"
+          },
+          {
+            "pin": "8",
+            "name": "GDRV",
+            "function": "gate"
+          },
+          {
+            "pin": "9",
+            "name": "BP",
+            "function": "other"
+          },
+          {
+            "pin": "10",
+            "name": "VDD",
+            "function": "vdd"
+          }
+        ]
+      }
+    },
+    "behavioral": {
+      "controlScheme": "peakCurrentMode",
+      "currentSense": {
+        "pin": "ISNS",
+        "internalGain": 5.6
+      }
+    }
+  },
+  "outputs": []
+}

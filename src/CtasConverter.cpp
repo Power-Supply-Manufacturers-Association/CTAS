@@ -1287,6 +1287,29 @@ std::optional<double> lowered_switching_frequency(const json& peas, const CtasCo
          "is 'variable'");
 }
 
+namespace {
+// The f > 0 with a f^2 + b f + c = 0, ascending (a double root once); a may be 0. The larger-magnitude root is taken
+// from the sum that does not cancel and the other from the product of the roots, so a tiny a costs no digits.
+std::vector<double> positive_quadratic_roots(double a, double b, double c, const std::string& epath) {
+    std::vector<double> roots;
+    if (a == 0.0 && b == 0.0)
+        fail(CtasConversionReason::InvalidDatasheetValue, {epath + ".kF2", epath + ".kFC", epath + ".kF"},
+             "the printed equation has no term in f at the circuit's C_T");
+    if (a == 0.0) {
+        roots.push_back(-c / b);
+    } else {
+        const double discriminant = b * b - 4.0 * a * c;
+        if (discriminant < 0.0) return {};
+        const double q = -0.5 * (b + std::copysign(std::sqrt(discriminant), b));
+        roots.push_back(q / a);
+        if (discriminant > 0.0) roots.push_back(c / q);
+    }
+    roots.erase(std::remove_if(roots.begin(), roots.end(), [](double f) { return !(f > 0.0); }), roots.end());
+    std::sort(roots.begin(), roots.end());
+    return roots;
+}
+}  // namespace
+
 std::optional<double> oscillator_frequency(const json& peas, const CtasContext& ctx) {
     const json& ctrl = controller_of(peas);
     const json* ds = datasheet_of(ctrl);
@@ -1363,6 +1386,7 @@ std::optional<double> oscillator_frequency(const json& peas, const CtasContext& 
     //   reciprocalLinearR (0a77b81, LM5175 eq.5) f = 1/(a R + b)                               a > 0, b >= 0
     //   inverseROffset   (a29af09, LM5117 eq.3)  f = k/(R + r0)                                 k > 0, r0 signed
     //   inverseAffineR   (a29af09, LM5141 eq.1)  1/f = a + b R                                  a signed, b > 0
+    //   polynomialRC     (TPS40210 eq.14)        1/R = kFC f C + kF2 f^2 + kF f + k0 + kC C + kC2 C^2   all signed
     auto constant = [&](const char* c) -> double {
         if (!eq.contains(c) || !eq.at(c).is_number())
             fail(CtasConversionReason::MissingDatasheetField, {epath + "." + c},
@@ -1381,9 +1405,10 @@ std::optional<double> oscillator_frequency(const json& peas, const CtasContext& 
     // The form must match the programming (the schema's condition, re-checked: the lowering reads only the values
     // the programming supplies).
     const bool formOk = (form == "inverseRC" && prog == "resistorCapacitor")
+                        || (form == "polynomialRC" && prog == "resistorCapacitor")
                         || (resistorForm && prog == "resistor")
                         || (form == "inverseC" && prog == "capacitor");
-    if (!formOk && (resistorForm || form == "inverseRC" || form == "inverseC"))
+    if (!formOk && (resistorForm || form == "inverseRC" || form == "polynomialRC" || form == "inverseC"))
         fail(CtasConversionReason::InvalidDatasheetValue, {epath + ".form", path + ".programming"},
              "frequencyEquation form '" + form + "' does not match oscillator programming '" + prog + "'");
     for (const char* v : {"timingResistance", "timingCapacitance"}) {
@@ -1393,7 +1418,16 @@ std::optional<double> oscillator_frequency(const json& peas, const CtasContext& 
                  std::string("the circuit's ") + v + " must be > 0, is " + num(*x));
     }
     double f = 0.0;
-    if (form == "inverseRC")      f = 1.0 / (positive("k") * *ctx.timingResistance * *ctx.timingCapacitance);
+    std::vector<double> solutions;   // every f > 0 the equation allows; one for a form that gives f directly
+    if (form == "polynomialRC") {
+        const double r = *ctx.timingResistance, c = *ctx.timingCapacitance;
+        solutions = positive_quadratic_roots(constant("kF2"), constant("kFC") * c + constant("kF"),
+                                             constant("k0") + (constant("kC") + constant("kC2") * c) * c - 1.0 / r,
+                                             epath);
+        if (solutions.empty())
+            fail(CtasConversionReason::NoFrequencySolution, {epath, "context.timingResistance", "context.timingCapacitance"},
+                 "no frequency solves the printed equation at R_T = " + num(r) + " ohm and C_T = " + num(c) + " F");
+    } else if (form == "inverseRC")      f = 1.0 / (positive("k") * *ctx.timingResistance * *ctx.timingCapacitance);
     else if (form == "inverseR")  f = positive("k") / *ctx.timingResistance;
     else if (form == "inverseC")  f = positive("k") / *ctx.timingCapacitance;
     else if (form == "powerR")    f = positive("k") * std::pow(*ctx.timingResistance, -constant("n"));
@@ -1423,14 +1457,22 @@ std::optional<double> oscillator_frequency(const json& peas, const CtasContext& 
     if (!vr.contains("minimum") && !vr.contains("maximum"))
         fail(CtasConversionReason::MissingDatasheetField, {epath + ".validRange.minimum", epath + ".validRange.maximum"},
              "frequencyEquation validRange states neither bound");
-    const bool below = vr.contains("minimum") && f < vr.at("minimum").get<double>();
-    const bool above = vr.contains("maximum") && f > vr.at("maximum").get<double>();
-    if (below || above)
+    if (solutions.empty()) solutions.push_back(f);
+    std::vector<double> inRange;
+    for (double s : solutions)
+        if (!(vr.contains("minimum") && s < vr.at("minimum").get<double>())
+            && !(vr.contains("maximum") && s > vr.at("maximum").get<double>()))
+            inRange.push_back(s);
+    if (inRange.size() > 1)
+        fail(CtasConversionReason::AmbiguousFrequencySolution, {epath},
+             "the printed equation has two solutions in its valid range at the circuit's timing components: " +
+             num(inRange[0]) + " Hz and " + num(inRange[1]) + " Hz");
+    if (inRange.empty())
         fail(CtasConversionReason::OutOfCurveRange, {epath + ".validRange"},
-             "the printed equation gives " + num(f) + " Hz at the circuit's timing component(s), outside its valid "
+             "the printed equation gives " + num(solutions.front()) + " Hz at the circuit's timing component(s), outside its valid "
              "range [" + (vr.contains("minimum") ? num(vr.at("minimum").get<double>()) : std::string("-")) + ", " +
              (vr.contains("maximum") ? num(vr.at("maximum").get<double>()) : std::string("-")) + "] Hz");
-    return f;
+    return inRange.front();
 }
 
 ErrorAmplifierModel error_amplifier(const json& peas) {

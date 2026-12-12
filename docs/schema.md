@@ -221,6 +221,25 @@ pin's `function` is a gate-drive role (`gate`, `pwmOutput`, `gateHighSide`, `gat
   signed (LM5117 SNVS698F Eq.3 RT = 5.2e9/fSW − 948 → k 5.2e9, r0 948), and `inverseAffineR` `{a, b, validRange}`: 1/f = a + b·R,
   `a` s signed, `b` s/Ω > 0 (LM5141 SNVSAU0 Eq.1 → a 2.16e-8, b 8.6e-12). Both with `programming: resistor`, constants as
   printed (converted to SI only). A simulator refuses when R + r0 ≤ 0 or a + b·R ≤ 0 at the circuit's R.
+- `electrical.oscillator.frequencyEquation` form `polynomialRC` `{kFC, kF2, kF, k0, kC, kC2, validRange}` (2026-12-12 ruling), with
+  `programming: resistorCapacitor`, for a sheet that prints the timing resistor as a function of f_SW and C_T:
+  1/R = kFC·f·C + kF2·f² + kF·f + k0 + kC·C + kC2·C². All six coefficients are required and signed as printed; a term the sheet
+  does not print is 0. Units: `kFC` S/(Hz·F), `kF2` S/Hz², `kF` S/Hz, `k0` S, `kC` S/F, `kC2` S/F². TPS40210 SLUS772G Eq.14 p16
+  (the same as SLVS861F Eq.31 p23 for the -Q1) is printed for R in kΩ, f in kHz, C in pF:
+
+  | Field | Printed (kΩ, kHz, pF) | SI factor | Stored |
+  |---|---|---|---|
+  | `kFC` | 5.8e-8 | 1e-3 · 1e-3 · 1e12 | 0.058 |
+  | `kF2` | 8e-10 | 1e-3 · 1e-6 | 8e-19 |
+  | `kF` | 1.4e-7 | 1e-3 · 1e-3 | 1.4e-13 |
+  | `k0` | −1.5e-4 | 1e-3 | −1.5e-7 |
+  | `kC` | 1.7e-6 | 1e-3 · 1e12 | 1700 |
+  | `kC2` | −4e-9 | 1e-3 · 1e24 | −4e12 |
+
+  A consumer solves it for f > 0 at the circuit's R and C (`examples/tps40210-current-mode-boost.json`: 261 kΩ, 100 pF → 599.9 kHz,
+  the sheet's 600 kHz design). `oscillator_frequency` refuses with `NoFrequencySolution` (no f > 0 solves it), `OutOfCurveRange`
+  (no solution inside `validRange`) or `AmbiguousFrequencySolution` (several inside it). `validRange` bounds f only: the sheet's
+  advice on component values (TPS40210: R 100 kΩ–1 MΩ, accuracy degrades below C = 47 pF) has no field and is not checked.
 - `frequencyRange` (an equation's `validRange`) needs **at least one** bound; an absent bound is not printed (LM5121 "up to
   1 MHz" → `{maximum: 1e6}`), never a test condition in its place. A consumer checks the stated bounds only.
 - `validate.py` checks that `controlInput.pin` names a pin of the part.
@@ -264,7 +283,7 @@ pin's `function` is a gate-drive role (`gate`, `pwmOutput`, `gateHighSide`, `gat
 
 - **UVLO is not a protection row.** It is an operating boundary carried by `electrical.uvlo[]` (start/stop/side), never as `protections[].kind = "uvlo"` — so it is never double-modelled. `uvlo` is an array because isolated drivers and integrated-half-bridge LLC parts have more than one domain.
 - **Switching frequency is a min/max pair** (`switchingFrequencyMin`/`Max`), not a scalar. Fixed-frequency parts set `min == max`; LLC sets the regulation band (max = soft-start sweep top).
-- **The oscillator relation belongs to the part, the frequency to the design.** `electrical.oscillator.programming` says how f_SW is set (`fixed` / `resistor` / `capacitor` / `resistorCapacitor` / `variable`). A `fixed` part states `fixedFrequency` (a `dimensionWithTolerance`); an R/C-programmed part records the datasheet's own f_SW-vs-R_T (or C_T) table as a PEAS `curve` in `frequencyCurve` (never a fitted constant) plus the `programmingPin`, and a consumer reads f_SW at the circuit's actual R_T, throwing outside the curve; a `variable` part (quasi-resonant, constant on-time) carries neither. The schema enforces these pairings. Where the sheet prints only an EQUATION (TPS40200: f = 1/(0.105·R·C)), it goes in `frequencyEquation`, a closed set of forms with constants as printed (SI) and the sheet's `validRange` (Hz): `inverseRC` f = 1/(k·R·C) for `resistorCapacitor`, `inverseR` f = k/R, `powerR` f = k·R^(−n), `reciprocalLinearR` f = 1/(a·R + b), `inverseROffset` f = k/(R + r0) and `inverseAffineR` 1/f = a + b·R for `resistor`, `inverseC` f = k/C for `capacitor`. The `validRange` needs at least one bound; an absent bound is not printed. Never a constant fitted to a curve; a form not listed is a schema gap.
+- **The oscillator relation belongs to the part, the frequency to the design.** `electrical.oscillator.programming` says how f_SW is set (`fixed` / `resistor` / `capacitor` / `resistorCapacitor` / `variable`). A `fixed` part states `fixedFrequency` (a `dimensionWithTolerance`); an R/C-programmed part records the datasheet's own f_SW-vs-R_T (or C_T) table as a PEAS `curve` in `frequencyCurve` (never a fitted constant) plus the `programmingPin`, and a consumer reads f_SW at the circuit's actual R_T, throwing outside the curve; a `variable` part (quasi-resonant, constant on-time) carries neither. The schema enforces these pairings. Where the sheet prints only an EQUATION (TPS40200: f = 1/(0.105·R·C)), it goes in `frequencyEquation`, a closed set of forms with constants as printed (SI) and the sheet's `validRange` (Hz): `inverseRC` f = 1/(k·R·C) and `polynomialRC` 1/R = kFC·f·C + kF2·f² + kF·f + k0 + kC·C + kC2·C² (solved for f) for `resistorCapacitor`, `inverseR` f = k/R, `powerR` f = k·R^(−n), `reciprocalLinearR` f = 1/(a·R + b), `inverseROffset` f = k/(R + r0) and `inverseAffineR` 1/f = a + b·R for `resistor`, `inverseC` f = k/C for `capacitor`. The `validRange` needs at least one bound; an absent bound is not printed. Never a constant fitted to a curve; a form not listed is a schema gap.
 - **Gate-driver input thresholds** are `gateDrive.inputThresholdHigh` / `inputThresholdLow` (V_IH / V_IL, in V) with `inputLogic` (`cmos` / `ttl` fixed thresholds, or `vddReferenced`). For `vddReferenced`, `inputThresholdSupplyVoltage` (the VDD the thresholds were stated at) is required, so a consumer can scale them.
 - **`maxDutyCycle` carries the number; `maxDutyCycleClampType` carries the mechanism** (`toggleFlipFlop` structural 50 % vs `programmable` vs `none`). They are not redundant.
 - **Multi-edge dead times** use `gateDrive.deadTimes[]` (named edges `legAB`/`legCD`/`primaryToSyncRectifier`…); single-edge parts use the scalar `electrical.deadTime`.

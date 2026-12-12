@@ -25,7 +25,7 @@ Four gates:
   8. COMP / CTL to the PWM comparator (2026-12-10 ruling): electrical.controlInput {pin, offset?, gain?} accepted and
      refused as it should (closed, gain > 0, dimensionWithTolerance values), a fourSwitchBuckBoost part must state it with
      offset and gain (it replaced behavioral.comparatorOffset), controlInput.pin names a pin of the part; oscillator forms
-     inverseROffset / inverseAffineR; frequencyRange needs at least one bound.
+     inverseROffset / inverseAffineR / polynomialRC; frequencyRange needs at least one bound.
 """
 import glob
 import json
@@ -748,6 +748,8 @@ def main():
     # 2026-12-10 (Alf, COMP-to-PWM ruling): electrical.controlInput, two oscillator laws, an open frequency bound
     ci = {"pin": "COMP", "offset": {"nominal": 1.4}, "gain": {"nominal": 0.33}}
     vr = {"minimum": 5e4, "maximum": 7.5e5}
+    prc = {"form": "polynomialRC", "kFC": 0.058, "kF2": 8e-19, "kF": 1.4e-13, "k0": -1.5e-7, "kC": 1700, "kC2": -4e12,
+           "validRange": {"minimum": 35e3, "maximum": 1e6}}
     cases += [
         ("controlInput", True,  ci),
         ("controlInput", True,  {"pin": "COMP"}),                                     # offset and gain not printed
@@ -792,6 +794,16 @@ def main():
                                "frequencyEquation": {"form": "inverseAffineR", "a": 2.16e-8, "b": 8.6e-12, "r0": 1, "validRange": vr}}),
         ("oscillator", True,  {"programming": "resistor", "programmingPin": "SYNCIN/RT",
                                "frequencyEquation": {"form": "inverseR", "k": 9e9, "validRange": {"maximum": 1e6}}}),
+        # 2026-12-12 (Alf): polynomialRC, TPS40210 SLUS772G Eq.14 in SI
+        ("oscillator", True,  {"programming": "resistorCapacitor", "programmingPin": "RC", "frequencyEquation": prc}),
+        ("oscillator", True,  {"programming": "resistorCapacitor", "frequencyEquation": {**prc, "kF2": 0, "k0": 1.5e-7}}),
+        *[("oscillator", False, {"programming": "resistorCapacitor",
+                                 "frequencyEquation": {k: v for k, v in prc.items() if k != gone}})               # one missing
+          for gone in prc],
+        ("oscillator", False, {"programming": "resistorCapacitor", "frequencyEquation": {**prc, "kF3": 0}}),      # closed object
+        ("oscillator", False, {"programming": "resistorCapacitor", "frequencyEquation": {**prc, "kFC": "5.8e-2"}}),
+        ("oscillator", False, {"programming": "resistor", "frequencyEquation": prc}),                             # needs R and C
+        ("oscillator", False, {"programming": "capacitor", "frequencyEquation": prc}),
         ("frequencyRange", True,  {"maximum": 1e6}),
         ("frequencyRange", True,  {"minimum": 1e5}),
         ("frequencyRange", True,  {"minimum": 1e5, "maximum": 1e6}),
