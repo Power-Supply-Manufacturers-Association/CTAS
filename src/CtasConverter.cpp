@@ -1568,6 +1568,67 @@ ErrorAmplifierModel error_amplifier(const json& peas) {
 }
 
 namespace {
+
+// The part pin named by o.<key>, which must be in pins[].
+std::string listed_pin(const json& ds, const json& o, const std::string& path, const char* key) {
+    if (!o.contains(key) || !o.at(key).is_string())
+        fail(CtasConversionReason::MissingDatasheetField, {path + key}, "the record states no " + path + key);
+    if (!ds.contains("pins") || !ds.at("pins").is_array())
+        fail(CtasConversionReason::MissingDatasheetField, {std::string(kDs) + "pins"},
+             path + key + " names a part pin, and the record lists no pins[]");
+    const std::string pin = o.at(key).get<std::string>();
+    for (const auto& p : ds.at("pins"))
+        if (p.contains("name") && p.at("name").is_string() && p.at("name").get<std::string>() == pin) return pin;
+    fail(CtasConversionReason::InvalidDatasheetValue, {path + key},
+         path + key + " names pin '" + pin + "', which pins[] does not list");
+}
+
+// The printed bound of a dimensionWithTolerance; nullopt when that bound is not printed (the resolver would fall back to
+// another one).
+std::optional<double> printed_bound(const json& dim, const char* key, PEAS::DimensionalValues which) {
+    if (!dim.is_object() || !dim.contains(key) || !dim.at(key).is_number()) return std::nullopt;
+    return PEAS::resolve_dimensional_values(dim, which);
+}
+
+} // namespace
+
+std::optional<ErrorAmplifierDisable> error_amplifier_disable(const json& peas) {
+    const json* ds = datasheet_of(controller_of(peas));
+    if (!ds || !ds->contains("electrical") || !ds->at("electrical").contains("errorAmplifier")
+        || !ds->at("electrical").at("errorAmplifier").contains("disable"))
+        return std::nullopt;
+    const json& d = ds->at("electrical").at("errorAmplifier").at("disable");
+    const std::string path = std::string(kDs) + "electrical.errorAmplifier.disable.";
+    ErrorAmplifierDisable out;
+    out.pin = listed_pin(*ds, d, path, "pin");
+    if (!d.contains("aboveVoltage"))
+        fail(CtasConversionReason::MissingDatasheetField, {path + "aboveVoltage"},
+             "errorAmplifier.disable states no aboveVoltage");
+    out.offAbove = printed_bound(d.at("aboveVoltage"), "maximum", PEAS::DimensionalValues::MAXIMUM);
+    return out;
+}
+
+std::optional<BiasRegulatorLevels> bias_regulator_levels(const json& peas) {
+    const json* ds = datasheet_of(controller_of(peas));
+    if (!ds || !ds->contains("electrical") || !ds->at("electrical").contains("biasRegulator")) return std::nullopt;
+    const json& b = ds->at("electrical").at("biasRegulator");
+    const std::string path = std::string(kDs) + "electrical.biasRegulator.";
+    BiasRegulatorLevels out;
+    out.outputPin = listed_pin(*ds, b, path, "outputPin");
+    out.inputPin = listed_pin(*ds, b, path, "inputPin");
+    if (!b.contains("regulationVoltage"))
+        fail(CtasConversionReason::MissingDatasheetField, {path + "regulationVoltage"},
+             "biasRegulator states no regulationVoltage");
+    out.minimum = printed_bound(b.at("regulationVoltage"), "minimum", PEAS::DimensionalValues::MINIMUM);
+    out.maximum = printed_bound(b.at("regulationVoltage"), "maximum", PEAS::DimensionalValues::MAXIMUM);
+    if (b.contains("currentLimit")) out.currentLimit = b.at("currentLimit").get<double>();
+    if (b.contains("dropoutResistance")) out.dropoutResistance = b.at("dropoutResistance").get<double>();
+    if (b.contains("auxiliaryInput"))
+        out.auxiliaryPin = listed_pin(*ds, b.at("auxiliaryInput"), path + "auxiliaryInput.", "pin");
+    return out;
+}
+
+namespace {
 // One electrical.gateDrive.outputLevels entry (CTAS fd30421), index `index`, parsed against the record's pins[]. prefix
 // names the leaf ports (see portName below); highLowGateFunctions also accepts pins[] functions gateHighSide /
 // gateLowSide as output pins (the four-switch buck-boost's HDRVx / LDRVx).

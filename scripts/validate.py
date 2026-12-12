@@ -101,6 +101,9 @@ def pin_problems(c):
     for side, v in el.get("errorAmplifier", {}).get("outputLevels", {}).items():
         if "referencePin" in v:
             wanted.append((f"electrical.errorAmplifier.outputLevels.{side}.referencePin", v["referencePin"]))
+    ad = el.get("errorAmplifier", {}).get("disable", {})
+    if "pin" in ad:
+        wanted.append(("electrical.errorAmplifier.disable.pin", ad["pin"]))
     rp = c.get("behavioral", {}).get("ramp", {})
     if "inputPin" in rp:
         wanted.append(("behavioral.ramp.inputPin", rp["inputPin"]))
@@ -428,6 +431,18 @@ def main():
         ("errorAmplifier", False, {"outputLevels": {"low": {"referencePin": "AGND"}}}),       # no level
         ("errorAmplifier", False, {"outputLevels": {"high": {"referencePin": "", "level": {"nominal": 2.2}}}}),
         ("errorAmplifier", False, {"outputLevels": {"high": {"referencePin": "AGND", "level": 2.2}}}),
+    ]
+    # 2026-12-12 (Alf): the pin level that switches the amplifier off (LM25122-Q1 slave mode, p.6)
+    off = {"pin": "FB", "aboveVoltage": {"nominal": 2.7, "maximum": 3.4}}
+    cases += [
+        ("errorAmplifier", True,  {"type": "transconductance", "disable": off}),
+        ("errorAmplifier", True,  {"outputLevels": {"low": lo}, "disable": {"pin": "FB", "aboveVoltage": {"nominal": 2.7}}}),
+        ("errorAmplifier", False, {"disable": {}}),
+        ("errorAmplifier", False, {"disable": {"aboveVoltage": {"nominal": 2.7}}}),           # no pin
+        ("errorAmplifier", False, {"disable": {"pin": "FB"}}),                                # no aboveVoltage
+        ("errorAmplifier", False, {"disable": {**off, "belowVoltage": {"nominal": 2.7}}}),    # unknown key
+        ("errorAmplifier", False, {"disable": {**off, "pin": ""}}),
+        ("errorAmplifier", False, {"disable": {"pin": "FB", "aboveVoltage": 2.7}}),           # bare number
     ]
     gd_part = json.loads(json.dumps(part))
     gd_part["manufacturerInfo"]["datasheetInfo"]["electrical"]["gateDrive"]["outputLevels"] = [
@@ -837,6 +852,8 @@ def main():
         (True,  mk(pins, {**gd, **ea})),
         (False, mk(pins, {"errorAmplifier": {"outputLevels": {"high": hi, "low": {**lo, "referencePin": "GND"}}}})),
         (False, mk(pins, {"errorAmplifier": {"outputLevels": {"high": {**hi, "referencePin": "VREF"}}}})),
+        (True,  mk(pins + [{"pin": "4", "name": "FB", "function": "feedback"}], {"errorAmplifier": {"disable": off}})),
+        (False, mk(pins, {"errorAmplifier": {"disable": off}})),                                  # FB not listed
         (False, mk(pins, {"gateDrive": {"outputLevels": [{**bs, "supplyPin": "VCC", "onLevel": "low"}]}})),
         (False, mk([p for p in pins if p["function"] != "gate"], gd)),                             # output pin not listed
         (True,  mk(pins + [{"pin": "4", "name": "GDRV2", "function": "gate"}], gd)),               # a second gate pin is fine now

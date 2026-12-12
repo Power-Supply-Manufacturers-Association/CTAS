@@ -115,9 +115,15 @@ never 0 V or a rail. Where a sheet prints both a swing and a COMP clamp on one s
 values only: absolute-maximum ratings, curve read-offs and ramp peaks are not output levels. Example (LM3478, SNVS085Y
 p.6): `high {referencePin AGND, level {1.8, 2.2, 2.4}}`, `low {referencePin AGND, level {0.2, 0.56, 1.0}}`.
 
+**Error-amplifier disable (2026-12-12).** `electrical.errorAmplifier.disable` `{pin*, aboveVoltage*}` holds the printed way
+the circuit switches the amplifier off: with `pin` above `aboveVoltage` (PEAS `dimensionWithTolerance`, V) the amplifier
+is off and its output is high impedance, so COMP is driven from outside (slave mode of an interleaved controller). A bound
+the sheet does not print is left out, never inferred; a simulator treats the amplifier as off only above the printed
+`maximum`. Example (LM25122-Q1, SNVSAF0B p.6): `{pin FB, aboveVoltage {nominal 2.7, maximum 3.4}}`.
+
 `scripts/validate.py` also checks that `currentSense.pin`, `oscillator.programmingPin`, `ramp.inputPin`, the
-`gateDrive.outputLevels` pins (level pins, output pins, `inputPin`) and the `errorAmplifier.outputLevels` reference pins
-name a pin of the part; and, for `gateDrive.outputLevels` (2026-12-03, replacing "exactly one `gate` pin"): every output
+`gateDrive.outputLevels` pins (level pins, output pins, `inputPin`), the `errorAmplifier.outputLevels` reference pins
+and the `errorAmplifier.disable` pin name a pin of the part; and, for `gateDrive.outputLevels` (2026-12-03, replacing "exactly one `gate` pin"): every output
 pin's `function` is a gate-drive role (`gate`, `pwmOutput`, `gateHighSide`, `gateLowSide`, `syncRectifierGate`),
 `sourcePin` ≠ `sinkPin`, no pin is the output of two entries, a `regulatedCappedBySupply` entry's `supplyPin` ≠
 `referencePin`, and a gateDriver's entries do not share an `inputPin`.
@@ -252,7 +258,7 @@ pin's `function` is a gate-drive role (`gate`, `pwmOutput`, `gateHighSide`, `gat
 | --- | --- | --- |
 | `controlInput` | every clocked PWM part (PCM, VM, QR, PFC, four-switch) | `{pin*, offset, gain}`: the comparator sees gain × (V(pin) − offset); absent value = not printed (refused by a simulator) |
 | `currentMode` | peak/avg current-mode PWM, PFC | `maxThresholdVoltage` (CS comparator clamp, **signed** — positive for source/series sensing, UC384x 1.0 V; negative for return-path sensing, UCC2806x / ICE3PCS01G −0.2 V) |
-| `errorAmplifier` | all switchers | `type`, `transconductance`/`openLoopGain`, `gainBandwidth`, `secondInstance` (PFC 2nd loop), `outputLevels` {high?, low?} (printed COMP swing / clamp, each `{referencePin, level}`) |
+| `errorAmplifier` | all switchers | `type`, `transconductance`/`openLoopGain`, `gainBandwidth`, `secondInstance` (PFC 2nd loop), `outputLevels` {high?, low?} (printed COMP swing / clamp, each `{referencePin, level}`), `disable` `{pin, aboveVoltage}` (the pin level that switches the amplifier off) |
 | `gateDrive` | drivers + switchers with on-die output | source/sink peak, `driveVoltage`, `negativeBiasMin`, prop-delay + matching, `deadTimes[]`, Miller clamp |
 | `uvlo[]` | nearly universal | per-rail `startThreshold`/`stopThreshold`/`side` (array: input + output + floating) |
 | `isolation` | isolated gate drivers / opto feedback | the shared **PEAS `isolationRating`** (`https://psma.com/peas/utils.json#/$defs/isolationRating`; CTAS `#/$defs/isolationRating` is a pure `$ref` alias, hoisted 2026-10 with the same key names): `isolationType` (PEAS `isolationClass`: functional / basic / supplementary / double / reinforced — the old `none` is gone, a non-isolated part omits the block), `withstandVoltageRms` (+ `withstandVoltageDuration`), `workingVoltage` (V_IORM pk), `workingVoltageRms` (V_IOWM), `transientVoltage`, `impulseVoltage`, `surgeVoltage`, `cmti`, `barrierCapacitance`, `barrierResistance`, `creepage`, `clearance`, `distanceThroughInsulation`, `comparativeTrackingIndex`, `materialGroup`, `pollutionDegree`, `ratedInsulationVoltage[]`. AAS digital isolators, current sensors and isolated amplifiers / ADCs carry the same block at the same path |

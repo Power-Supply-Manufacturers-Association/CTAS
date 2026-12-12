@@ -1210,6 +1210,16 @@
                         "high": { "$ref": "#/$defs/errorAmplifierOutputLevel" },
                         "low": { "$ref": "#/$defs/errorAmplifierOutputLevel" }
                     }
+                },
+                "disable": {
+                    "description": "How the circuit switches the amplifier off, as printed: with pin above aboveVoltage the amplifier is off and its output is high impedance (LM25122-Q1 SNVSAF0B: FB, 2.7 V typ / 3.4 V max, slave mode). An unprinted bound is left out.",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [ "pin", "aboveVoltage" ],
+                    "properties": {
+                        "pin": { "description": "Name of the part pin, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 },
+                        "aboveVoltage": { "description": "Pin voltage above which the amplifier is off, in V.", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" }
+                    }
                 }
             }
         },

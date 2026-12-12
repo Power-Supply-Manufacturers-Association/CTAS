@@ -312,6 +312,31 @@ struct ErrorAmplifierModel {
 // against the same pin).
 ErrorAmplifierModel error_amplifier(const nlohmann::json& peas);
 
+// How the circuit switches the error amplifier off (electrical.errorAmplifier.disable): with pin above the threshold the
+// amplifier is off and its output high impedance. offAbove is the printed maximum, the only voltage above which every
+// part is off; absent when the sheet prints no maximum (never replaced by the nominal).
+struct ErrorAmplifierDisable {
+    std::string pin;
+    std::optional<double> offAbove;  // V
+};
+
+// nullopt when the record states no disable. Throws CtasConversionError: MissingDatasheetField (datasheetInfo.pins or a
+// required field absent), InvalidDatasheetValue (pin not in pins[]). A missing maximum does not throw: the amplifier of
+// a part that is not switched off does not need it.
+std::optional<ErrorAmplifierDisable> error_amplifier_disable(const nlohmann::json& peas);
+
+// The printed internal bias (VCC) regulator (electrical.biasRegulator), as bounds for a caller that has to know the
+// voltage on its output pin. The bounds and the optional values are absent when not printed.
+struct BiasRegulatorLevels {
+    std::string outputPin, inputPin;
+    std::optional<double> minimum, maximum;  // V, regulationVoltage's printed bounds
+    std::optional<double> currentLimit, dropoutResistance;
+    std::optional<std::string> auxiliaryPin;  // auxiliaryInput.pin
+};
+
+// nullopt when the record states no biasRegulator. Throws as error_amplifier_disable.
+std::optional<BiasRegulatorLevels> bias_regulator_levels(const nlohmann::json& peas);
+
 // The printed relation of the gate output's levels to the part's pins (electrical.gateDrive.outputLevels).
 struct GateDriveLevels {
     enum class Kind { RailToRail, BelowSupply, Regulated, RegulatedCappedBySupply } kind;

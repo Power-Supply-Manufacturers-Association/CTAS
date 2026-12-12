@@ -842,6 +842,79 @@ TEST_CASE("error amplifier outputLevels: LM3478's gm source stops driving COMP o
     CHECK(e.missing() == std::vector<std::string>{"manufacturerInfo.datasheetInfo.pins"});
 }
 
+// ── error amplifier disable + bias regulator levels (ABT #3049) ────────────────────────────────
+TEST_CASE("error amplifier disable: the printed pin and maximum; an unprinted maximum stays absent; a bad pin is typed",
+          "[ctas][abt3049][erroramp][disable]") {
+    const std::string dp = "manufacturerInfo.datasheetInfo.electrical.errorAmplifier.disable.";
+    json d = lm3478_row_amp_levels();
+    CHECK_FALSE(CTAS::error_amplifier_disable(d));   // not stated
+    // TEST INPUT on the LM3478 row (it has no slave mode): LM25122-Q1's printed FB threshold, SNVSAF0B p.6.
+    electrical(d)["errorAmplifier"]["disable"] = {{"pin", "FB"}, {"aboveVoltage", {{"nominal", 2.7}, {"maximum", 3.4}}}};
+    const auto dis = CTAS::error_amplifier_disable(d);
+    REQUIRE(dis);
+    CHECK(dis->pin == "FB");
+    REQUIRE(dis->offAbove);
+    CHECK(*dis->offAbove == 3.4);
+    // The block changes nothing of the amplifier's own model.
+    CHECK(CTAS::error_amplifier(d).transconductance == CTAS::error_amplifier(lm3478_row_amp_levels()).transconductance);
+
+    // No printed maximum: absent, neither the nominal nor a throw.
+    json x = d;
+    electrical(x)["errorAmplifier"]["disable"]["aboveVoltage"].erase("maximum");
+    const auto noMax = CTAS::error_amplifier_disable(x);
+    REQUIRE(noMax);
+    CHECK_FALSE(noMax->offAbove);
+
+    x = d;
+    electrical(x)["errorAmplifier"]["disable"]["pin"] = "NOPE";
+    auto e = typed_error([&] { CTAS::error_amplifier_disable(x); });
+    CHECK(e.reason() == CtasConversionReason::InvalidDatasheetValue);
+    CHECK(e.missing() == std::vector<std::string>{dp + "pin"});
+    x = d;
+    electrical(x)["errorAmplifier"]["disable"].erase("aboveVoltage");
+    e = typed_error([&] { CTAS::error_amplifier_disable(x); });
+    CHECK(e.reason() == CtasConversionReason::MissingDatasheetField);
+    CHECK(e.missing() == std::vector<std::string>{dp + "aboveVoltage"});
+    x = d;
+    x["controller"]["manufacturerInfo"]["datasheetInfo"].erase("pins");
+    e = typed_error([&] { CTAS::error_amplifier_disable(x); });
+    CHECK(e.reason() == CtasConversionReason::MissingDatasheetField);
+    CHECK(e.missing() == std::vector<std::string>{"manufacturerInfo.datasheetInfo.pins"});
+}
+
+TEST_CASE("bias regulator levels: only printed bounds are returned; a pin pins[] lacks is typed",
+          "[ctas][abt3049][biasregulator]") {
+    const std::string bp = "manufacturerInfo.datasheetInfo.electrical.biasRegulator.";
+    json d = fixture("tps40200.json");
+    CHECK_FALSE(CTAS::bias_regulator_levels(d));
+    // TEST INPUT (round numbers): VCC regulated from VIN, no maximum stated.
+    d["controller"]["manufacturerInfo"]["datasheetInfo"]["pins"] =
+        json::array({{{"pin", "1"}, {"name", "VIN"}, {"function", "vin"}}, {{"pin", "2"}, {"name", "VCC"}, {"function", "vcc"}}});
+    electrical(d)["biasRegulator"] = {{"outputPin", "VCC"}, {"inputPin", "VIN"}, {"dropoutResistance", 5.0},
+                                      {"regulationVoltage", {{"minimum", 7.0}, {"nominal", 7.5}}}};
+    const auto b = CTAS::bias_regulator_levels(d);
+    REQUIRE(b);
+    CHECK(b->outputPin == "VCC");
+    CHECK(b->inputPin == "VIN");
+    REQUIRE(b->minimum);
+    CHECK(*b->minimum == 7.0);
+    CHECK_FALSE(b->maximum);
+    CHECK_FALSE(b->currentLimit);
+    REQUIRE(b->dropoutResistance);
+    CHECK(*b->dropoutResistance == 5.0);
+    CHECK_FALSE(b->auxiliaryPin);
+    json x = d;
+    electrical(x)["biasRegulator"]["auxiliaryInput"] = {{"pin", "BIAS"}, {"switchoverVoltage", {{"nominal", 8.0}}}};
+    auto e = typed_error([&] { CTAS::bias_regulator_levels(x); });
+    CHECK(e.reason() == CtasConversionReason::InvalidDatasheetValue);
+    CHECK(e.missing() == std::vector<std::string>{bp + "auxiliaryInput.pin"});
+    x = d;
+    electrical(x)["biasRegulator"].erase("inputPin");
+    e = typed_error([&] { CTAS::bias_regulator_levels(x); });
+    CHECK(e.reason() == CtasConversionReason::MissingDatasheetField);
+    CHECK(e.missing() == std::vector<std::string>{bp + "inputPin"});
+}
+
 // ── gate drive output levels (CTAS 404684e; array form CTAS fd30421) ───────────────────────────────────────────
 namespace {
 // TPS40200 as catalogued + its pins[] (TAS row 475838b) + gateDrive.outputLevels as the TAS row ca7dff9 states it: one
