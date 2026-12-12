@@ -432,6 +432,318 @@
             "name": "PowerPAD",
             "function": "thermalPad"
           }
+        ],
+        "pinsByPackage": [
+          {
+            "package": "HTSSOP-28",
+            "orderableCodes": [
+              "LM5175PWPR",
+              "LM5175PWPRG4",
+              "LM5175PWPT"
+            ],
+            "pins": [
+              {
+                "pin": "1",
+                "name": "EN/UVLO",
+                "function": "enable"
+              },
+              {
+                "pin": "2",
+                "name": "VIN",
+                "function": "vin"
+              },
+              {
+                "pin": "3",
+                "name": "VISNS",
+                "function": "vSense"
+              },
+              {
+                "pin": "4",
+                "name": "MODE",
+                "function": "modeSelect"
+              },
+              {
+                "pin": "5",
+                "name": "DITH",
+                "function": "frequencySet"
+              },
+              {
+                "pin": "6",
+                "name": "RT/SYNC",
+                "function": "rt"
+              },
+              {
+                "pin": "7",
+                "name": "SLOPE",
+                "function": "slopeCompensation"
+              },
+              {
+                "pin": "8",
+                "name": "SS",
+                "function": "softStart"
+              },
+              {
+                "pin": "9",
+                "name": "COMP",
+                "function": "compensation"
+              },
+              {
+                "pin": "10",
+                "name": "AGND",
+                "function": "agnd"
+              },
+              {
+                "pin": "11",
+                "name": "FB",
+                "function": "feedback"
+              },
+              {
+                "pin": "12",
+                "name": "VOSNS",
+                "function": "vSense"
+              },
+              {
+                "pin": "13",
+                "name": "ISNS(–)",
+                "function": "currentSenseNegative"
+              },
+              {
+                "pin": "14",
+                "name": "ISNS(+)",
+                "function": "currentSensePositive"
+              },
+              {
+                "pin": "15",
+                "name": "CSG",
+                "function": "currentSenseNegative"
+              },
+              {
+                "pin": "16",
+                "name": "CS",
+                "function": "currentSensePositive"
+              },
+              {
+                "pin": "17",
+                "name": "PGOOD",
+                "function": "powerGood"
+              },
+              {
+                "pin": "18",
+                "name": "SW2",
+                "function": "switchNode"
+              },
+              {
+                "pin": "19",
+                "name": "HDRV2",
+                "function": "gateHighSide"
+              },
+              {
+                "pin": "20",
+                "name": "BOOT2",
+                "function": "bootstrap"
+              },
+              {
+                "pin": "21",
+                "name": "LDRV2",
+                "function": "gateLowSide"
+              },
+              {
+                "pin": "22",
+                "name": "PGND",
+                "function": "pgnd"
+              },
+              {
+                "pin": "23",
+                "name": "VCC",
+                "function": "vcc"
+              },
+              {
+                "pin": "24",
+                "name": "BIAS",
+                "function": "vbias"
+              },
+              {
+                "pin": "25",
+                "name": "LDRV1",
+                "function": "gateLowSide"
+              },
+              {
+                "pin": "26",
+                "name": "BOOT1",
+                "function": "bootstrap"
+              },
+              {
+                "pin": "27",
+                "name": "HDRV1",
+                "function": "gateHighSide"
+              },
+              {
+                "pin": "28",
+                "name": "SW1",
+                "function": "switchNode"
+              },
+              {
+                "pin": "PAD",
+                "name": "PowerPAD",
+                "function": "thermalPad"
+              }
+            ]
+          },
+          {
+            "package": "QFN-28",
+            "orderableCodes": [
+              "LM5175RHFR",
+              "LM5175RHFT",
+              "LM5175RHFTG4"
+            ],
+            "pins": [
+              {
+                "pin": "1",
+                "name": "MODE",
+                "function": "modeSelect"
+              },
+              {
+                "pin": "2",
+                "name": "DITH",
+                "function": "frequencySet"
+              },
+              {
+                "pin": "3",
+                "name": "RT/SYNC",
+                "function": "rt"
+              },
+              {
+                "pin": "4",
+                "name": "SLOPE",
+                "function": "slopeCompensation"
+              },
+              {
+                "pin": "5",
+                "name": "SS",
+                "function": "softStart"
+              },
+              {
+                "pin": "6",
+                "name": "COMP",
+                "function": "compensation"
+              },
+              {
+                "pin": "7",
+                "name": "AGND",
+                "function": "agnd"
+              },
+              {
+                "pin": "8",
+                "name": "FB",
+                "function": "feedback"
+              },
+              {
+                "pin": "9",
+                "name": "VOSNS",
+                "function": "vSense"
+              },
+              {
+                "pin": "10",
+                "name": "ISNS(–)",
+                "function": "currentSenseNegative"
+              },
+              {
+                "pin": "11",
+                "name": "ISNS(+)",
+                "function": "currentSensePositive"
+              },
+              {
+                "pin": "12",
+                "name": "CSG",
+                "function": "currentSenseNegative"
+              },
+              {
+                "pin": "13",
+                "name": "CS",
+                "function": "currentSensePositive"
+              },
+              {
+                "pin": "14",
+                "name": "PGOOD",
+                "function": "powerGood"
+              },
+              {
+                "pin": "15",
+                "name": "SW2",
+                "function": "switchNode"
+              },
+              {
+                "pin": "16",
+                "name": "HDRV2",
+                "function": "gateHighSide"
+              },
+              {
+                "pin": "17",
+                "name": "BOOT2",
+                "function": "bootstrap"
+              },
+              {
+                "pin": "18",
+                "name": "LDRV2",
+                "function": "gateLowSide"
+              },
+              {
+                "pin": "19",
+                "name": "PGND",
+                "function": "pgnd"
+              },
+              {
+                "pin": "20",
+                "name": "VCC",
+                "function": "vcc"
+              },
+              {
+                "pin": "21",
+                "name": "BIAS",
+                "function": "vbias"
+              },
+              {
+                "pin": "22",
+                "name": "LDRV1",
+                "function": "gateLowSide"
+              },
+              {
+                "pin": "23",
+                "name": "BOOT1",
+                "function": "bootstrap"
+              },
+              {
+                "pin": "24",
+                "name": "HDRV1",
+                "function": "gateHighSide"
+              },
+              {
+                "pin": "25",
+                "name": "SW1",
+                "function": "switchNode"
+              },
+              {
+                "pin": "26",
+                "name": "EN/UVLO",
+                "function": "enable"
+              },
+              {
+                "pin": "27",
+                "name": "VIN",
+                "function": "vin"
+              },
+              {
+                "pin": "28",
+                "name": "VISNS",
+                "function": "vSense"
+              },
+              {
+                "pin": "PAD",
+                "name": "PowerPAD",
+                "function": "thermalPad"
+              }
+            ]
+          }
         ]
       }
     },

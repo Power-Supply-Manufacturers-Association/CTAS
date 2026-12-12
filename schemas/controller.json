@@ -740,6 +740,41 @@
                         "$ref": "#/$defs/pin"
                     }
                 },
+                "pinsByPackage": {
+                    "description": "Pin maps per package, for a part whose packages number their pins differently (LM5175: HTSSOP PWP and VQFN RHF). Alongside `pins`, which stays the part's canonical map; a consumer that knows the package or the order code in use reads the entry that names it.",
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                            "package",
+                            "pins"
+                        ],
+                        "properties": {
+                            "package": {
+                                "$ref": "./utils.json#/$defs/packageType"
+                            },
+                            "orderableCodes": {
+                                "description": "The part's orderable codes (manufacturerInfo.orderableCodes[].code) supplied in this package.",
+                                "type": "array",
+                                "minItems": 1,
+                                "uniqueItems": true,
+                                "items": {
+                                    "$ref": "https://psma.com/peas/utils.json#/$defs/orderableCode/properties/code"
+                                }
+                            },
+                            "pins": {
+                                "description": "This package's pin map, as `pins`.",
+                                "type": "array",
+                                "minItems": 1,
+                                "items": {
+                                    "$ref": "#/$defs/pin"
+                                }
+                            }
+                        }
+                    }
+                },
                 "digitalInterface": {
                     "$ref": "#/$defs/digitalInterface"
                 },
@@ -2006,7 +2041,7 @@
                     "minimum": 0
                 },
                 "phaseShift": {
-                    "description": "Phase shift applied when synced, in degrees.",
+                    "description": "Delay of the chip's sync output (pin function `syncOut`) relative to its own switching cycle, in degrees (LM25122-Q1: 180, SNVSAF0B 7.4.4).",
                     "type": "number"
                 }
             }

@@ -49,6 +49,7 @@ CTAS  (https://psma.com/ctas/CTAS.json)   { inputs, controller, outputs }
 │   │       │                modeStrap, frequencyDither }
 │   │       ├─ protections[] { kind*, threshold, hysteresis, mode, restartDelay, responseTime, rail }
 │   │       ├─ pins[]       { pin*, name*, function* }         (slim map for stencil wiring; the shared PEAS pin base — designator is the string `pin`, vocabulary is PEAS `pinFunction`, hoisted from CTAS controllerPinFunction 2026-08)
+│   │       ├─ pinsByPackage[]  { package* (packageType), orderableCodes[] (codes of manufacturerInfo.orderableCodes), pins[]* (as `pins`) }   (parts whose packages number their pins differently; `pins` stays the canonical map)
 │   │       ├─ digitalInterface { kind, maxClock, revision, address{}, configurableViaNvm,
 │   │       │                     nonvolatileConfig{}, telemetry[], vidDac{}, digitalControl{} }
 │   │       ├─ thermal     → datasheetInfoThermal + {maximumJunctionTemperature, thetaJA, thetaJC}
@@ -246,7 +247,7 @@ pin's `function` is a gate-drive role (`gate`, `pwmOutput`, `gateHighSide`, `gat
 | `brownOut` | offline PWM/LLC/PFC | bulk-node `threshold`/`hysteresis` (NOT VCC UVLO units) |
 | `pfc` | PFC controllers | `multiplierInput`, `lineFeedforward`, `frequencyFoldbackFloor`, `valleySwitching` |
 | `loadLine` | multiphase VR | droop `slope`, `dcrSenseSupported` |
-| `synchronization` | parallelable / interleaved | `role` (master/slave), `frequencyMultiplier`, `phaseShift` (inter-chip) |
+| `synchronization` | parallelable / interleaved | `role` (master/slave), `frequencyMultiplier`, `phaseShift` (degrees: delay of the chip's sync output, pin function `syncOut`, relative to its own switching cycle) |
 | `integratedPowerStage` | GaN/Si power-stage ICs, controllers with an internal FET | `semiconductorRef` → a SAS device (CTAS owns only the driver/protection half; FET physics live in SAS), or, when no SAS record exists for a FET that lives only inside the controller, `onResistancePoints[]` (`{onResistance*` PEAS `dimensionWithTolerance` ohm, typical in `nominal` / bound in `maximum`, `junctionTemperature` °C, `gateDriveVoltage` V, `drainCurrent` A`}`, one row per printed condition; TPS92515: 290 mΩ typ / 500 mΩ max at V_BOOT 5 V, 25 °C, 200 mA). The two are mutually exclusive; `switchCount`. A converter IC lists each switch with its pins, role and current limits in `switches[]` (ABT #3541, see the behavioural section) |
 | `ledDriver` | `ledDriver` only (2026-12-05; the schema refuses it on any other category) | `regulatedQuantity` (`outputCurrent`), `dimmingMethods[]` (unique: `analog` / `pwm` / `shuntFet` / `none`), `currentSenseThreshold` (PEAS `dimensionWithTolerance`, V, at the full-scale setting), `analogDimmingGain` (V/V), `analogDimmingRange` (`dimensionWithTolerance`, V). The switching law stays in `function.modulation` / `intendedTopologies` / `electrical.oscillator` (TPS92515: `constantOffTime`, `buckConverter`) |
 | `hotSwap` (addition) | `highSideSwitch` | `currentSenseRatio` (PEAS `dimensionWithTolerance`, dimensionless k_ILIS = I_LOAD / I_SENSE of a current-output sense pin; a voltage-output monitor stays `currentMonitorGain`, V/A). The block's other fields serve `highSideSwitch` and `powerMux` unchanged (`currentLimit`, `onResistance`, `reverseBlocking`, `faultResponse`) |

@@ -577,6 +577,26 @@ def main():
         ("@root", True,  {**sr_ton, B: {**sr2_no_timers, "minimumOffTime": 400e-9}}),  # only minimumOnTime stated
         ("@root", False, {**sr_ton, B: {**sr2_no_timers, "minimumOnTime": 375e-9}}),
     ]
+    # 2026-12-12 (Alf): pinsByPackage beside pins; synchronization.phaseShift
+    def with_pkg(entries):
+        d = json.loads(json.dumps(part))
+        d["manufacturerInfo"]["datasheetInfo"]["pinsByPackage"] = entries
+        return d
+    pk = {"package": "QFN-28", "orderableCodes": ["LM5175RHFR"], "pins": [{"pin": "3", "name": "RT/SYNC", "function": "rt"}]}
+    cases += [
+        ("@root", True,  with_pkg([{**pk, "package": "HTSSOP-28", "orderableCodes": ["LM5175PWPR"]}, pk])),
+        ("@root", True,  with_pkg([{k: v for k, v in pk.items() if k != "orderableCodes"}])),
+        ("@root", False, with_pkg([{k: v for k, v in pk.items() if k != "package"}])),
+        ("@root", False, with_pkg([{k: v for k, v in pk.items() if k != "pins"}])),
+        ("@root", False, with_pkg([{**pk, "pins": []}])),
+        ("@root", False, with_pkg([{**pk, "pins": [{"pin": "3", "function": "rt"}]}])),       # name is required, as in pins
+        ("@root", False, with_pkg([{**pk, "orderableCodes": [{"code": "LM5175RHFR"}]}])),      # codes, not orderableCode objects
+        ("@root", False, with_pkg([{**pk, "packing": "reel"}])),                              # closed
+        ("@root", False, with_pkg([])),
+        ("synchronization", True,  {"role": "masterSlave", "phaseShift": 180}),
+        ("synchronization", False, {"role": "masterSlave", "phaseShift": "180deg"}),
+        ("synchronization", False, {"role": "masterSlave", "phaseDelay": 180}),
+    ]
     # DRAFT 2026-12-07: chargePump / idealDiodeController / pmic / motorDriver / wirelessPowerController blocks,
     # each allowed only on its own category; hotSwap.currentSenseRatio for protected high-side switches
     def with_cat(cat, blk=None, val=None):
