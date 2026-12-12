@@ -147,7 +147,7 @@ enum class CtasConversionReason {
                                // caller may stage readable model values in CtasContext::vendorModelValues. missing()
                                // names each quantity as '<record path>#<quantity>'.
     NoFrequencySolution,       // a printed oscillator equation that must be solved for f (polynomialRC) has no f > 0 at
-                               // the circuit's R_T / C_T. (Solutions that all lie outside validRange: OutOfCurveRange.)
+                               // the circuit's R_T / C_T. (Solutions all further outside it: OutOfCurveRange.)
     AmbiguousFrequencySolution // several f inside validRange solve that equation: the sheet does not say which one
                                // the part runs at
 };
@@ -398,11 +398,27 @@ nlohmann::json ctas_to_cias(const nlohmann::json& peas,
 // OutOfCurveRange).
 std::optional<double> oscillator_frequency(const nlohmann::json& peas, const CtasContext& context);
 
+// Where a frequency computed from the circuit's R_T / C_T lies in the sheet's frequency curve or the equation's validRange.
+// OutsideRecommendedRange (Alf 2026-12-12, ABT #3049 ruling 50): outside validRange by less than the part's own printed
+// frequency tolerance (electrical.oscillator.frequencyAccuracy) times the violated limit, (typ - min) / typ below the
+// range and (max - typ) / typ above it. Anything further out, or with that tolerance not printed, is OutOfCurveRange.
+// A value off a frequencyCurve has no computed frequency (never extrapolated), so it is never OutsideRecommendedRange.
+enum class FrequencyRangeStatus { Within, OutsideRecommendedRange };
+struct ClockFrequency {
+    double frequency = 0.0;                           // Hz
+    std::optional<FrequencyRangeStatus> rangeStatus;  // unset: not computed from R_T / C_T (fixed, synchronised, stated)
+};
+
+// oscillator_frequency with its range status. Same values, same exceptions.
+std::optional<ClockFrequency> oscillator_clock(const nlohmann::json& peas, const CtasContext& context);
+
 // Oscillator frequency forms: frequencyCurve (log-log, OutOfCurveRange outside the curve) and frequencyEquation
 // (CTAS c9bf2fb: inverseRC f = 1/(k R C), inverseR f = k/R, inverseC f = k/C, powerR f = k R^-n, evaluated at the
-// context's R_T / C_T; OutOfCurveRange when the result leaves validRange). polynomialRC prints R_T as a function of f
+// context's R_T / C_T; OutOfCurveRange when the result leaves validRange by the printed frequency tolerance or more, see
+// FrequencyRangeStatus). polynomialRC prints R_T as a function of f
 // and C_T, 1/R = kFC f C + kF2 f^2 + kF f + k0 + kC C + kC2 C^2, and is solved for f > 0: NoFrequencySolution when no f
-// solves it, OutOfCurveRange when none of the solutions lies in validRange, AmbiguousFrequencySolution when several do,
+// solves it, AmbiguousFrequencySolution when several solutions lie in validRange; when none does, the same rule over the
+// solutions within the printed tolerance of it (one: taken, several: ambiguous, none: OutOfCurveRange),
 // InvalidDatasheetValue when the stated coefficients leave no term in f. A record stating both reads the curve
 // when the circuit's value lies inside the curve, and the equation otherwise (the schema's stated preference).
 
@@ -438,6 +454,8 @@ std::optional<double> current_sense_gain(const nlohmann::json& peas, const CtasC
 // controller without a behavioral block. Throws as oscillator_frequency, plus MissingDatasheetField /
 // Unsupported when a part-form clocked scheme has no usable oscillator.
 std::optional<double> lowered_switching_frequency(const nlohmann::json& peas, const CtasContext& context);
+// lowered_switching_frequency with its range status. Same values, same exceptions.
+std::optional<ClockFrequency> lowered_clock(const nlohmann::json& peas, const CtasContext& context);
 
 // ── Four-switch buck-boost (behavioral.controlScheme fourSwitchBuckBoost; CTAS 0a77b81 + a29af09, ABT #3543) ──────
 // A catalogue part only. The leaf runs on internal 0 / 1 logic and drives the four gate outputs through

@@ -1264,18 +1264,23 @@ std::optional<double> current_sense_gain(const json& peas, const CtasContext& ct
 }
 
 std::optional<double> lowered_switching_frequency(const json& peas, const CtasContext& ctx) {
+    const std::optional<ClockFrequency> c = lowered_clock(peas, ctx);
+    return c ? std::optional(c->frequency) : std::nullopt;
+}
+
+std::optional<ClockFrequency> lowered_clock(const json& peas, const CtasContext& ctx) {
     const json& ctrl = controller_of(peas);
     if (!ctrl.contains("behavioral")) return std::nullopt;
     const json& b = ctrl.at("behavioral");
     if (is_unclocked_part_scheme(b)) return std::nullopt;   // ABT #3541: variable frequency, no clock
     if (!uses_part_form(peas)) {
-        if (b.contains("switchingFrequency")) return req_num(b, "switchingFrequency");
+        if (b.contains("switchingFrequency")) return ClockFrequency{req_num(b, "switchingFrequency"), std::nullopt};
         return std::nullopt;
     }
     if (b.contains("ramp")) part_form_ramp(ctrl, b);
     else if (!is_four_switch_buck_boost(peas)) part_form_internal_gain(ctrl, b);
     if (req_str(b, "controlScheme") == "quasiResonant") return std::nullopt;   // valley-switched: no clock
-    if (const std::optional<double> f = oscillator_frequency(peas, ctx)) return f;
+    if (const std::optional<ClockFrequency> f = oscillator_clock(peas, ctx)) return f;
     const json* ds = datasheet_of(ctrl);
     const std::string path = std::string(kDs) + "electrical.oscillator";
     if (!ds || !ds->contains("electrical") || !ds->at("electrical").contains("oscillator"))
@@ -1288,6 +1293,39 @@ std::optional<double> lowered_switching_frequency(const json& peas, const CtasCo
 }
 
 namespace {
+// The printed bound of a dimensionWithTolerance; nullopt when that bound is not printed (the resolver would fall back to
+// another one).
+std::optional<double> printed_bound(const json& dim, const char* key, PEAS::DimensionalValues which) {
+    if (!dim.is_object() || !dim.contains(key) || !dim.at(key).is_number()) return std::nullopt;
+    return PEAS::resolve_dimensional_values(dim, which);
+}
+
+// The part-to-part frequency tolerance the sheet prints, relative to its typical value, on the side of the violated limit:
+// (typ - min) / typ below the range, (max - typ) / typ above it (electrical.oscillator.frequencyAccuracy). nullopt when
+// the record states none, or the sheet does not print the typical value or that side's bound.
+std::optional<double> printed_frequency_tolerance(const json& osc, const std::string& path, bool below) {
+    if (!osc.contains("frequencyAccuracy")) return std::nullopt;
+    const json& acc = osc.at("frequencyAccuracy");
+    const std::string apath = path + ".frequencyAccuracy";
+    if (!acc.contains("frequency"))
+        fail(CtasConversionReason::MissingDatasheetField, {apath + ".frequency"}, "frequencyAccuracy states no frequency");
+    if (!acc.contains("conditions") || !(acc.at("conditions").contains("timingResistance")
+                                         || acc.at("conditions").contains("timingCapacitance")))
+        fail(CtasConversionReason::MissingDatasheetField,
+             {apath + ".conditions.timingResistance", apath + ".conditions.timingCapacitance"},
+             "frequencyAccuracy states neither the R_T nor the C_T its row is printed at");
+    const json& dim = acc.at("frequency");
+    const std::optional<double> typ = printed_bound(dim, "nominal", PEAS::DimensionalValues::NOMINAL);
+    const std::optional<double> bound = below ? printed_bound(dim, "minimum", PEAS::DimensionalValues::MINIMUM)
+                                              : printed_bound(dim, "maximum", PEAS::DimensionalValues::MAXIMUM);
+    if (!typ || !bound) return std::nullopt;
+    if (!(*typ > 0.0) || !(*bound > 0.0) || (below ? *bound > *typ : *bound < *typ))
+        fail(CtasConversionReason::InvalidDatasheetValue, {apath + ".frequency"},
+             "frequencyAccuracy states " + num(*bound) + " Hz as the " + (below ? "minimum" : "maximum") + " of a typical " +
+             num(*typ) + " Hz");
+    return std::abs(*bound - *typ) / *typ;
+}
+
 // The f > 0 with a f^2 + b f + c = 0, ascending (a double root once); a may be 0. The larger-magnitude root is taken
 // from the sum that does not cancel and the other from the product of the roots, so a tiny a costs no digits.
 std::vector<double> positive_quadratic_roots(double a, double b, double c, const std::string& epath) {
@@ -1310,7 +1348,7 @@ std::vector<double> positive_quadratic_roots(double a, double b, double c, const
 }
 }  // namespace
 
-std::optional<double> oscillator_frequency(const json& peas, const CtasContext& ctx) {
+std::optional<ClockFrequency> oscillator_clock(const json& peas, const CtasContext& ctx) {
     const json& ctrl = controller_of(peas);
     const json* ds = datasheet_of(ctrl);
     if (!ds || !ds->contains("electrical") || !ds->at("electrical").contains("oscillator"))
@@ -1334,12 +1372,12 @@ std::optional<double> oscillator_frequency(const json& peas, const CtasContext& 
         if (!osc.contains("fixedFrequency"))
             fail(CtasConversionReason::MissingDatasheetField, {path + ".fixedFrequency"},
                  "a 'fixed' oscillator states no fixedFrequency");
-        return PEAS::resolve_dimensional_values(osc.at("fixedFrequency"));
+        return ClockFrequency{PEAS::resolve_dimensional_values(osc.at("fixedFrequency")), std::nullopt};
     }
     if (prog != "resistor" && prog != "capacitor" && prog != "resistorCapacitor")
         fail(CtasConversionReason::Unsupported, {path + ".programming"},
              "unknown oscillator programming '" + prog + "'");
-    if (ctx.synchronizedFrequency) return *ctx.synchronizedFrequency;
+    if (ctx.synchronizedFrequency) return ClockFrequency{*ctx.synchronizedFrequency, std::nullopt};
     const bool hasCurve = osc.contains("frequencyCurve"), hasEq = osc.contains("frequencyEquation");
     if (!hasCurve && !hasEq)
         fail(CtasConversionReason::MissingDatasheetField, {path + ".frequencyCurve", path + ".frequencyEquation"},
@@ -1357,7 +1395,8 @@ std::optional<double> oscillator_frequency(const json& peas, const CtasContext& 
         const std::string cpath = path + ".frequencyCurve";
         // A record stating both reads the curve inside its range and the printed equation outside it (CTAS c9bf2fb).
         try {
-            if (prog == "capacitor") return curve_log_log(curve, *ctx.timingCapacitance, cpath, "C_T");
+            if (prog == "capacitor")
+                return ClockFrequency{curve_log_log(curve, *ctx.timingCapacitance, cpath, "C_T"), FrequencyRangeStatus::Within};
             if (prog == "resistorCapacitor") {
                 // The curve is f(R_T) at ONE stated C_T: it can be read only at that C_T.
                 if (!curve.contains("conditions") || !curve.at("conditions").contains("timingCapacitance"))
@@ -1369,7 +1408,7 @@ std::optional<double> oscillator_frequency(const json& peas, const CtasContext& 
                          "the datasheet curve is stated at C_T = " + num(ctCurve) + " F and the circuit's "
                          "C_T is " + num(*ctx.timingCapacitance) + " F");
             }
-            return curve_log_log(curve, *ctx.timingResistance, cpath, "R_T");
+            return ClockFrequency{curve_log_log(curve, *ctx.timingResistance, cpath, "R_T"), FrequencyRangeStatus::Within};
         } catch (const CtasConversionError& e) {
             if (!hasEq || e.reason() != CtasConversionReason::OutOfCurveRange) throw;
         }
@@ -1458,21 +1497,40 @@ std::optional<double> oscillator_frequency(const json& peas, const CtasContext& 
         fail(CtasConversionReason::MissingDatasheetField, {epath + ".validRange.minimum", epath + ".validRange.maximum"},
              "frequencyEquation validRange states neither bound");
     if (solutions.empty()) solutions.push_back(f);
+    const std::optional<double> low = vr.contains("minimum") ? std::optional(vr.at("minimum").get<double>()) : std::nullopt;
+    const std::optional<double> high = vr.contains("maximum") ? std::optional(vr.at("maximum").get<double>()) : std::nullopt;
     std::vector<double> inRange;
     for (double s : solutions)
-        if (!(vr.contains("minimum") && s < vr.at("minimum").get<double>())
-            && !(vr.contains("maximum") && s > vr.at("maximum").get<double>()))
-            inRange.push_back(s);
+        if (!(low && s < *low) && !(high && s > *high)) inRange.push_back(s);
     if (inRange.size() > 1)
         fail(CtasConversionReason::AmbiguousFrequencySolution, {epath},
              "the printed equation has two solutions in its valid range at the circuit's timing components: " +
              num(inRange[0]) + " Hz and " + num(inRange[1]) + " Hz");
-    if (inRange.empty())
+    if (!inRange.empty()) return ClockFrequency{inRange.front(), FrequencyRangeStatus::Within};
+    // No solution in the range (Alf 2026-12-12, ABT #3049 ruling 50): one is taken, labelled, when its gap to the limit it
+    // violates is smaller than the sheet's own printed frequency tolerance times that limit. A solution inside the range
+    // always comes first, so a second root just outside it is never a candidate.
+    std::vector<double> nearRange;
+    for (double s : solutions) {
+        const bool below = low && s < *low;
+        const double limit = below ? *low : *high;
+        const std::optional<double> tolerance = printed_frequency_tolerance(osc, path, below);
+        if (tolerance && std::abs(s - limit) < *tolerance * limit) nearRange.push_back(s);
+    }
+    if (nearRange.size() > 1)
+        fail(CtasConversionReason::AmbiguousFrequencySolution, {epath},
+             "the printed equation has two solutions within the printed frequency tolerance of its valid range at the "
+             "circuit's timing components: " + num(nearRange[0]) + " Hz and " + num(nearRange[1]) + " Hz");
+    if (nearRange.empty())
         fail(CtasConversionReason::OutOfCurveRange, {epath + ".validRange"},
              "the printed equation gives " + num(solutions.front()) + " Hz at the circuit's timing component(s), outside its valid "
-             "range [" + (vr.contains("minimum") ? num(vr.at("minimum").get<double>()) : std::string("-")) + ", " +
-             (vr.contains("maximum") ? num(vr.at("maximum").get<double>()) : std::string("-")) + "] Hz");
-    return inRange.front();
+             "range [" + (low ? num(*low) : std::string("-")) + ", " + (high ? num(*high) : std::string("-")) + "] Hz");
+    return ClockFrequency{nearRange.front(), FrequencyRangeStatus::OutsideRecommendedRange};
+}
+
+std::optional<double> oscillator_frequency(const json& peas, const CtasContext& ctx) {
+    const std::optional<ClockFrequency> c = oscillator_clock(peas, ctx);
+    return c ? std::optional(c->frequency) : std::nullopt;
 }
 
 ErrorAmplifierModel error_amplifier(const json& peas) {
@@ -1581,13 +1639,6 @@ std::string listed_pin(const json& ds, const json& o, const std::string& path, c
         if (p.contains("name") && p.at("name").is_string() && p.at("name").get<std::string>() == pin) return pin;
     fail(CtasConversionReason::InvalidDatasheetValue, {path + key},
          path + key + " names pin '" + pin + "', which pins[] does not list");
-}
-
-// The printed bound of a dimensionWithTolerance; nullopt when that bound is not printed (the resolver would fall back to
-// another one).
-std::optional<double> printed_bound(const json& dim, const char* key, PEAS::DimensionalValues which) {
-    if (!dim.is_object() || !dim.contains(key) || !dim.at(key).is_number()) return std::nullopt;
-    return PEAS::resolve_dimensional_values(dim, which);
 }
 
 } // namespace

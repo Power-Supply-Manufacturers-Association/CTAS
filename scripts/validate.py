@@ -26,6 +26,8 @@ Four gates:
      refused as it should (closed, gain > 0, dimensionWithTolerance values), a fourSwitchBuckBoost part must state it with
      offset and gain (it replaced behavioral.comparatorOffset), controlInput.pin names a pin of the part; oscillator forms
      inverseROffset / inverseAffineR / polynomialRC; frequencyRange needs at least one bound.
+  9. oscillator.frequencyAccuracy (2026-12-12 ruling): closed, frequency and conditions (R_T and / or C_T) both required,
+     only for a part programmed by R and / or C.
 """
 import glob
 import json
@@ -763,6 +765,7 @@ def main():
     # 2026-12-10 (Alf, COMP-to-PWM ruling): electrical.controlInput, two oscillator laws, an open frequency bound
     ci = {"pin": "COMP", "offset": {"nominal": 1.4}, "gain": {"nominal": 0.33}}
     vr = {"minimum": 5e4, "maximum": 7.5e5}
+    acc = {"frequency": {"minimum": 406e3, "nominal": 475e3, "maximum": 550e3}, "conditions": {"timingResistance": 40e3}}
     prc = {"form": "polynomialRC", "kFC": 0.058, "kF2": 8e-19, "kF": 1.4e-13, "k0": -1.5e-7, "kC": 1700, "kC2": -4e12,
            "validRange": {"minimum": 35e3, "maximum": 1e6}}
     cases += [
@@ -819,6 +822,26 @@ def main():
         ("oscillator", False, {"programming": "resistorCapacitor", "frequencyEquation": {**prc, "kFC": "5.8e-2"}}),
         ("oscillator", False, {"programming": "resistor", "frequencyEquation": prc}),                             # needs R and C
         ("oscillator", False, {"programming": "capacitor", "frequencyEquation": prc}),
+        # 2026-12-12 (Alf): frequencyAccuracy, LM3481 SNVS346I p.5 (RFA) and TPS40210 SLUS772G p.5 (RRC, CRC)
+        ("oscillator", True,  {"programming": "resistor", "frequencyAccuracy": acc}),
+        ("oscillator", True,  {"programming": "resistorCapacitor", "frequencyEquation": prc, "frequencyAccuracy": {
+            "frequency": {"minimum": 260e3, "nominal": 300e3, "maximum": 340e3},
+            "conditions": {"timingResistance": 182e3, "timingCapacitance": 330e-12}}}),
+        ("oscillator", True,  {"programming": "capacitor", "frequencyAccuracy": {**acc, "conditions": {"timingCapacitance": 1e-10}}}),
+        ("oscillator", True,  {"programming": "resistor",
+                               "frequencyAccuracy": {**acc, "frequency": {"nominal": 475e3, "maximum": 550e3}}}),   # no printed min
+        ("oscillator", False, {"programming": "fixed", "fixedFrequency": {"nominal": 1e5}, "frequencyAccuracy": acc}),
+        ("oscillator", False, {"programming": "variable", "frequencyAccuracy": acc}),
+        ("oscillator", False, {"programming": "resistor", "frequencyAccuracy": {"frequency": acc["frequency"]}}),
+        ("oscillator", False, {"programming": "resistor", "frequencyAccuracy": {"conditions": acc["conditions"]}}),
+        ("oscillator", False, {"programming": "resistor", "frequencyAccuracy": {**acc, "conditions": {}}}),      # R_T or C_T
+        ("oscillator", False, {"programming": "resistor", "frequencyAccuracy": {**acc, "conditions": {"timingResistance": 0}}}),
+        ("oscillator", False, {"programming": "resistor", "frequencyAccuracy": {
+            **acc, "conditions": {"timingResistance": 40e3, "temperature": 25}}}),                                # closed
+        ("oscillator", False, {"programming": "resistor", "frequencyAccuracy": {**acc, "tolerance": 0.15}}),      # closed
+        ("oscillator", False, {"programming": "resistor", "frequencyAccuracy": {**acc, "frequency": 475e3}}),     # bare number
+        ("oscillator", False, {"programming": "resistor", "frequencyAccuracy": {
+            **acc, "frequency": {"typical": 475e3}}}),                                                            # sealed
         ("frequencyRange", True,  {"maximum": 1e6}),
         ("frequencyRange", True,  {"minimum": 1e5}),
         ("frequencyRange", True,  {"minimum": 1e5, "maximum": 1e6}),

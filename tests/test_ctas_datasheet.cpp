@@ -568,6 +568,143 @@ TEST_CASE("frequencyEquation polynomialRC: none, one or several solutions in the
     CHECK(typed_error([&] { CTAS::oscillator_frequency(d, x); }).reason() == CtasConversionReason::InvalidDatasheetValue);
 }
 
+// electrical.oscillator.frequencyAccuracy (CTAS controller.json, ABT #3049 ruling 50): a frequency outside validRange is
+// taken only when its gap to the violated limit is smaller than the printed relative tolerance times that limit.
+namespace {
+using CTAS::FrequencyRangeStatus;
+const std::string kAccPath = "manufacturerInfo.datasheetInfo.electrical.oscillator.frequencyAccuracy";
+// LM3481 SNVS346I: Eq.16 f = 2.2e10 / (RFA + 5740), range 100 kHz to 1 MHz, EC table p.5 406 / 475 / 550 kHz at
+// RFA = 40 kohm. Held on the LM3478 part form, which has the same scheme.
+json lm3481_oscillator() {
+    json d = lm3478_part_form();
+    oscillator(d) = {{"programming", "resistor"}, {"programmingPin", "FA/SD"},
+                     {"frequencyEquation", {{"form", "inverseROffset"}, {"k", 2.2e10}, {"r0", 5740.0},
+                                            {"validRange", {{"minimum", 100e3}, {"maximum", 1e6}}}}},
+                     {"frequencyAccuracy", {{"frequency", {{"minimum", 406e3}, {"nominal", 475e3}, {"maximum", 550e3}}},
+                                            {"conditions", {{"timingResistance", 40e3}}}}}};
+    return d;
+}
+// R_FA that Eq.16 turns into f.
+double rfa(double f) { return 2.2e10 / f - 5740.0; }
+}  // namespace
+
+TEST_CASE("frequencyAccuracy: PMP20183's LM3481 at 215 kohm, 99.7 kHz, is taken and labelled outside the recommended range",
+          "[ctas][abt3049][frequencyAccuracy]") {
+    const json d = lm3481_oscillator();
+    const auto x = rc(215e3, std::nullopt);
+    const auto c = CTAS::oscillator_clock(d, x);
+    REQUIRE(c);
+    CHECK_THAT(c->frequency, WithinRel(2.2e10 / 220740.0, 1e-12));   // 99.66 kHz: the computed value, not the limit
+    REQUIRE(c->rangeStatus);
+    CHECK(*c->rangeStatus == FrequencyRangeStatus::OutsideRecommendedRange);
+    CHECK(*CTAS::oscillator_frequency(d, x) == c->frequency);
+    auto part = circuit(215e3, 0.05);
+    const auto l = CTAS::lowered_clock(d, part);
+    REQUIRE(l);
+    CHECK(l->frequency == c->frequency);
+    CHECK(*l->rangeStatus == FrequencyRangeStatus::OutsideRecommendedRange);
+    CHECK(*CTAS::lowered_switching_frequency(d, part) == c->frequency);
+    CHECK_THAT(emit(CTAS::ctas_to_cias(d, ds_fid(), "U1", part)), ContainsSubstring(" 1.003363636e-05)"));   // the leaf's period
+}
+
+TEST_CASE("frequencyAccuracy: each side uses its own printed bound; the gap must be smaller than tolerance x limit",
+          "[ctas][abt3049][frequencyAccuracy]") {
+    const json d = lm3481_oscillator();
+    auto status = [&](double f) { return *CTAS::oscillator_clock(d, rc(rfa(f), std::nullopt))->rangeStatus; };
+    auto refused = [&](double f) {
+        const auto e = typed_error([&] { CTAS::oscillator_clock(d, rc(rfa(f), std::nullopt)); });
+        CHECK(e.missing() == std::vector<std::string>{kEqPath + ".validRange"});
+        return e.reason() == CtasConversionReason::OutOfCurveRange;
+    };
+    // Within: both ends and the middle.
+    CHECK(status(100.001e3) == FrequencyRangeStatus::Within);
+    CHECK(status(475e3) == FrequencyRangeStatus::Within);
+    CHECK(status(999.99e3) == FrequencyRangeStatus::Within);
+    // Below: (475 - 406) / 475 = 14.526 % of 100 kHz -> down to 85.474 kHz.
+    CHECK(status(85.48e3) == FrequencyRangeStatus::OutsideRecommendedRange);
+    CHECK(refused(85.47e3));
+    // Above: (550 - 475) / 475 = 15.789 % of 1 MHz -> up to 1157.89 kHz (the lower side's 14.5 % would stop at 1145).
+    CHECK(status(1157.8e3) == FrequencyRangeStatus::OutsideRecommendedRange);
+    CHECK(refused(1158e3));
+}
+
+TEST_CASE("frequencyAccuracy: not stated, or the needed bound not printed, refuses as before", "[ctas][abt3049][frequencyAccuracy]") {
+    json d = lm3481_oscillator();
+    const auto below = rc(215e3, std::nullopt), above = rc(rfa(1.05e6), std::nullopt);
+    auto reason = [&](const CTAS::CtasContext& x) { return typed_error([&] { CTAS::oscillator_clock(d, x); }).reason(); };
+    auto& acc = oscillator(d)["frequencyAccuracy"];
+    acc["frequency"] = {{"nominal", 475e3}, {"maximum", 550e3}};                     // no printed minimum
+    CHECK(reason(below) == CtasConversionReason::OutOfCurveRange);
+    CHECK(*CTAS::oscillator_clock(d, above)->rangeStatus == FrequencyRangeStatus::OutsideRecommendedRange);
+    acc["frequency"] = {{"nominal", 475e3}, {"minimum", 406e3}};                     // no printed maximum
+    CHECK(reason(above) == CtasConversionReason::OutOfCurveRange);
+    CHECK(*CTAS::oscillator_clock(d, below)->rangeStatus == FrequencyRangeStatus::OutsideRecommendedRange);
+    acc["frequency"] = {{"minimum", 406e3}, {"maximum", 550e3}};                     // no printed typical: never the midpoint
+    CHECK(reason(below) == CtasConversionReason::OutOfCurveRange);
+    CHECK(reason(above) == CtasConversionReason::OutOfCurveRange);
+    acc["frequency"] = {{"minimum", 480e3}, {"nominal", 475e3}, {"maximum", 470e3}};   // a row that contradicts itself
+    auto e = typed_error([&] { CTAS::oscillator_clock(d, below); });
+    CHECK(e.reason() == CtasConversionReason::InvalidDatasheetValue);
+    CHECK(e.missing() == std::vector<std::string>{kAccPath + ".frequency"});
+    CHECK(reason(above) == CtasConversionReason::InvalidDatasheetValue);
+    acc = {{"conditions", {{"timingResistance", 40e3}}}};
+    CHECK(reason(below) == CtasConversionReason::MissingDatasheetField);
+    acc = {{"frequency", {{"minimum", 406e3}, {"nominal", 475e3}}}, {"conditions", json::object()}};
+    CHECK(reason(below) == CtasConversionReason::MissingDatasheetField);
+    oscillator(d).erase("frequencyAccuracy");
+    CHECK(reason(below) == CtasConversionReason::OutOfCurveRange);
+    CHECK(reason(above) == CtasConversionReason::OutOfCurveRange);
+    CHECK(*CTAS::oscillator_clock(d, rc(40e3, std::nullopt))->rangeStatus == FrequencyRangeStatus::Within);
+}
+
+TEST_CASE("frequencyAccuracy with several solutions: one in the range comes first, a near one is taken, two are ambiguous",
+          "[ctas][abt3049][frequencyAccuracy][polynomialRC]") {
+    // TEST INPUT (not catalogue data): at R_T = 100 kohm, 1e-18 (f - 200 kHz)(f - 500 kHz) = 0; +-10 %.
+    json d = tps40210();
+    json& eq = oscillator(d)["frequencyEquation"];
+    eq = {{"form", "polynomialRC"}, {"kFC", 0.0}, {"kF2", 1e-18}, {"kF", -7e-13}, {"k0", 1e-5 + 1e-7}, {"kC", 0.0}, {"kC2", 0.0},
+          {"validRange", {{"minimum", 1e5}, {"maximum", 1e6}}}};
+    oscillator(d)["frequencyAccuracy"] = {{"frequency", {{"minimum", 270e3}, {"nominal", 300e3}, {"maximum", 330e3}}},
+                                          {"conditions", {{"timingResistance", 182e3}, {"timingCapacitance", 330e-12}}}};
+    const auto x = rc(100e3, 100e-12);
+    auto is = [&](double f, FrequencyRangeStatus s) {
+        const auto c = CTAS::oscillator_clock(d, x);
+        REQUIRE(c);
+        CHECK_THAT(c->frequency, WithinRel(f, 1e-6));
+        CHECK(*c->rangeStatus == s);
+    };
+    auto reason = [&] { return typed_error([&] { CTAS::oscillator_clock(d, x); }).reason(); };
+    CHECK(reason() == CtasConversionReason::AmbiguousFrequencySolution);        // both inside
+    eq["validRange"] = {{"minimum", 210e3}, {"maximum", 600e3}};                // 200 kHz is near, 500 kHz is inside
+    is(500e3, FrequencyRangeStatus::Within);
+    eq["validRange"] = {{"minimum", 100e3}, {"maximum", 480e3}};                // 500 kHz is near, 200 kHz is inside
+    is(200e3, FrequencyRangeStatus::Within);
+    eq["validRange"] = {{"minimum", 210e3}, {"maximum", 400e3}};                // only 200 kHz is near
+    is(200e3, FrequencyRangeStatus::OutsideRecommendedRange);
+    eq["validRange"] = {{"minimum", 250e3}, {"maximum", 480e3}};                // only 500 kHz is near
+    is(500e3, FrequencyRangeStatus::OutsideRecommendedRange);
+    eq["validRange"] = {{"minimum", 210e3}, {"maximum", 480e3}};                // both are near
+    CHECK(reason() == CtasConversionReason::AmbiguousFrequencySolution);
+    eq["validRange"] = {{"minimum", 250e3}, {"maximum", 400e3}};                // neither
+    CHECK(reason() == CtasConversionReason::OutOfCurveRange);
+}
+
+TEST_CASE("range status: Within for a curve, unset for a clock not computed from R_T / C_T; a curve is never extrapolated",
+          "[ctas][abt3049][frequencyAccuracy]") {
+    json d = lm3478_part_form();   // test curve 10k..100k ohm
+    CHECK(*CTAS::oscillator_clock(d, rc(40e3, std::nullopt))->rangeStatus == FrequencyRangeStatus::Within);
+    oscillator(d)["frequencyAccuracy"] = {{"frequency", {{"minimum", 200e3}, {"nominal", 300e3}, {"maximum", 400e3}}},
+                                          {"conditions", {{"timingResistance", 40e3}}}};   // test input
+    CHECK(typed_error([&] { CTAS::oscillator_clock(d, rc(101e3, std::nullopt)); }).reason() ==
+          CtasConversionReason::OutOfCurveRange);
+    auto sync = rc(40e3, std::nullopt);
+    sync.synchronizedFrequency = 230e3;
+    CHECK(CTAS::oscillator_clock(d, sync)->frequency == 230e3);
+    CHECK_FALSE(CTAS::oscillator_clock(d, sync)->rangeStatus);
+    oscillator(d) = {{"programming", "fixed"}, {"fixedFrequency", {{"nominal", 100e3}}}};
+    CHECK_FALSE(CTAS::oscillator_clock(d, rc(40e3, std::nullopt))->rangeStatus);
+}
+
 TEST_CASE("a record with a curve and an equation reads the curve inside its range and the equation outside it",
           "[ctas][abt2730][equation]") {
     json d = lm3478_with_test_oscillator();   // test curve 10k..100k ohm

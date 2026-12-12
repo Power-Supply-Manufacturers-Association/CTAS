@@ -1294,17 +1294,36 @@
                         { "description": "1/R = kFC * f * C + kF2 * f^2 + kF * f + k0 + kC * C + kC2 * C^2, the printed timing resistor for a wanted f and C, all six coefficients signed as printed (2026-12-12 ruling; TPS40210 SLUS772G Eq.14 p.16, printed for R in kohm, f in kHz, C in pF: 5.8e-8, 8e-10, 1.4e-7, -1.5e-4, 1.7e-6, -4e-9; stored in SI: kFC = 0.058, kF2 = 8e-19, kF = 1.4e-13, k0 = -1.5e-7, kC = 1700, kC2 = -4e12). A simulator solves it for f > 0 at the circuit's R and C and refuses when no f solves it, when none of the solutions lies in validRange and when several do.", "additionalProperties": false, "required": [ "form", "kFC", "kF2", "kF", "k0", "kC", "kC2", "validRange" ],
                           "properties": { "form": { "const": "polynomialRC" }, "kFC": { "description": "Printed coefficient of f * C, in S/(Hz*F) (dimensionless), signed.", "type": "number" }, "kF2": { "description": "Printed coefficient of f^2, in S/Hz^2, signed.", "type": "number" }, "kF": { "description": "Printed coefficient of f, in S/Hz, signed.", "type": "number" }, "k0": { "description": "Printed constant term, in S, signed.", "type": "number" }, "kC": { "description": "Printed coefficient of C, in S/F, signed.", "type": "number" }, "kC2": { "description": "Printed coefficient of C^2, in S/F^2, signed.", "type": "number" }, "validRange": { "$ref": "#/$defs/frequencyRange" } } }
                     ]
+                },
+                "frequencyAccuracy": {
+                    "description": "How far the programmed frequency spreads from part to part: the electrical-characteristics row that prints f_SW at a stated timing component (LM3481 SNVS346I p.5: 406 / 475 / 550 kHz at RFA = 40 kohm) (2026-12-12 ruling). Only for a part programmed by R and / or C. A consumer accepts a computed frequency outside frequencyEquation.validRange only when its gap to the violated limit is smaller than the relative tolerance times that limit: (typ - min) / typ below the range, (max - typ) / typ above it; it labels the result as outside the recommended range. Without this field, or without the bound it needs, it refuses.",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [ "frequency", "conditions" ],
+                    "properties": {
+                        "frequency": { "description": "The row's printed minimum / typical / maximum, in Hz. An unprinted bound is left out.", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" },
+                        "conditions": {
+                            "description": "The timing component(s) the row is printed at.",
+                            "type": "object",
+                            "additionalProperties": false,
+                            "anyOf": [ { "required": [ "timingResistance" ] }, { "required": [ "timingCapacitance" ] } ],
+                            "properties": {
+                                "timingResistance": { "description": "R_T of the row, in ohms.", "type": "number", "exclusiveMinimum": 0 },
+                                "timingCapacitance": { "description": "C_T of the row, in farads.", "type": "number", "exclusiveMinimum": 0 }
+                            }
+                        }
+                    }
                 }
             },
             "required": [ "programming" ],
             "allOf": [
                 {
                     "if": { "properties": { "programming": { "const": "fixed" } } },
-                    "then": { "required": [ "fixedFrequency" ], "not": { "required": [ "frequencyCurve" ] } }
+                    "then": { "required": [ "fixedFrequency" ], "not": { "anyOf": [ { "required": [ "frequencyCurve" ] }, { "required": [ "frequencyAccuracy" ] } ] } }
                 },
                 {
                     "if": { "properties": { "programming": { "const": "variable" } } },
-                    "then": { "not": { "anyOf": [ { "required": [ "fixedFrequency" ] }, { "required": [ "frequencyCurve" ] }, { "required": [ "programmingPin" ] } ] } }
+                    "then": { "not": { "anyOf": [ { "required": [ "fixedFrequency" ] }, { "required": [ "frequencyCurve" ] }, { "required": [ "programmingPin" ] }, { "required": [ "frequencyAccuracy" ] } ] } }
                 },
                 {
                     "if": { "properties": { "programming": { "enum": [ "resistor", "capacitor", "resistorCapacitor" ] } } },
@@ -1322,7 +1341,7 @@
             ]
         },
         "frequencyRange": {
-            "description": "The switching-frequency range over which the printed equation holds (the sheet's stated f_SW range), in Hz. A consumer throws outside it. At least one bound; an absent bound means NOT PRINTED (LM5121 'up to 1 MHz': maximum only), never a test condition put in its place, and a consumer checks only the stated bounds (2026-12-10 ruling).",
+            "description": "The switching-frequency range over which the printed equation holds (the sheet's stated f_SW range), in Hz. A consumer throws outside it, except within the part's own printed tolerance (frequencyAccuracy). At least one bound; an absent bound means NOT PRINTED (LM5121 'up to 1 MHz': maximum only), never a test condition put in its place, and a consumer checks only the stated bounds (2026-12-10 ruling).",
             "type": "object",
             "additionalProperties": false,
             "anyOf": [ { "required": [ "minimum" ] }, { "required": [ "maximum" ] } ],
