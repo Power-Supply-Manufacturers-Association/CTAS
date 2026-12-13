@@ -89,7 +89,7 @@
               "maximum": 4.09
             }
           },
-          "controlLaw": {
+          "modulationLaw": {
             "points": [
               {
                 "controlVoltage": 0.75,

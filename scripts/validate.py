@@ -7,7 +7,7 @@ Four gates:
      controller.json -> datasheetInfoBusiness, which had no definition);
   2. each examples/*.json validates against CTAS.json;
   3. each example is also a valid PEAS document (the `controller` branch);
-  4. fragment cases: the oscillator / gate-driver input / quasiResonant / part-vs-behavioural rules accept and
+  4. fragment cases: the oscillator / gate-driver input / quasiResonant / part-vs-ideal-model rules accept and
      refuse what they should;
   5. pin cross-check: currentSense.pin, oscillator.programmingPin, ramp.inputPin, the gateDrive.outputLevels pins and
      the errorAmplifier.outputLevels referencePins name a pin of the part; every gateDrive.outputLevels output pin has
@@ -16,21 +16,26 @@ Four gates:
      examples and over synthetic cases that must pass / fail;
   6. integrated switches (ABT #3541): integratedPowerStage.switchCount == len(switches); exactly one main and at most
      one synchronous switch per regulation channel; converterChannel present on every switch when
-     function.channelCount > 1 and within 1..channelCount; drainPin / sourcePin / onTimeLaw / offTimeLaw / modeSelect /
-     fixedOutput pins name a pin of the part (part of pin_problems).
-  7. four-switch buck-boost (ABT #3543): every pin the fourSwitchBuckBoost block and the softStart /
-     averageCurrentLimit / biasRegulator / modeStrap / frequencyDither blocks name is a pin of the part; each
+     function.channelCount > 1 and within 1..channelCount; drainPin / sourcePin / onTimeLaw / offTimeLaw / fixedOutput
+     pins name a pin of the part (part of pin_problems).
+  7. four-switch buck-boost (ABT #3543): every pin the fourSwitchBuckBoost law, the slopeCompensation ramp and the
+     softStart / averageCurrentLimit / biasRegulator / modePin / enable / frequencyDither blocks name is a pin of the
+     part; each
      gateOutputs pin is the output.pin of exactly one gateDrive.outputLevels entry and the four are distinct;
-     modeStrap.levels[] ascend by fromVoltage; frequencyDither upperThreshold > lowerThreshold (fbb_problems).
+     modePin.levels[] ascend by fromVoltage; frequencyDither upperThreshold > lowerThreshold (fbb_problems).
   8. COMP / CTL to the PWM comparator (2026-12-10 ruling): electrical.controlInput {pin, offset?, gain?} accepted and
      refused as it should (closed, gain > 0, dimensionWithTolerance values), a fourSwitchBuckBoost part must state it with
      offset and gain (it replaced behavioral.comparatorOffset), controlInput.pin names a pin of the part; oscillator forms
-     inverseROffset / inverseAffineR / polynomialRC; frequencyRange needs at least one bound.
+     inverseROffset / polynomialRC; frequencyRange needs at least one bound.
   9. oscillator.frequencyAccuracy (2026-12-12 ruling): closed, frequency and conditions (R_T and / or C_T) both required,
      only for a part programmed by R and / or C.
  10. primarySideRegulated (2026-12-12 ruling): every object of the branch closed, its required fields required, the
-     unions pinned by kind, part form only; gateDriveOutput.single.pullUpCurrent in both forms; the pins it names are
-     pins of the part, controlLaw.points strictly ascending, startup.specialMode exit level above entry (psr_problems).
+     unions pinned by kind, parts only; gateDriveOutput.single.pullUpCurrent in both forms; the pins it names are
+     pins of the part, modulationLaw.points strictly ascending, startup.specialMode exit level above entry (psr_problems).
+ 11. one home per fact (2026-12-13 clean-up): a part's printed law is datasheetInfo.controlLaw and behavioral is the
+     ideal, part-less model; the retired places (slopeRamp, modeSelect, modeStrap, gateDrive.bootstrap, brownOut,
+     thetaJA / thetaJC, inverseAffineR, primarySideRegulated.leadingEdgeBlanking) are refused; new blocks output,
+     shutdownCurrent, batteryCharger, supervisor.
 """
 import glob
 import json
@@ -84,9 +89,10 @@ def pin_problems(c):
     names = {p.get("name") for p in pins}
     el = dsi.get("electrical", {})
     wanted = []
-    cs = c.get("behavioral", {}).get("currentSense")
+    law = dsi.get("controlLaw", {})
+    cs = law.get("currentSense")
     if cs and "pin" in cs:
-        wanted.append(("behavioral.currentSense.pin", cs["pin"]))
+        wanted.append(("controlLaw.currentSense.pin", cs["pin"]))
     if "pin" in el.get("controlInput", {}):
         wanted.append(("electrical.controlInput.pin", el["controlInput"]["pin"]))
     osc = el.get("oscillator", {})
@@ -110,9 +116,9 @@ def pin_problems(c):
     ad = el.get("errorAmplifier", {}).get("disable", {})
     if "pin" in ad:
         wanted.append(("electrical.errorAmplifier.disable.pin", ad["pin"]))
-    rp = c.get("behavioral", {}).get("ramp", {})
+    rp = law.get("ramp", {})
     if "inputPin" in rp:
-        wanted.append(("behavioral.ramp.inputPin", rp["inputPin"]))
+        wanted.append(("controlLaw.ramp.inputPin", rp["inputPin"]))
     problems = [f"{where} = {pin!r} is not in datasheetInfo.pins[].name" for where, pin in wanted if pin not in names]
     function_of = {p.get("name"): p.get("function") for p in pins}
     for where, pin in out_pins:
@@ -134,6 +140,9 @@ def pin_problems(c):
         inputs = [lv["inputPin"] for lv in entries if "inputPin" in lv]
         if len(inputs) != len(set(inputs)):
             problems.append(f"gateDriver outputLevels entries share an inputPin: {inputs}")
+    cells = el.get("batteryCharger", {}).get("cells")
+    if cells and cells["minimum"] > cells["maximum"]:
+        problems.append(f"electrical.batteryCharger.cells: minimum {cells['minimum']} > maximum {cells['maximum']}")
     problems += switch_problems(c)
     problems += fbb_problems(c)
     problems += psr_problems(c)
@@ -142,20 +151,21 @@ def pin_problems(c):
 
 def psr_problems(c):
     """primarySideRegulated rules the schema cannot express (2026-12-12). Returns a list of problem strings."""
-    beh = c.get("behavioral", {})
-    if beh.get("controlScheme") != "primarySideRegulated":
+    dsi = c.get("manufacturerInfo", {}).get("datasheetInfo", {})
+    law = dsi.get("controlLaw", {})
+    if law.get("controlScheme") != "primarySideRegulated":
         return []
-    names = {p.get("name") for p in c.get("manufacturerInfo", {}).get("datasheetInfo", {}).get("pins", [])}
+    names = {p.get("name") for p in dsi.get("pins", [])}
     problems = []
     for blk in ("voltageFeedback", "cableCompensation"):   # currentSense.pin is checked for every scheme
-        if "pin" in beh.get(blk, {}) and beh[blk]["pin"] not in names:
-            problems.append(f"behavioral.{blk}.pin = {beh[blk]['pin']!r} is not in datasheetInfo.pins[].name")
-    vs = [p["controlVoltage"] for p in beh.get("controlLaw", {}).get("points", [])]
+        if "pin" in law.get(blk, {}) and law[blk]["pin"] not in names:
+            problems.append(f"controlLaw.{blk}.pin = {law[blk]['pin']!r} is not in datasheetInfo.pins[].name")
+    vs = [p["controlVoltage"] for p in law.get("modulationLaw", {}).get("points", [])]
     if any(b <= a for a, b in zip(vs, vs[1:])):
-        problems.append(f"behavioral.controlLaw.points controlVoltage not strictly ascending: {vs}")
-    sm = beh.get("startup", {}).get("specialMode")
+        problems.append(f"controlLaw.modulationLaw.points controlVoltage not strictly ascending: {vs}")
+    sm = law.get("startup", {}).get("specialMode")
     if sm and not sm["exitVsLevel"] > sm["entryVsLevel"]:
-        problems.append(f"behavioral.startup.specialMode: exitVsLevel {sm['exitVsLevel']} <= entryVsLevel {sm['entryVsLevel']}")
+        problems.append(f"controlLaw.startup.specialMode: exitVsLevel {sm['exitVsLevel']} <= entryVsLevel {sm['entryVsLevel']}")
     return problems
 
 
@@ -173,34 +183,36 @@ def fbb_problems(c):
     dsi = c.get("manufacturerInfo", {}).get("datasheetInfo", {})
     names = {p.get("name") for p in dsi.get("pins", [])}
     el = dsi.get("electrical", {})
-    beh = c.get("behavioral", {})
+    law = dsi.get("controlLaw", {})
     problems, wanted = [], []
-    if beh.get("controlScheme") == "fourSwitchBuckBoost":
-        for blk, keys in (("modeSelection", ("inputSensePin", "outputSensePin")), ("currentSense", ("returnPin",)),
-                          ("slopeCompensation", ("pin",))):
+    if law.get("controlScheme") == "fourSwitchBuckBoost":
+        for blk, keys in (("modeSelection", ("inputSensePin", "outputSensePin")), ("currentSense", ("returnPin",))):
             for k in keys:
-                if k in beh.get(blk, {}):
-                    wanted.append((f"behavioral.{blk}.{k}", beh[blk][k]))
-        go = beh.get("gateOutputs", {})
+                if k in law.get(blk, {}):
+                    wanted.append((f"controlLaw.{blk}.{k}", law[blk][k]))
+        go = law.get("gateOutputs", {})
         level_outputs = [lv.get("output", {}).get("pin") for lv in el.get("gateDrive", {}).get("outputLevels", [])]
         for role, pin in go.items():
-            wanted.append((f"behavioral.gateOutputs.{role}", pin))
+            wanted.append((f"controlLaw.gateOutputs.{role}", pin))
             if level_outputs.count(pin) != 1:
-                problems.append(f"behavioral.gateOutputs.{role} = {pin!r} is the output.pin of {level_outputs.count(pin)} "
+                problems.append(f"controlLaw.gateOutputs.{role} = {pin!r} is the output.pin of {level_outputs.count(pin)} "
                                 f"gateDrive.outputLevels entries (exactly one)")
         if len(set(go.values())) != len(go):
-            problems.append(f"behavioral.gateOutputs names a pin twice: {go}")
+            problems.append(f"controlLaw.gateOutputs names a pin twice: {go}")
     for blk, keys in (("softStart", ("pin",)), ("averageCurrentLimit", ("positivePin", "negativePin")),
-                      ("biasRegulator", ("outputPin", "inputPin")), ("modeStrap", ("pin",)), ("frequencyDither", ("pin",))):
+                      ("biasRegulator", ("outputPin", "inputPin")), ("modePin", ("pin",)), ("enable", ("pin",)), ("frequencyDither", ("pin",))):
         for k in keys:
             if k in el.get(blk, {}):
                 wanted.append((f"electrical.{blk}.{k}", el[blk][k]))
+    for k in ("pin", "programmingPin"):
+        if k in el.get("slopeCompensation", {}).get("ramp", {}):
+            wanted.append((f"electrical.slopeCompensation.ramp.{k}", el["slopeCompensation"]["ramp"][k]))
     aux = el.get("biasRegulator", {}).get("auxiliaryInput", {})
     if "pin" in aux:
         wanted.append(("electrical.biasRegulator.auxiliaryInput.pin", aux["pin"]))
-    froms = [_nominal(lv["fromVoltage"]) for lv in el.get("modeStrap", {}).get("levels", []) if lv.get("fromVoltage")]
+    froms = [_nominal(lv["fromVoltage"]) for lv in el.get("modePin", {}).get("levels", []) if lv.get("fromVoltage")]
     if froms != sorted(froms) or len(set(froms)) != len(froms):
-        problems.append(f"electrical.modeStrap.levels[] fromVoltage not strictly ascending: {froms}")
+        problems.append(f"electrical.modePin.levels[] fromVoltage not strictly ascending: {froms}")
     fd = el.get("frequencyDither", {})
     if "upperThreshold" in fd and not fd["upperThreshold"] > fd.get("lowerThreshold", float("inf")):
         problems.append(f"electrical.frequencyDither: upperThreshold {fd['upperThreshold']} <= lowerThreshold {fd.get('lowerThreshold')}")
@@ -216,13 +228,11 @@ def switch_problems(c):
     ips = el.get("integratedPowerStage", {})
     sw = ips.get("switches")
     problems, wanted = [], []
-    beh = c.get("behavioral", {})
+    law = dsi.get("controlLaw", {})
     for law_key in ("onTimeLaw", "offTimeLaw"):
         for k in ("programmingPin", "inputPin", "outputPin"):
-            if k in beh.get(law_key, {}):
-                wanted.append((f"behavioral.{law_key}.{k}", beh[law_key][k]))
-    if "pin" in el.get("modeSelect", {}):
-        wanted.append(("electrical.modeSelect.pin", el["modeSelect"]["pin"]))
+            if k in law.get(law_key, {}):
+                wanted.append((f"controlLaw.{law_key}.{k}", law[law_key][k]))
     if "sensePin" in el.get("fixedOutput", {}):
         wanted.append(("electrical.fixedOutput.sensePin", el["fixedOutput"]["sensePin"]))
     if sw is not None:
@@ -339,43 +349,57 @@ def main():
                                "valleyDetectThreshold": 0.1}),
         ("behavioral", False, {"controlScheme": "quasiResonant", "currentSenseGain": 1.0, "maximumFrequency": 1e5,
                                "valleyDetectThreshold": 0.1, "switchingFrequency": 1e5}),
-        # Alf 2026-12-01: design values come from the circuit. Behavioural form vs part form.
+        # Alf 2026-12-01: design values come from the circuit. Ideal model (behavioral) vs printed law (controlLaw).
         ("behavioral", True,  {"controlScheme": "peakCurrentMode", "switchingFrequency": 1e5, "currentSenseGain": 0.5}),
-        ("behavioral", True,  {"controlScheme": "peakCurrentMode", "currentSense": {"pin": "ISEN", "internalGain": 1}}),
-        ("behavioral", False, {"controlScheme": "peakCurrentMode", "currentSense": {"pin": "ISEN", "internalGain": 1},
-                               "currentSenseGain": 0.5}),
-        ("behavioral", False, {"controlScheme": "peakCurrentMode", "currentSense": {"pin": "ISEN", "internalGain": 1},
-                               "switchingFrequency": 1e5}),
+        ("controlLaw", True,  {"controlScheme": "peakCurrentMode", "currentSense": {"pin": "ISEN", "internalGain": 1}}),
+        *((blk, False, {"controlScheme": "peakCurrentMode", "currentSense": {"pin": "ISEN", "internalGain": 1}, k: v})
+          for blk in ("controlLaw", "behavioral") for k, v in (("currentSenseGain", 0.5), ("switchingFrequency", 1e5))),
         ("behavioral", False, {"controlScheme": "peakCurrentMode", "switchingFrequency": 1e5}),
-        ("behavioral", False, {"controlScheme": "peakCurrentMode", "currentSense": {"pin": "ISEN"}}),
-        ("behavioral", True,  {"controlScheme": "quasiResonant", "currentSense": {"pin": "CS", "internalGain": 1},
+        ("controlLaw", False, {"controlScheme": "peakCurrentMode"}),
+        ("controlLaw", False, {"controlScheme": "peakCurrentMode", "switchingFrequency": 1e5}),
+        ("controlLaw", False, {"controlScheme": "peakCurrentMode", "currentSense": {"pin": "ISEN"}}),
+        ("controlLaw", True,  {"controlScheme": "quasiResonant", "currentSense": {"pin": "CS", "internalGain": 1},
                                "maximumFrequency": 130e3, "valleyDetectThreshold": 0.35}),
-        ("behavioral", True,  {"controlScheme": "pfcAverageCurrentMode", "currentSense": {"pin": "ISNS", "internalGain": 2.5}}),
+        ("controlLaw", True,  {"controlScheme": "pfcAverageCurrentMode", "currentSense": {"pin": "ISNS", "internalGain": 2.5}}),
         ("behavioral", False, {"controlScheme": "voltageModePWM", "switchingFrequency": 1e5, "rampAmplitude": 1,
                                "currentSense": {"pin": "CS", "internalGain": 1}}),
     ]
-    # whole-controller cases: the part form belongs to a catalogue part, the behavioural form to a part-less block
+    # whole-controller cases: the printed law belongs to a catalogue part, the ideal model to a part-less block
     part = json.load(open(os.path.join(HERE, "examples", "ucc256301-llc-resonant.json")))
     part = {"manufacturerInfo": part.get("controller", part)["manufacturerInfo"]}
+    def on_part(law, base=part, **el):
+        """base with this datasheetInfo.controlLaw (None = none), and these blocks set in its electrical."""
+        d = json.loads(json.dumps(base))
+        dsi = d["manufacturerInfo"]["datasheetInfo"]
+        dsi.pop("controlLaw", None)
+        if law is not None:
+            dsi["controlLaw"] = law
+        dsi["electrical"].update(json.loads(json.dumps(el)))
+        return d
     pcm_b = {"controlScheme": "peakCurrentMode", "switchingFrequency": 1e5, "currentSenseGain": 0.5}
     pcm_p = {"controlScheme": "peakCurrentMode", "currentSense": {"pin": "ISEN", "internalGain": 1}}
     cases += [
         ("@root", True,  {"behavioral": pcm_b}),
         ("@root", False, {"behavioral": pcm_p}),
-        ("@root", True,  {**part, "behavioral": pcm_p}),
+        ("@root", True,  on_part(pcm_p)),
+        ("@root", False, on_part(pcm_b)),
+        ("@root", False, {**part, "behavioral": pcm_p}),                              # a part never carries behavioral
         ("@root", False, {**part, "behavioral": pcm_b}),
         # 2026-12-02 (Alf): voltageModePWM part form + oscillator.frequencyEquation
         ("@root", False, {**part, "behavioral": {"controlScheme": "voltageModePWM", "switchingFrequency": 1e5, "rampAmplitude": 1}}),
-        ("@root", True,  {**part, "behavioral": {"controlScheme": "voltageModePWM",
-                                                 "ramp": {"kind": "inputFeedForward", "fractionOfInput": 0.1, "inputPin": "VDD"}}}),
+        ("@root", False, on_part({"controlScheme": "voltageModePWM", "switchingFrequency": 1e5, "rampAmplitude": 1})),
+        ("@root", True,  on_part({"controlScheme": "voltageModePWM",
+                                  "ramp": {"kind": "inputFeedForward", "fractionOfInput": 0.1, "inputPin": "VDD"}})),
         ("@root", True,  {"behavioral": {"controlScheme": "voltageModePWM", "switchingFrequency": 1e5, "rampAmplitude": 1}}),
         ("@root", False, {"behavioral": {"controlScheme": "voltageModePWM", "ramp": {"kind": "fixed", "amplitude": 1.8}}}),
     ]
     cases += [
-        ("behavioral", True,  {"controlScheme": "voltageModePWM", "ramp": {"kind": "fixed", "amplitude": 1.8}}),
+        ("controlLaw", True,  {"controlScheme": "voltageModePWM", "ramp": {"kind": "fixed", "amplitude": 1.8}}),
+        ("controlLaw", False, {"controlScheme": "voltageModePWM", "ramp": {"kind": "fixed", "amplitude": 1.8},
+                               "switchingFrequency": 1e5}),
         ("behavioral", False, {"controlScheme": "voltageModePWM", "ramp": {"kind": "fixed", "amplitude": 1.8},
                                "switchingFrequency": 1e5}),
-        ("behavioral", False, {"controlScheme": "voltageModePWM", "ramp": {"kind": "inputFeedForward", "fractionOfInput": 0.1}}),
+        ("controlLaw", False, {"controlScheme": "voltageModePWM", "ramp": {"kind": "inputFeedForward", "fractionOfInput": 0.1}}),
         ("behavioral", False, {"controlScheme": "voltageModePWM", "switchingFrequency": 1e5}),
         ("oscillator", True,  {"programming": "resistorCapacitor", "programmingPin": "RC",
                                "frequencyEquation": {"form": "inverseRC", "k": 0.105,
@@ -474,9 +498,10 @@ def main():
     gd_part["manufacturerInfo"]["datasheetInfo"]["electrical"]["gateDrive"]["outputLevels"] = [
         {"kind": "railToRail", "highPin": "HB", "lowPin": "HV", "onLevel": "high", "output": {"kind": "single", "pin": "HB"}}]
     cases += [
-        ("@root", False, {**gd_part, "behavioral": {"controlScheme": "voltageModePWM", "ramp": {"kind": "fixed", "amplitude": 1.8}, "driveHigh": 12, "driveLow": 0}}),
-        ("@root", True,  {**gd_part, "behavioral": {"controlScheme": "voltageModePWM", "ramp": {"kind": "fixed", "amplitude": 1.8}}}),
-        ("@root", True,  {**part, "behavioral": {"controlScheme": "voltageModePWM", "ramp": {"kind": "fixed", "amplitude": 1.8}, "driveHigh": 12, "driveLow": 0}}),
+        ("@root", True,  on_part({"controlScheme": "voltageModePWM", "ramp": {"kind": "fixed", "amplitude": 1.8}}, gd_part)),
+        # the drive rails are design values: no part states them, with or without outputLevels (2026-12-13)
+        *(("@root", False, on_part({"controlScheme": "voltageModePWM", "ramp": {"kind": "fixed", "amplitude": 1.8}, **rails}, base))
+          for base in (gd_part, part) for rails in ({"driveHigh": 12, "driveLow": 0}, {"driveHigh": 12}, {"driveLow": 0})),
     ]
     # 2026-12-03 (Alf): inputPin required on a gateDriver part, forbidden on any other
     gd_lv = gd_part["manufacturerInfo"]["datasheetInfo"]["electrical"]["gateDrive"]["outputLevels"][0]
@@ -532,6 +557,7 @@ def main():
     law = {"form": "inverseInput", "k": 1e-10, "programmingPin": "RON", "inputPin": "VIN"}
     cot_p = {"controlScheme": "constantOnTime", "onTimeLaw": law, "feedbackReference": "internal", "rippleSource": "external"}
     isns = {"switch": "main", "transresistance": 1.05}
+    pcm_i = {"controlScheme": "peakCurrentMode", "currentSense": isns}
     cases += [
         ("integratedPowerStage", True,  {"switchCount": 2, "switches": sws}),
         ("integratedPowerStage", False, {"switches": sws, "onResistancePoints": [rds]}),
@@ -546,41 +572,50 @@ def main():
         ("integratedPowerStage", True,  {"switches": [{**sws[0], "offStateLeakage": {"current": {"maximum": 1e-6}, "voltage": 42},
                                                        "bodyDiode": {"forwardVoltage": {"nominal": 0.7}, "current": 1}}]}),
         ("integratedPowerStage", False, {"switches": [{**sws[0], "currentLimits": [{**pk, "current": 1.02}]}]}),
-        ("behavioral", True,  {"controlScheme": "peakCurrentMode", "currentSense": isns, "slopeRamp": {"kind": "perCycle", "amplitude": 0.45}}),
-        ("behavioral", False, {"controlScheme": "peakCurrentMode", "currentSense": isns}),                        # slopeRamp required
-        ("behavioral", True,  {"controlScheme": "peakCurrentMode", "currentSense": {"switch": "main", "transresistance": 1/12},
-                               "slopeRamp": {"kind": "notPrinted"}}),
-        ("behavioral", False, {"controlScheme": "peakCurrentMode", "currentSense": {**isns, "pin": "CS"}, "slopeRamp": {"kind": "none"}}),
-        ("behavioral", False, {"controlScheme": "peakCurrentMode", "currentSense": isns, "slopeRamp": {"kind": "perCycle"}}),
-        ("behavioral", False, {"controlScheme": "peakCurrentMode", "switchingFrequency": 1e5, "currentSenseGain": 0.5,
-                               "slopeRamp": {"kind": "none"}}),
-        ("behavioral", True,  cot_p),
+        ("@root", True,  on_part(pcm_i, slopeCompensation={"ramp": {"kind": "perCycle", "amplitude": 0.45}})),
+        ("@root", False, on_part(pcm_i)),                                             # internal sense: the ramp is required
+        ("@root", False, on_part(pcm_i, slopeCompensation={"source": "internal"})),   # ... the source alone is not enough
+        ("@root", True,  on_part({"controlScheme": "peakCurrentMode", "currentSense": {"switch": "main", "transresistance": 1/12}},
+                                 slopeCompensation={"source": "internal", "ramp": {"kind": "notPrinted"}})),
+        ("controlLaw", False, {"controlScheme": "peakCurrentMode", "currentSense": {**isns, "pin": "CS"}}),
+        ("slopeCompensation", False, {"ramp": {"kind": "perCycle"}}),
+        *((blk, False, {**law_, "slopeRamp": {"kind": "none"}})                       # the retired place, in either block
+          for blk, law_ in (("controlLaw", pcm_i), ("behavioral", pcm_b))),
+        ("controlLaw", True,  cot_p),
         ("behavioral", True,  {"controlScheme": "constantOnTime", "onTime": 1e-6, "minimumOffTime": 1e-7}),
+        ("controlLaw", False, {**cot_p, "onTime": 1e-6}),
         ("behavioral", False, {**cot_p, "onTime": 1e-6}),
+        ("controlLaw", False, {**cot_p, "minimumOffTime": 1e-7}),
         ("behavioral", False, {**cot_p, "minimumOffTime": 1e-7}),
         ("behavioral", False, {"controlScheme": "constantOnTime"}),
-        ("behavioral", True,  {**cot_p, "onTimeLaw": {"form": "outputOverInput", "k": 420e-9, "inputPin": "VIN", "outputPin": "VOS"}}),
-        ("behavioral", False, {**cot_p, "onTimeLaw": {"form": "outputOverInput", "k": 420e-9, "inputPin": "VIN"}}),
-        ("behavioral", False, {**cot_p, "feedbackReference": "external"}),
-        ("behavioral", True,  {"controlScheme": "constantOffTime", "currentSense": {"switch": "main", "transresistance": 0.08},
+        ("controlLaw", False, {"controlScheme": "constantOnTime"}),
+        ("controlLaw", True,  {**cot_p, "onTimeLaw": {"form": "outputOverInput", "k": 420e-9, "inputPin": "VIN", "outputPin": "VOS"}}),
+        ("controlLaw", False, {**cot_p, "onTimeLaw": {"form": "outputOverInput", "k": 420e-9, "inputPin": "VIN"}}),
+        ("controlLaw", False, {**cot_p, "feedbackReference": "external"}),
+        ("controlLaw", True,  {"controlScheme": "constantOffTime", "currentSense": {"switch": "main", "transresistance": 0.08},
                                "offTimeLaw": {"form": "boostFrequencyResistor", "k": 4, "capacitance": 24e-12, "delay": 86e-9,
                                               "programmingPin": "FSW", "inputPin": "VIN", "outputPin": "VOUT"}}),
-        ("behavioral", False, {"controlScheme": "constantOffTime", "currentSense": {"pin": "CS", "internalGain": 1},
+        ("controlLaw", False, {"controlScheme": "constantOffTime", "currentSense": {"pin": "CS", "internalGain": 1},
                                "offTimeLaw": {"form": "boostFrequencyResistor", "k": 4, "capacitance": 24e-12, "delay": 86e-9,
                                               "programmingPin": "FSW", "inputPin": "VIN", "outputPin": "VOUT"}}),
-        ("behavioral", True,  {"controlScheme": "hystereticCurrentMode", "currentRipple": {"nominal": 0.3}}),
-        ("behavioral", False, {"controlScheme": "hystereticCurrentMode"}),
-        ("behavioral", True,  {"controlScheme": "valleyCurrentConstantOnTime"}),
+        ("controlLaw", True,  {"controlScheme": "hystereticCurrentMode", "currentRipple": {"nominal": 0.3}}),
+        ("controlLaw", False, {"controlScheme": "hystereticCurrentMode"}),
+        ("controlLaw", True,  {"controlScheme": "valleyCurrentConstantOnTime"}),
         ("electrical", True,  {"fixedOutput": {"voltage": {"nominal": 5}, "sensePin": "VOS"},
-                               "modeSelect": {"pin": "FPWM", "low": "autoLightLoad", "high": "forcedPwm"}}),
-        ("electrical", False, {"modeSelect": {"pin": "FPWM", "low": "pfm", "high": "forcedPwm"}}),
+                               "modePin": {"pin": "FPWM", "levels": [{"logicLevel": "low", "lightLoad": "autoLightLoad"},
+                                                                     {"logicLevel": "high", "lightLoad": "forcedPwm"}]}}),
+        ("electrical", False, {"modePin": {"pin": "FPWM", "levels": [{"logicLevel": "low", "lightLoad": "pfm"},
+                                                                     {"logicLevel": "high", "lightLoad": "forcedPwm"}]}}),
+        ("electrical", False, {"modeSelect": {"pin": "FPWM", "low": "autoLightLoad", "high": "forcedPwm"}}),       # retired
         ("electrical", False, {"fixedOutput": {"voltage": 5, "sensePin": "VOS"}}),
-        ("@root", True,  {**part, "behavioral": cot_p}),
+        ("@root", True,  on_part(cot_p)),
+        ("@root", False, {**part, "behavioral": cot_p}),
         ("@root", False, {"behavioral": cot_p}),                                                                  # part-only fields
-        ("@root", False, {**part, "behavioral": {"controlScheme": "constantOnTime", "onTime": 1e-6}}),             # one on-time on a part
-        ("@root", False, {**part, "behavioral": {"controlScheme": "peakCurrentMode", "currentSense": isns,
-                                                 "slopeRamp": {"kind": "none"}, "slopeCompensation": 1e5}}),
-        ("@root", True,  {**part, "behavioral": {"controlScheme": "peakCurrentMode", "currentSense": isns, "slopeRamp": {"kind": "none"}}}),
+        ("@root", False, on_part({"controlScheme": "constantOnTime", "onTime": 1e-6})),                           # one on-time on a part
+        ("@root", False, {**part, "behavioral": {"controlScheme": "constantOnTime", "onTime": 1e-6}}),
+        ("@root", False, on_part({**pcm_i, "slopeCompensation": 1e5}, slopeCompensation={"ramp": {"kind": "none"}})),
+        ("@root", False, on_part(pcm_i, slopeCompensation=1e5)),                                                  # a bare V/s number
+        ("@root", True,  on_part(pcm_i, slopeCompensation={"ramp": {"kind": "none"}})),
     ]
     # 2026-12-05 (Alf): SR two-level law + timers. Part side: dimensionWithTolerance fields;
     # behavioural side: one-level (threshold/hysteresis) XOR two-level (turnOn/turnOffThreshold).
@@ -613,9 +648,12 @@ def main():
         (B, False, {k: v for k, v in sr2.items() if k != "turnOffThreshold"}),   # turnOn without turnOff
         (B, False, {k: v for k, v in sr2.items() if k != "turnOnThreshold"}),    # turnOff without turnOn
         (B, False, {**sr2, "minimumOnTime": 0}),
-        ("@root", True,  {**sr_part, B: {"controlScheme": "synchronousRectifier", "sensing": "drainSource"}}),
+        ("@root", True,  sr_part),                                          # the printed law is electrical.syncRectifier
+        ("@root", True,  sr_ton),
+        ("@root", False, {**sr_part, B: {"controlScheme": "synchronousRectifier", "sensing": "drainSource"}}),   # no behavioral on a part
         ("@root", False, {**sr_part, B: sr2}),                              # part states them; behavioral repeats
-        ("@root", True,  {**sr_ton, B: {**sr2_no_timers, "minimumOffTime": 400e-9}}),  # only minimumOnTime stated
+        ("@root", False, {**sr_ton, B: {**sr2_no_timers, "minimumOffTime": 400e-9}}),  # only minimumOnTime stated
+        ("controlLaw", False, {"controlScheme": "synchronousRectifier", "sensing": "drainSource"}),
         ("@root", False, {**sr_ton, B: {**sr2_no_timers, "minimumOnTime": 375e-9}}),
     ]
     # 2026-12-12 (Alf): pinsByPackage beside pins; synchronization.phaseShift
@@ -720,35 +758,43 @@ def main():
     fbb = {"controlScheme": "fourSwitchBuckBoost", "buckModulation": "valleyCurrentMode", "boostModulation": "peakCurrentMode",
            "modeSelection": {"kind": "inputVersusOutput", "inputSensePin": "VISNS", "outputSensePin": "VOSNS"},
            "currentSense": {"pin": "CS", "returnPin": "CSG", "internalGain": 5},
-           "slopeCompensation": {"kind": "adaptiveCapacitor", "pin": "SLOPE", "transconductance": 2e-6,
-                                 "buckOffsetCurrent": 6e-6, "boostOffsetCurrent": 5e-6},
            "gateOutputs": {"buckHighSide": "HDRV1", "buckLowSide": "LDRV1", "boostHighSide": "HDRV2", "boostLowSide": "LDRV2"}}
+    fsc = {"ramp": {"kind": "adaptiveCapacitor", "pin": "SLOPE", "transconductance": 2e-6,
+                    "buckOffsetCurrent": 6e-6, "boostOffsetCurrent": 5e-6}}
     dwt = {"minimum": 0.6, "nominal": 0.7, "maximum": 0.76}
     ms = {"pin": "MODE", "sourceCurrent": {"nominal": 20e-6}, "levels": [
         {"fromVoltage": None, "lightLoad": "diodeEmulation", "overload": "cycleByCycle"},
         {"fromVoltage": dwt, "lightLoad": "diodeEmulation", "overload": "hiccup"}]}
     # 2026-12-10 COMP-to-PWM ruling: the comparator constant moved from behavioral.comparatorOffset to
     # electrical.controlInput, which a fourSwitchBuckBoost part must state with offset and gain
-    def part_with_ci(ci):
-        q = json.loads(json.dumps(part))
-        if ci is not None:
-            q["manufacturerInfo"]["datasheetInfo"]["electrical"]["controlInput"] = ci
-        return q
     ci_fbb = {"pin": "COMP", "offset": {"nominal": 1.6}, "gain": {"nominal": 1}}
+    def fbb_part(law=fbb, ci=ci_fbb, sc=fsc):
+        return on_part(law, **({"controlInput": ci} if ci else {}), **({"slopeCompensation": sc} if sc else {}))
+    ramp_without = lambda k: {"ramp": {a: v for a, v in fsc["ramp"].items() if a != k}}
+    L = "controlLaw"
     cases += [
-        (B, True,  fbb),
-        ("@root", True,  {**part_with_ci(ci_fbb), B: fbb}),
-        ("@root", False, {**part, B: fbb}),                                           # no controlInput
-        ("@root", False, {**part_with_ci({"pin": "COMP", "gain": {"nominal": 1}}), B: fbb}),        # offset missing
-        ("@root", False, {**part_with_ci({"pin": "COMP", "offset": {"nominal": 1.6}}), B: fbb}),    # gain missing
-        (B, False, {**fbb, "comparatorOffset": 1.6}),                                 # the retired field
-        ("@root", False, {B: fbb}),                                                   # part form only
-        (B, False, {**fbb, "switchingFrequency": 3e5}),                               # a design value in the block
-        (B, False, {**fbb, "slopeCompensation": {**fbb["slopeCompensation"], "capacitance": 100e-12}}),  # C_SLOPE
-        (B, False, {**fbb, "currentSense": {"pin": "CS", "internalGain": 5}}),        # returnPin missing
-        (B, False, {**fbb, "buckModulation": "constantOnTime"}),
-        (B, False, {**fbb, "modeSelection": {**fbb["modeSelection"], "kind": "modePin"}}),
-        (B, False, {k: v for k, v in fbb.items() if k != "gateOutputs"}),
+        (L, True,  fbb),
+        ("@root", True,  fbb_part()),
+        ("@root", True,  fbb_part(sc={"source": "external", **fsc})),
+        ("@root", False, fbb_part(ci=None)),                                          # no controlInput
+        ("@root", False, fbb_part(ci={"pin": "COMP", "gain": {"nominal": 1}})),       # offset missing
+        ("@root", False, fbb_part(ci={"pin": "COMP", "offset": {"nominal": 1.6}})),   # gain missing
+        ("@root", False, fbb_part(sc=None)),                                          # no ramp
+        ("@root", False, fbb_part(sc={"source": "external"})),
+        ("@root", False, fbb_part(sc={"ramp": {"kind": "perCycle", "amplitude": 0.45}})),   # not the four-switch ramp
+        ("@root", False, on_part(pcm_p, slopeCompensation=fsc)),                      # the four-switch ramp on another law
+        ("@root", False, on_part(None, slopeCompensation=fsc)),                       # ... or without a law
+        (L, False, {**fbb, "comparatorOffset": 1.6}),                                 # the retired fields
+        (L, False, {**fbb, "slopeCompensation": fsc["ramp"]}),
+        ("@root", False, {"behavioral": fbb}),                                        # a part's law only
+        ("behavioral", False, fbb),
+        (L, False, {**fbb, "switchingFrequency": 3e5}),                               # a design value in the block
+        ("slopeCompensation", False, {"ramp": {**fsc["ramp"], "capacitance": 100e-12}}),  # C_SLOPE
+        *(("slopeCompensation", False, ramp_without(k)) for k in fsc["ramp"]),
+        (L, False, {**fbb, "currentSense": {"pin": "CS", "internalGain": 5}}),        # returnPin missing
+        (L, False, {**fbb, "buckModulation": "constantOnTime"}),
+        (L, False, {**fbb, "modeSelection": {**fbb["modeSelection"], "kind": "modePin"}}),
+        (L, False, {k: v for k, v in fbb.items() if k != "gateOutputs"}),
         ("oscillator", True,  {"programming": "resistor", "programmingPin": "RT/SYNC",
                                "frequencyEquation": {"form": "reciprocalLinearR", "a": 37e-12, "b": 200e-9,
                                                      "validRange": {"minimum": 1e5, "maximum": 6e5}}}),
@@ -760,10 +806,15 @@ def main():
         ("oscillator", False, {"programming": "resistor", "frequencyEquation": {"form": "reciprocalQuadraticR", "a": 1, "b": 1,
                                                                                 "validRange": {"minimum": 1e5, "maximum": 6e5}}}),
         ("gateDrive", True,  {"deadTimes": [{"edge": "highSideOffToLowSideOn", "value": {"nominal": 55e-9}},
-                                            {"edge": "lowSideOffToHighSideOn", "value": {"nominal": 55e-9}}],
-                              "bootstrap": {"uvloThreshold": 2.73, "uvloHysteresis": 0.28, "refreshThreshold": 4.45}}),
-        ("gateDrive", True,  {"bootstrap": {"uvloThreshold": 3.4, "uvloHysteresis": 0.15}}),
-        ("gateDrive", False, {"bootstrap": {"uvloThreshold": 3.4}}),
+                                            {"edge": "lowSideOffToHighSideOn", "value": {"nominal": 55e-9}}]}),
+        ("gateDrive", False, {"bootstrap": {"uvloThreshold": 3.4, "uvloHysteresis": 0.15}}),          # retired: uvlo[], side floating
+        ("electrical", True,  {"uvlo": [{"side": "floating", "stopThreshold": 2.73, "hysteresisVoltage": 0.28, "refreshThreshold": 4.45}]}),
+        ("electrical", True,  {"uvlo": [{"side": "floating", "stopThreshold": 3.4, "hysteresisVoltage": 0.15}]}),
+        ("electrical", False, {"uvlo": [{"side": "input", "stopThreshold": 2.73, "refreshThreshold": 4.45}]}),   # floating only
+        ("electrical", False, {"uvlo": [{"stopThreshold": 2.73, "refreshThreshold": 4.45}]}),
+        ("electrical", False, {"uvlo": [{"side": "floating", "startThreshold": 3, "stopThreshold": 2.73, "hysteresisVoltage": 0.28}]}),   # one fact twice
+        ("electrical", False, {"uvlo": [{"side": "floating", "stopThreshold": 2.73, "hysteresisVoltage": -0.28}]}),
+        ("electrical", False, {"uvlo": [{"side": "floating", "stopThreshold": 2.73, "refreshThreshold": 0}]}),
         ("gateDrive", False, {"deadTimes": [{"edge": "highToLow", "value": {"nominal": 55e-9}}]}),
         ("currentMode", True,  {"maxThresholdVoltage": 0.17, "valleyLimitVoltage": -0.076}),
         ("softStart", True,  {"pin": "SS", "chargeCurrent": {"minimum": 4.3e-6, "nominal": 5.65e-6, "maximum": 7.25e-6},
@@ -778,11 +829,11 @@ def main():
                                   "currentLimit": 0.065, "dropoutResistance": 9.3,
                                   "auxiliaryInput": {"pin": "BIAS", "switchoverVoltage": {"nominal": 8}}}),
         ("biasRegulator", False, {"outputPin": "VCC", "inputPin": "VIN", "regulationVoltage": 7.35}),
-        ("modeStrap", True,  ms),
-        ("modeStrap", True,  {**ms, "levels": ms["levels"][1:]}),                     # null not required on level 1
-        ("modeStrap", False, {**ms, "levels": [ms["levels"][1], ms["levels"][0]]}),   # null only on the first level
-        ("modeStrap", False, {**ms, "levels": []}),
-        ("modeStrap", False, {**ms, "levels": [{**ms["levels"][1], "lightLoad": "pfm"}]}),
+        ("modePin", True,  ms),
+        ("modePin", True,  {**ms, "levels": ms["levels"][1:]}),                     # null not required on level 1
+        ("modePin", False, {**ms, "levels": [ms["levels"][1], ms["levels"][0]]}),   # null only on the first level
+        ("modePin", False, {**ms, "levels": []}),
+        ("modePin", False, {**ms, "levels": [{**ms["levels"][1], "lightLoad": "pfm"}]}),
         ("frequencyDither", True,  {"pin": "DITH", "current": 10.5e-6, "upperThreshold": 1.27, "lowerThreshold": 1.16, "deviation": 0.05}),
         ("frequencyDither", False, {"pin": "DITH", "current": 10.5e-6, "upperThreshold": 1.27, "lowerThreshold": 1.16, "deviation": 5}),
     ]
@@ -822,18 +873,19 @@ def main():
                                "frequencyEquation": {"form": "inverseROffset", "k": 5.2e9, "r0": 948, "validRange": vr}}),
         ("oscillator", False, {"programming": "resistor",
                                "frequencyEquation": {"form": "inverseROffset", "k": 5.2e9, "r0": 948}}),                 # no range
+        # retired: the same law as reciprocalLinearR with a and b swapped (2026-12-13)
+        ("oscillator", False, {"programming": "resistor", "programmingPin": "RT",
+                               "frequencyEquation": {"form": "inverseAffineR", "a": 2.16e-8, "b": 8.6e-12, "validRange": vr}}),
         ("oscillator", True,  {"programming": "resistor", "programmingPin": "RT",
-                               "frequencyEquation": {"form": "inverseAffineR", "a": 2.16e-8, "b": 8.6e-12, "validRange": vr}}),
-        ("oscillator", True,  {"programming": "resistor",
-                               "frequencyEquation": {"form": "inverseAffineR", "a": -1e-8, "b": 8.6e-12, "validRange": vr}}),
+                               "frequencyEquation": {"form": "reciprocalLinearR", "a": 8.6e-12, "b": 2.16e-8, "validRange": vr}}),
         ("oscillator", False, {"programming": "resistor",
-                               "frequencyEquation": {"form": "inverseAffineR", "a": 2.16e-8, "b": 0, "validRange": vr}}),
+                               "frequencyEquation": {"form": "reciprocalLinearR", "a": 0, "b": 2.16e-8, "validRange": vr}}),
         ("oscillator", False, {"programming": "resistor",
-                               "frequencyEquation": {"form": "inverseAffineR", "b": 8.6e-12, "validRange": vr}}),        # a missing
+                               "frequencyEquation": {"form": "reciprocalLinearR", "a": 8.6e-12, "validRange": vr}}),      # b missing
         ("oscillator", False, {"programming": "resistorCapacitor",
-                               "frequencyEquation": {"form": "inverseAffineR", "a": 2.16e-8, "b": 8.6e-12, "validRange": vr}}),
+                               "frequencyEquation": {"form": "reciprocalLinearR", "a": 8.6e-12, "b": 2.16e-8, "validRange": vr}}),
         ("oscillator", False, {"programming": "resistor",
-                               "frequencyEquation": {"form": "inverseAffineR", "a": 2.16e-8, "b": 8.6e-12, "r0": 1, "validRange": vr}}),
+                               "frequencyEquation": {"form": "reciprocalLinearR", "a": 8.6e-12, "b": 2.16e-8, "r0": 1, "validRange": vr}}),
         ("oscillator", True,  {"programming": "resistor", "programmingPin": "SYNCIN/RT",
                                "frequencyEquation": {"form": "inverseR", "k": 9e9, "validRange": {"maximum": 1e6}}}),
         # 2026-12-12 (Alf): polynomialRC, TPS40210 SLUS772G Eq.14 in SI
@@ -889,7 +941,7 @@ def main():
     sfet = {"kind": "senseFetResistor", "pin": "IPK", "equivalentThreshold": {"nominal": 500}, "shortedPeakCurrent": {"nominal": 0.5},
             "shortedResistanceMax": 200, "resistanceMin": 900}
     psr = {"controlScheme": "primarySideRegulated", "voltageFeedback": knee,
-           "controlLaw": {"frequencyInterpolation": "linear", "belowFirstPoint": "hold", "points": [
+           "modulationLaw": {"frequencyInterpolation": "linear", "belowFirstPoint": "hold", "points": [
                {"controlVoltage": 1, "frequency": 1e3, "peakThreshold": 0.2}, {"controlVoltage": 5, "frequency": 1e5, "peakThreshold": 0.8}]},
            "constantCurrent": {"demagDutyLimit": {"nominal": 0.4}},
            "currentSense": {"kind": "shunt", "pin": "CS", "internalGain": 1},
@@ -897,17 +949,19 @@ def main():
            "cableCompensation": {"kind": "programmable", "pin": "CBC", "maxPinVoltage": {"nominal": 3}, "maxVsShift": {"nominal": 0.3},
                                  "internalResistance": 28e3, "mirrorResistance": 3e3},
            "valley": {"zeroCrossingTimeout": {"nominal": 2e-6}, "negativeClampLevel": {"nominal": -0.25}},
-           "leadingEdgeBlanking": {"nominal": 2e-7},
            "startup": {"limitedCycles": 3, "specialMode": {"entryVsLevel": 1.3, "exitVsLevel": 1.4, "peakFraction": 0.6, "demagDutyLimit": 0.7}}}
     psr_fb = edit(psr, [], voltageFeedback=fbi, cableCompensation={"kind": "fixed", "vsShiftAtFullLoad": {"nominal": 0.2}})
-    psr_fet = edit(psr, [], currentSense=sfet, controlLaw=None)
-    psr_min = edit(psr, [], controlLaw=None, lineCompensation=None, cableCompensation=None, startup=None)
-    cases += [("behavioral", True, d) for d in (psr, psr_fb, psr_fet, psr_min, edit(psr_fb, ["voltageFeedback"], inputResistance=None, inputOffset=None),
-                                                edit(psr, ["startup"], specialMode=None), edit(psr, ["controlLaw"], frequencyInterpolation="logarithmic", belowFirstPoint="unmodelled"))]
-    cases += [("@root", True, {**part, "behavioral": psr}), ("@root", False, {"behavioral": psr})]     # part form only
-    every = {(): ("controlScheme", "voltageFeedback", "constantCurrent", "currentSense", "valley", "leadingEdgeBlanking"),
-             ("controlLaw",): ("points", "frequencyInterpolation", "belowFirstPoint"),
-             ("controlLaw", "points", 0): ("controlVoltage", "frequency", "peakThreshold"),
+    psr_fet = edit(psr, [], currentSense=sfet, modulationLaw=None)
+    psr_min = edit(psr, [], modulationLaw=None, lineCompensation=None, cableCompensation=None, startup=None)
+    cases += [("controlLaw", True, d) for d in (psr, psr_fb, psr_fet, psr_min, edit(psr_fb, ["voltageFeedback"], inputResistance=None, inputOffset=None),
+                                                edit(psr, ["startup"], specialMode=None), edit(psr, ["modulationLaw"], frequencyInterpolation="logarithmic", belowFirstPoint="unmodelled"))]
+    leb = {"nominal": 2e-7}
+    cases += [("@root", True, on_part(psr, leadingEdgeBlanking=leb)), ("@root", False, {**part, "behavioral": psr}), ("@root", False, {"behavioral": psr}),   # a part's law only
+              ("@root", False, on_part(psr)), ("@root", False, on_part(psr, leadingEdgeBlanking=0)),                    # the part states its blanking
+              ("controlLaw", False, edit(psr, [], leadingEdgeBlanking=leb)), ("controlLaw", False, edit(psr, [], controlLaw=psr["modulationLaw"]))]   # retired places
+    every = {(): ("controlScheme", "voltageFeedback", "constantCurrent", "currentSense", "valley"),
+             ("modulationLaw",): ("points", "frequencyInterpolation", "belowFirstPoint"),
+             ("modulationLaw", "points", 0): ("controlVoltage", "frequency", "peakThreshold"),
              ("constantCurrent",): ("demagDutyLimit",), ("lineCompensation",): ("currentRatio",),
              ("valley",): ("zeroCrossingTimeout", "negativeClampLevel"), ("startup",): ("limitedCycles",),
              ("startup", "specialMode"): ("entryVsLevel", "exitVsLevel", "peakFraction", "demagDutyLimit")}
@@ -918,31 +972,32 @@ def main():
               (psr, "cableCompensation", ("kind", "pin", "maxPinVoltage", "maxVsShift", "internalResistance", "mirrorResistance")),
               (psr_fb, "cableCompensation", ("kind", "vsShiftAtFullLoad"))]
     for path, required in every.items():                                                                # missing field, extra key
-        cases += [("behavioral", False, edit(psr, path, **{k: None})) for k in required] + [("behavioral", False, edit(psr, path, extra=1))]
+        cases += [("controlLaw", False, edit(psr, path, **{k: None})) for k in required] + [("controlLaw", False, edit(psr, path, extra=1))]
     for doc, key, required in unions:                                                                   # ... and wrong kind, empty pin
-        cases += [("behavioral", False, edit(doc, [key], **{k: None})) for k in required]
-        cases += [("behavioral", False, edit(doc, [key], extra=1)), ("behavioral", False, edit(doc, [key], kind="other"))]
+        cases += [("controlLaw", False, edit(doc, [key], **{k: None})) for k in required]
+        cases += [("controlLaw", False, edit(doc, [key], extra=1)), ("controlLaw", False, edit(doc, [key], kind="other"))]
         if "pin" in required:
-            cases.append(("behavioral", False, edit(doc, [key], pin="")))
+            cases.append(("controlLaw", False, edit(doc, [key], pin="")))
     bad = {"negative": {"nominal": -1}, "zero": {"maximum": 0}, "low": {"minimum": 0, "nominal": 1e-9}}
+    cases += [("@root", False, on_part(psr, leadingEdgeBlanking=b)) for b in bad.values()]
     for doc, path, key in ((psr, ["voltageFeedback"], "regulationLevel"), (psr_fb, ["voltageFeedback"], "inputResistance"),
                            (psr_fb, ["voltageFeedback"], "inputOffset"), (psr, ["constantCurrent"], "demagDutyLimit"),
                            (psr_fet, ["currentSense"], "equivalentThreshold"), (psr_fet, ["currentSense"], "shortedPeakCurrent"),
                            (psr, ["lineCompensation"], "currentRatio"), (psr, ["cableCompensation"], "maxPinVoltage"),
-                           (psr, ["cableCompensation"], "maxVsShift"), (psr, ["valley"], "zeroCrossingTimeout"), (psr, [], "leadingEdgeBlanking")):
-        cases += [("behavioral", False, edit(doc, path, **{key: b})) for b in bad.values()] + [("behavioral", False, edit(doc, path, **{key: 1}))]
+                           (psr, ["cableCompensation"], "maxVsShift"), (psr, ["valley"], "zeroCrossingTimeout")):
+        cases += [("controlLaw", False, edit(doc, path, **{key: b})) for b in bad.values()] + [("controlLaw", False, edit(doc, path, **{key: 1}))]
     for doc, path, key in ((psr_fb, ["voltageFeedback"], "controlLawGain"), (psr_fb, ["voltageFeedback"], "controlLawOffset"),
-                           (psr, ["controlLaw", "points", 0], "frequency"), (psr, ["controlLaw", "points", 0], "peakThreshold"),
+                           (psr, ["modulationLaw", "points", 0], "frequency"), (psr, ["modulationLaw", "points", 0], "peakThreshold"),
                            (psr, ["currentSense"], "internalGain"), (psr_fet, ["currentSense"], "shortedResistanceMax"),
                            (psr_fet, ["currentSense"], "resistanceMin"), (psr, ["cableCompensation"], "internalResistance"),
                            (psr, ["cableCompensation"], "mirrorResistance"), (psr, ["startup"], "limitedCycles"),
                            (psr, ["startup", "specialMode"], "entryVsLevel"), (psr, ["startup", "specialMode"], "exitVsLevel"),
                            (psr, ["startup", "specialMode"], "peakFraction"), (psr, ["startup", "specialMode"], "demagDutyLimit")):
-        cases += [("behavioral", False, edit(doc, path, **{key: 0})), ("behavioral", False, edit(doc, path, **{key: "1"}))]
-    cases += [("behavioral", False, d) for d in (
-        edit(psr, ["controlLaw"], points=[]), edit(psr, ["controlLaw"], points=psr["controlLaw"]["points"][:1]),
-        edit(psr, ["controlLaw"], points={}), edit(psr, ["controlLaw"], frequencyInterpolation="cubic"), edit(psr, ["controlLaw"], belowFirstPoint="zero"),
-        edit(psr, ["controlLaw", "points", 0], controlVoltage=-1), edit(psr, ["controlLaw", "points", 0], controlVoltage="1"),
+        cases += [("controlLaw", False, edit(doc, path, **{key: 0})), ("controlLaw", False, edit(doc, path, **{key: "1"}))]
+    cases += [("controlLaw", False, d) for d in (
+        edit(psr, ["modulationLaw"], points=[]), edit(psr, ["modulationLaw"], points=psr["modulationLaw"]["points"][:1]),
+        edit(psr, ["modulationLaw"], points={}), edit(psr, ["modulationLaw"], frequencyInterpolation="cubic"), edit(psr, ["modulationLaw"], belowFirstPoint="zero"),
+        edit(psr, ["modulationLaw", "points", 0], controlVoltage=-1), edit(psr, ["modulationLaw", "points", 0], controlVoltage="1"),
         edit(psr, ["constantCurrent"], demagDutyLimit={"nominal": 1}), edit(psr, ["constantCurrent"], demagDutyLimit={"minimum": 0.4, "maximum": 1}),
         edit(psr, ["constantCurrent"], demagDutyLimit={"minimum": 1}),
         edit(psr, ["valley"], negativeClampLevel={"nominal": 0.25}), edit(psr, ["valley"], negativeClampLevel={"minimum": 0}),
@@ -950,10 +1005,10 @@ def main():
         edit(psr_fb, ["cableCompensation"], vsShiftAtFullLoad=0.2),
         edit(psr, ["startup"], limitedCycles=2.5), edit(psr, ["startup", "specialMode"], peakFraction=1.1), edit(psr, ["startup", "specialMode"], demagDutyLimit=1),
         edit(psr, [], switchingFrequency=1e5), edit(psr, [], currentSenseGain=1), edit(psr, [], driveHigh=12), edit(psr, [], controlScheme="quasiResonant"),
-        *(edit(psr, [], **{k: 1}) for k in ("voltageFeedback", "controlLaw", "constantCurrent", "currentSense", "lineCompensation", "cableCompensation", "valley", "startup")),
-        edit(psr, ["startup"], specialMode=1), edit(psr, ["controlLaw"], points=[1, 2]))]
+        *(edit(psr, [], **{k: 1}) for k in ("voltageFeedback", "modulationLaw", "constantCurrent", "currentSense", "lineCompensation", "cableCompensation", "valley", "startup")),
+        edit(psr, ["startup"], specialMode=1), edit(psr, ["modulationLaw"], points=[1, 2]))]
     for doc, path in ((psr, "voltageFeedback"), (psr_fb, "voltageFeedback"), (psr, "currentSense"), (psr_fet, "currentSense"), (psr, "cableCompensation")):
-        cases.append(("behavioral", False, edit(doc, [path], pin=1)))
+        cases.append(("controlLaw", False, edit(doc, [path], pin=1)))
     sc = {"atMinimumThreshold": {"nominal": 0.02}, "atMaximumThreshold": {"nominal": 0.04}}
     one = {"kind": "single", "pin": "DRV"}
     cases += [("gateDriveOutput", ok, {**one, "pullUpCurrent": v}) for ok, v in (
@@ -972,15 +1027,95 @@ def main():
     zc = {"positivePin": "CSP", "negativePin": "CSN", "threshold": {"nominal": 0.006}}
     pr = {"kind": "programmedByResistor", "k": 6e9, "programmingPin": "SLOPE"}
     without = lambda o, k: {a: b for a, b in o.items() if a != k}
-    cases += [("enable", ok, i) for ok, i in (
+    cases += [("pinThreshold", ok, i) for ok, i in (
         (True, en), (True, {**en, "standbyThreshold": {"nominal": 0.4}, "hysteresisCurrent": {"nominal": 1e-5}}),
+        (True, {**en, "stopThreshold": {"nominal": 1.1}}), (True, {**en, "hysteresisVoltage": {"nominal": 0.1}}),
+        (False, {**en, "stopThreshold": {"nominal": 1.1}, "hysteresisVoltage": {"nominal": 0.1}}),                        # one fact twice
+        (False, {**en, "hysteresisVoltage": 0.1}), (False, {**en, "pin": ""}),
         (False, without(en, "pin")), (False, without(en, "startThreshold")), (False, {**en, "startThreshold": 1.2}), (False, {**en, "extra": 1}))]
     cases += [("zeroCrossDetection", ok, i) for ok, i in (
         (True, zc), (True, {**zc, "threshold": {"nominal": -0.005}}), (False, {**zc, "extra": 1}), (False, {**zc, "threshold": 0.006}),
         *((False, without(zc, k)) for k in zc))]
-    cases += [("slopeRamp", ok, i) for ok, i in (
-        (True, pr), (False, without(pr, "k")), (False, without(pr, "programmingPin")), (False, {**pr, "k": 0}), (False, {**pr, "rate": 1}))]
+    cases += [("slopeCompensation", ok, {"ramp": i}) for ok, i in (
+        (True, pr), (False, without(pr, "k")), (False, without(pr, "programmingPin")), (False, {**pr, "k": 0}), (False, {**pr, "rate": 1}),
+        (True, {"kind": "slope", "rate": 1e5}), (False, {"kind": "slope"}), (False, {"kind": "slope", "rate": 0}),
+        (True, {"kind": "none"}), (True, {"kind": "notPrinted"}), (False, {"kind": "none", "amplitude": 1}), (False, {"kind": "linear"}), (False, 1e5))]
     cases += [("electrical", True, {"enable": en, "zeroCrossDetection": zc}), ("electrical", False, {"enable": {}}), ("electrical", False, {"zeroCrossDetection": {}})]
+    # 2026-12-13 (Alf): one home per fact, and the four new blocks.
+    cases += [("slopeCompensation", ok, i) for ok, i in (
+        (True, {"source": "internal"}), (True, {"source": "external"}), (True, {"source": "notApplicable"}), (True, {"source": "external", "ramp": pr}),
+        (False, {}), (False, ["internal"]), (False, "internal"), (False, {"source": "fixed"}), (False, {"source": "internal", "slope": 1}),
+        (False, {"source": "notApplicable", "ramp": {"kind": "none"}}))]
+    cases += [("@root", False, on_part(cot_p, slopeCompensation={"ramp": {"kind": "perCycle", "amplitude": 0.45}})),      # a ramp on a law without one
+              ("@root", True,  on_part(cot_p, slopeCompensation={"source": "notApplicable"})),
+              ("@root", True,  on_part(None, slopeCompensation={"source": "internal", "ramp": {"kind": "slope", "rate": 1e5}}))]
+    cases += [("electrical", ok, {"leadingEdgeBlanking": v}) for ok, v in (
+        (True, 2e-7), (True, 0), (True, {"minimum": 1.8e-7, "nominal": 2.35e-7, "maximum": 2.8e-7}),
+        (False, -1e-9), (False, "200ns"), (False, {}), (False, {"typical": 2e-7}), (False, {"nominal": 0}), (False, {"minimum": -1e-9, "nominal": 2e-7}))]
+    lo_, hi_ = {"logicLevel": "low", "lightLoad": "autoLightLoad"}, {"logicLevel": "high", "lightLoad": "forcedPwm"}
+    cases += [("modePin", ok, {"pin": "MODE", "levels": lv}) for ok, lv in (
+        (True, [lo_, hi_]), (True, [lo_, {**hi_, "fromVoltage": {"nominal": 1.24}}]),
+        (False, [hi_, lo_]), (False, [lo_]), (False, [lo_, hi_, hi_]), (False, []),
+        (False, [{**lo_, "fromVoltage": {"nominal": 1.24}}, hi_]),                                       # the low level has no threshold
+        (False, [lo_, {**hi_, "fromVoltage": 1.24}]), (False, [lo_, {**hi_, "extra": 1}]), (False, [lo_, without(hi_, "lightLoad")]),
+        (False, [lo_, {**hi_, "overload": "hiccup"}]), (False, ms["levels"]))]                           # strapped levels need sourceCurrent
+    for ramp in ({"kind": "perCycle", "amplitude": 0.45}, {"kind": "slope", "rate": 1e5}, pr, fsc["ramp"], {"kind": "none"}, {"kind": "notPrinted"}):
+        cases += [("slopeCompensation", True, {"ramp": ramp}), ("slopeCompensation", False, {"ramp": {**ramp, "extra": 1}}),
+                  *(("slopeCompensation", False, {"ramp": without(ramp, k)}) for k in ramp),
+                  *(("slopeCompensation", False, {"ramp": {**ramp, k: v}}) for k in ramp if k != "kind" for v in (("", 1) if k.lower().endswith("pin") else (-1, "1")))]
+    top = ms["levels"][1]
+    cases += [("modePin", False, {**ms, **kw}) for kw in (
+        {"pin": ""}, {"pin": 1}, {"sourceCurrent": 2e-5}, {"extra": 1}, {"levels": {}},
+        *({"levels": [ms["levels"][0], bad_]} for bad_ in (
+            {**top, "extra": 1}, {**top, "overload": "latch"}, {**top, "fromVoltage": 0.7}, {**top, "fromVoltage": None}, {**top, "lightLoad": "pfm"},
+            *(without(top, k) for k in top))))]
+    cases += [("pinThreshold", False, {**en, k: v}) for k, v in (
+        ("pin", 1), ("stopThreshold", 1.1), ("hysteresisCurrent", 1e-5), ("standbyThreshold", 0.4))]
+    cases += [("batteryCharger", False, {"cells": c_}) for c_ in (
+        {"minimum": 1, "maximum": 2, "nominal": 1}, {"minimum": 1, "maximum": 2.5}, {"minimum": 1, "maximum": 0})]
+    cases += [("modePin", False, {"pin": "MODE", "sourceCurrent": ms["sourceCurrent"], "levels": [lo_, hi_]}),
+              ("modePin", False, {"levels": [lo_, hi_]}), ("modePin", False, {"pin": "MODE"}),
+              ("electrical", False, {"modeStrap": ms}), ("electrical", False, {"brownOut": {"threshold": 80, "hysteresis": 10}})]
+    cat = lambda category, **el: on_cat(on_part(None, **el), category)
+    def on_cat(d, category):
+        d["manufacturerInfo"]["datasheetInfo"]["function"]["category"] = category
+        return d
+    fets = {"integratedPowerStage": {"switches": sws}}
+    cases += [("output", ok, i) for ok, i in (
+        (True, {"voltage": {"minimum": 0.6, "maximum": 5}}), (True, {"maximumCurrent": 3}), (True, {"voltage": {"maximum": 5}, "maximumCurrent": 3}),
+        (False, {}), (False, {"voltage": 5}), (False, {"maximumCurrent": 0}), (False, {"maximumCurrent": {"nominal": 3}}), (False, {"current": 3}))]
+    out = {"voltage": {"minimum": 0.6, "maximum": 5}}
+    cases += [("@root", True,  cat("pwmController", output=out)),
+              ("@root", True,  cat("pwmController", output={**out, "maximumCurrent": 3}, **fets)),
+              ("@root", False, cat("pwmController", output={**out, "maximumCurrent": 3})),               # external switches: a design value
+              ("@root", False, cat("pwmController", output=out, fixedOutput={"voltage": {"nominal": 5}, "sensePin": "VOS"})),
+              ("@root", True,  cat("pwmController", shutdownCurrent={"nominal": 9e-6, "maximum": 17e-6})),
+              ("@root", False, cat("pwmController", shutdownCurrent=9e-6)),
+              ("@root", True,  cat("linearRegulator")), ("@root", True,  cat("pwmController", output={"maximumCurrent": 3},
+                                                                            fixedOutput={"voltage": {"nominal": 5}, "sensePin": "VOS"}, **fets)),
+              ("@root", False, cat("linearRegulator", shutdownCurrent={"nominal": 9e-6}))]               # linearRegulator.shutdownCurrent
+    cases += [("@root", False, cat(k, output=out)) for k in
+              ("linearRegulator", "chargePump", "pmic", "motorDriver", "voltageReference", "shuntRegulator", "batteryCharger")]
+    bc = {"cells": {"minimum": 2, "maximum": 4}, "chemistry": ["lithiumIon", "lithiumIronPhosphate"],
+          "chargeVoltage": {"minimum": 8.4, "maximum": 16.8}, "maximumChargeCurrent": 5}
+    sv = {"threshold": {"minimum": 3.267, "nominal": 3.3, "maximum": 3.333}, "resetDelay": {"minimum": 0.14, "nominal": 0.2, "maximum": 0.28},
+          "monitoredSupplies": 1, "outputType": ["activeLowOpenDrain", "activeHighPushPull"]}
+    cases += [("batteryCharger", ok, i) for ok, i in (
+        (True, bc), *((True, {k: v}) for k, v in bc.items()), (False, {}), (False, {**bc, "extra": 1}), (False, {**bc, "cells": 2}),
+        (False, {**bc, "cells": {"minimum": 2}}), (False, {**bc, "cells": {"minimum": 0, "maximum": 2}}), (False, {**bc, "cells": {"minimum": 1.5, "maximum": 2}}),
+        (False, {**bc, "chemistry": []}), (False, {**bc, "chemistry": "lithiumIon"}), (False, {**bc, "chemistry": ["Li-Ion"]}),
+        (False, {**bc, "chemistry": ["leadAcid", "leadAcid"]}), (False, {**bc, "chargeVoltage": 4.2}),
+        (False, {**bc, "maximumChargeCurrent": 0}), (False, {**bc, "maximumChargeCurrent": {"nominal": 5}}))]
+    cases += [("supervisor", ok, i) for ok, i in (
+        (True, sv), *((True, {k: v}) for k, v in sv.items()), (False, {}), (False, {**sv, "extra": 1}), (False, {**sv, "threshold": 3.3}),
+        (False, {**sv, "resetDelay": 0.2}), (False, {**sv, "monitoredSupplies": 0}), (False, {**sv, "monitoredSupplies": 1.5}),
+        (False, {**sv, "outputType": []}), (False, {**sv, "outputType": "activeLowOpenDrain"}), (False, {**sv, "outputType": ["openDrain"]}),
+        (False, {**sv, "outputType": ["activeLowPushPull", "activeLowPushPull"]}))]
+    cases += [("@root", True,  cat("batteryCharger", batteryCharger=bc)), ("@root", False, cat("pwmController", batteryCharger=bc)),
+              ("@root", True,  cat("supervisor", supervisor=sv)), ("@root", False, cat("pwmController", supervisor=sv))]
+    th = lambda **k: (lambda d: (d["manufacturerInfo"]["datasheetInfo"].__setitem__("thermal", k), d)[1])(on_part(None))
+    cases += [("@root", True, th(thermalResistanceJunctionAmbient=40, thermalResistanceJunctionCase=10)),
+              ("@root", False, th(thetaJA=40)), ("@root", False, th(thetaJC=10))]
     for name, ok, inst in cases:
         ref = "https://psma.com/ctas/controller.json" if name == "@root" else C + name
         v = Draft202012Validator({"$ref": ref}, registry=registry)
@@ -1068,20 +1203,20 @@ def main():
     def lvl(pin, hi, lo):
         return {"kind": "railToRail", "highPin": hi, "lowPin": lo, "onLevel": "high", "output": {"kind": "single", "pin": pin}}
     flv = [lvl("HDRV1", "BOOT1", "SW1"), lvl("LDRV1", "VCC", "PGND"), lvl("HDRV2", "BOOT2", "SW2"), lvl("LDRV2", "VCC", "PGND")]
-    def mkf(beh=fbb, levels=flv, p=fpins, extra=None):
-        c = mk(p, {"gateDrive": {"outputLevels": levels}, **(extra or {})})
-        c["behavioral"] = beh
+    def mkf(law=fbb, levels=flv, p=fpins, extra=None):
+        c = mk(p, {"gateDrive": {"outputLevels": levels}, "slopeCompensation": fsc, **(extra or {})})
+        c["manufacturerInfo"]["datasheetInfo"]["controlLaw"] = law
         return c
     pin_cases += [
         (True,  mkf()),
-        (True,  mkf(extra={"softStart": {"pin": "SS"}, "modeStrap": ms})),
+        (True,  mkf(extra={"softStart": {"pin": "SS"}, "modePin": ms})),
         (False, mkf(levels=flv[:3])),                                                         # LDRV2 has no entry
-        (False, mkf(beh={**fbb, "gateOutputs": {**fbb["gateOutputs"], "boostLowSide": "LDRV1"}})),  # pin used twice
-        (False, mkf(beh={**fbb, "currentSense": {**fbb["currentSense"], "returnPin": "CSN"}})),     # returnPin not listed
-        (False, mkf(beh={**fbb, "slopeCompensation": {**fbb["slopeCompensation"], "pin": "RAMP"}})),
+        (False, mkf(law={**fbb, "gateOutputs": {**fbb["gateOutputs"], "boostLowSide": "LDRV1"}})),  # pin used twice
+        (False, mkf(law={**fbb, "currentSense": {**fbb["currentSense"], "returnPin": "CSN"}})),     # returnPin not listed
+        (False, mkf(extra={"slopeCompensation": {"ramp": {**fsc["ramp"], "pin": "RAMP"}}})),
         (False, mkf(p=[p for p in fpins if p["name"] != "VOSNS"])),
         (False, mkf(extra={"softStart": {"pin": "SS2"}})),
-        (False, mkf(extra={"modeStrap": {**ms, "levels": [ms["levels"][0], ms["levels"][1], {**ms["levels"][1], "fromVoltage": {"nominal": 0.5}}]}})),
+        (False, mkf(extra={"modePin": {**ms, "levels": [ms["levels"][0], ms["levels"][1], {**ms["levels"][1], "fromVoltage": {"nominal": 0.5}}]}})),
         (False, mkf(extra={"frequencyDither": {"pin": "MODE", "current": 1e-5, "upperThreshold": 1.1, "lowerThreshold": 1.2, "deviation": 0.05}})),
     ]
     # 2026-12-10 COMP-to-PWM ruling: controlInput.pin names a pin of the part
@@ -1094,14 +1229,30 @@ def main():
     ]
     # 2026-12-12 primarySideRegulated: pins, ascending control law, start-up window
     ppins = [{"pin": str(i + 1), "name": n, "function": f} for i, (n, f) in enumerate([("VS", "vSense"), ("CS", "currentSense"), ("CBC", "other")])]
-    def mkp(beh, p=ppins):
-        return {**mk(p, {}), "behavioral": beh}
+    def mkp(law, p=ppins):
+        c = mk(p, {"leadingEdgeBlanking": leb})
+        c["manufacturerInfo"]["datasheetInfo"]["controlLaw"] = law
+        return c
+    def mkl(law, el):
+        c = mk(ppins, el)
+        c["manufacturerInfo"]["datasheetInfo"]["controlLaw"] = law
+        return c
     pin_cases += [
         (True,  mkp(psr)),
         (False, mkp(psr, ppins[1:])), (False, mkp(psr, [ppins[0], ppins[2]])), (False, mkp(psr, ppins[:2])),      # VS / CS / CBC not listed
-        (False, mkp(edit(psr, ["controlLaw"], points=psr["controlLaw"]["points"][::-1]))),                        # descending
-        (False, mkp(edit(psr, ["controlLaw", "points", 1], controlVoltage=1))),                                   # repeated
+        (False, mkp(edit(psr, ["modulationLaw"], points=psr["modulationLaw"]["points"][::-1]))),                        # descending
+        (False, mkp(edit(psr, ["modulationLaw", "points", 1], controlVoltage=1))),                                   # repeated
         (False, mkp(edit(psr, ["startup", "specialMode"], exitVsLevel=1.3))),
+        # 2026-12-13: the pins the shared blocks and the other laws name
+        *((ok, mkl(law_, el)) for ok, law_, el in (
+            (True,  {}, {"enable": {**en, "pin": "VS"}}), (False, {}, {"enable": en}),
+            (True,  {}, {"slopeCompensation": {"ramp": {**pr, "programmingPin": "VS"}}}), (False, {}, {"slopeCompensation": {"ramp": pr}}),
+            (True,  {}, {"batteryCharger": bc}), (False, {}, {"batteryCharger": {"cells": {"minimum": 4, "maximum": 2}}}),
+            (True,  {}, {"modePin": {"pin": "VS", "levels": [lo_, hi_]}}), (False, {}, {"modePin": {"pin": "MODE", "levels": [lo_, hi_]}}),
+            (True,  {**pcm_p, "currentSense": {"pin": "CS", "internalGain": 1}}, {}), (False, pcm_p, {}),
+            (True,  {"controlScheme": "voltageModePWM", "ramp": {"kind": "inputFeedForward", "fractionOfInput": 0.1, "inputPin": "VS"}}, {}),
+            (False, {"controlScheme": "voltageModePWM", "ramp": {"kind": "inputFeedForward", "fractionOfInput": 0.1, "inputPin": "VDD"}}, {}),
+            (False, cot_p, {}), (True, {**cot_p, "onTimeLaw": {**law, "programmingPin": "CS", "inputPin": "VS"}}, {}))),
     ]
     for ok, c in pin_cases:
         got = not pin_problems(c)
