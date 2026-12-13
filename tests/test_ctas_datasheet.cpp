@@ -342,7 +342,7 @@ TEST_CASE("part-form peakCurrentMode: clock from the oscillator at R_T, internal
     CHECK_THAT(*CTAS::current_sense_gain(d, ctx), WithinRel(0.15, 1e-12));   // 3 x 50 mohm
     const std::string net = emit(CTAS::ctas_to_cias(d, ds_fid(), "U1", ctx));
     CHECK_THAT(net, ContainsSubstring("VClk clk 0 PULSE(0 1 0 3.333333333e-09 3.333333333e-09 1.666666667e-07 3.333333333e-06)"));
-    CHECK_THAT(net, ContainsSubstring("ESense sense errM isenseP isenseM 3"));
+    CHECK_THAT(net, ContainsSubstring("BSense sense errM V=(3)*V(isenseP,isenseM)+V(slopeP,0)"));   // gain 3, then the printed ramp
 }
 
 TEST_CASE("part form: no shunt from the circuit is MissingCircuitValue; a 0 ohm shunt is InvalidCircuitValue",
