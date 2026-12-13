@@ -4,8 +4,11 @@
 //
 // ctas_to_cias(peas, fidelity) lowers a CTAS `controller` to a CIAS brick built from AAS/TDAS/PEAS
 // behavioral atoms — the "controller as one part" route (the topology places a single controller
-// component; this expands it). Driven by the agnostic ideal control law in `controller.behavioral`
-// (a complete oneOf keyed by controlScheme, PEAS-RFC 0001 §5.3; recipes per §6).
+// component; this expands it). Driven by the controller's control law, a complete oneOf keyed by controlScheme
+// (PEAS-RFC 0001 §5.3; recipes per §6), which has two homes and never both:
+//   - an ideal model (no manufacturerInfo): `controller.behavioral`;
+//   - a catalogue part: `manufacturerInfo.datasheetInfo.controlLaw`, the law as its sheet prints it ("part form" below).
+//     `behavioral` on a part is refused: DesignValueOnPart.
 //
 // Converter ICs with integrated switches (ABT #3541, CTAS 83ccfde; electrical.integratedPowerStage.switches): the leaf
 // has no gate port. The scheme's latch state q (0 / 1 logic) drives each switch as a PEAS controlled current between its
@@ -14,7 +17,8 @@
 // prints neither limit). R_on is the printed row at CtasContext::junctionTemperature; R_off is the printed
 // offStateLeakage (V / I) or a staged vendor-model value, else VendorModelValueNotStored. The printed current
 // comparators act on I = V(d,s) x / R_on: peak (main) ends the on-time, valley (synchronous) holds the next one off.
-// Lowered schemes: peakCurrentMode with the internal sense {switch: main, transresistance} (slopeRamp printed),
+// Lowered schemes: peakCurrentMode with the internal sense {switch: main, transresistance}
+// (electrical.slopeCompensation.ramp printed),
 // the constantOnTime part form (onTimeLaw, an on-time state integrated cycle by cycle, see lower_cot_integrated) and
 // constantOffTime (offTimeLaw). hystereticCurrentMode and valleyCurrentConstantOnTime refuse
 // (VendorModelValueNotStored: their error-to-current law is not printed); a wired bootstrap pin refuses
@@ -55,13 +59,14 @@
 //
 // Drive rails: driveHigh/driveLow have no documented schema default — every scheme REQUIRES them
 // and throws when absent (no fabricated rails), consistent with the synchronousRectifier lowering —
-// unless the part states electrical.gateDrive.outputLevels (see below), which replaces them.
+// unless the part states electrical.gateDrive.outputLevels (see below), which replaces them. An ideal behavioral block
+// states its own; a catalogue part's law never does, so the caller gives them in CtasContext::driveHigh / driveLow.
 //
 // Input `peas` is a PEAS/CTAS controller document — {"controller": {...}} (optionally under no wrapper).
 // Output is a CIAS leaf as JSON, consumed by the CIAS converter; never persisted.
 
 //
-// Real parts without a behavioral block (ABT #2705) are lowered from their datasheet record when
+// Real parts without a control law (ABT #2705) are lowered from their datasheet record when
 // a datasheet realization exists, and refuse with a typed CtasConversionError otherwise:
 //   - shuntRegulator (TL431 class): leaf ports cathode / anode / ref. One controlled current sink
 //     across cathode->anode, I_k = max(0, (V(ref,anode) - V_ref) / Z_ka), V_ref = the resolved
@@ -71,13 +76,13 @@
 //     for inputLogic 'vddReferenced'), delayed by propagationDelay, and the output FOLLOWS the
 //     vdd port: V(out,gnd) = V(vdd,gnd) * state. gateDrive.driveVoltage is a supply RANGE and is
 //     never used to pick a rail.
-//   - every other category: MissingBehavioralModel (missing = {"controller.behavioral"}).
+//   - every other category: MissingBehavioralModel (missing = the absent law's path).
 //   - quasiResonant behavioral scheme: valley comparator + blanking / minimum-period one-shots +
 //     peak-current reset into a reset-dominant latch; ports errP/errM/isenseP/isenseM/auxP/auxM/gate.
 //
 // Oscillator (electrical.oscillator): the part's f_SW comes from the datasheet's own curve read
 // at the circuit's R_T / C_T (CtasContext), log-log interpolated, OutOfCurveRange outside it. A
-// catalogue part's behavioral block may not state the design values the circuit sets (switchingFrequency /
+// catalogue part's controlLaw may not state the design values the circuit sets (switchingFrequency /
 // currentSenseGain / rampAmplitude): DesignValueOnPart (CTAS controller.json).
 //
 // Internal error amplifier (ABT #2730, Alf 2026-12-02): when the circuit closes the loop through the part's own
@@ -98,7 +103,7 @@
 // switching loop through an amplifier missing a side must refuse (Kirchhoff does). See error_amplifier().
 //
 // Gate drive output levels (CTAS 404684e, electrical.gateDrive.outputLevels): a catalogue part that states them
-// may not carry behavioral.driveHigh / driveLow (DesignValueOnPart). The scheme then runs on internal 0 / 1 logic
+// may not be given drive rails as well (DesignValueOnPart). The scheme then runs on internal 0 / 1 logic
 // and each gate output becomes a behavioural source on the part's pin voltages, read on extra leaf ports:
 //   railToRail  {highPin, lowPin}     gate = v(drvLow) + (v(drvHigh) - v(drvLow)) * q
 //   belowSupply {supplyPin, swing}    gate = v(drvSupply) - swing * (1 - q)       (swing resolved, nominal first)
@@ -119,17 +124,17 @@ namespace CTAS {
 
 // Why a controller could not be lowered. Callers branch on this, never on the message text.
 enum class CtasConversionReason {
-    MissingBehavioralModel,  // no behavioral block and no datasheet realization for the category
+    MissingBehavioralModel,  // no control law and no datasheet realization for the category
     MissingDatasheetField,   // the category has a datasheet realization; these record fields are absent
     InvalidDatasheetValue,   // a stated record value cannot be realized (e.g. V_IH < V_IL, Z_ka = 0)
     MissingCircuitValue,     // the record needs a value from the circuit (R_T / C_T) not supplied
     OutOfCurveRange,         // the circuit's value lies outside the datasheet curve
     Unsupported,             // a stated configuration this lowering does not realize
     InvalidCircuitValue,     // a value read from the circuit cannot be realized (e.g. a shunt of 0 ohm)
-    DesignValueOnPart,       // a part-form block (behavioral.currentSense / behavioral.ramp) also states a design
+    DesignValueOnPart,       // a part-form block also states a design
                              // value (switchingFrequency / currentSenseGain / rampAmplitude) the circuit must set
-                             // (CTAS c633e52, c9bf2fb)
-    MissingBehavioralField,  // the behavioral block lacks a field its scheme's lowering needs and the schema
+                             // (CTAS c633e52, c9bf2fb), or a catalogue part carries an ideal behavioral block
+    MissingBehavioralField,  // the control law lacks a field its scheme's lowering needs and the schema
                              // documents no default for (e.g. driveHigh / driveLow); missing() names it
     MissingSimulationSetting,  // the lowering needs a setting of the simulation that will run the leaf (the
                                // solver's voltage tolerance, CtasContext::solverVoltageTolerance) and none is given
@@ -170,6 +175,11 @@ private:
 struct CtasContext {
     std::optional<double> timingResistance;   // R_T at electrical.oscillator.programmingPin, ohm
     std::optional<double> timingCapacitance;  // C_T at electrical.oscillator.programmingPin, farad
+    // V: the levels the gate output of a catalogue part swings between, for a part whose record states no
+    // electrical.gateDrive.outputLevels (without them its lowering is MissingBehavioralField). Refused where they have
+    // no use: DesignValueOnPart next to gateDrive.outputLevels; Unsupported on an ideal behavioral block (it states its
+    // own), on a controller without a law and on a part with integrated switches.
+    std::optional<double> driveHigh, driveLow;
     // Hz, > 0: the clock the circuit drives the part's oscillator programming pin with (another controller's sync
     // output, ABT #3049). When set, a resistor- / capacitor-programmed oscillator runs at it and R_T / C_T are not read.
     std::optional<double> synchronizedFrequency;
@@ -177,7 +187,7 @@ struct CtasContext {
     // behind a leaf at the same frequency with no delay (a synchronised controller behind its master). Unset: the leaf
     // is exactly the undelayed one. Unsupported for a leaf without a fixed-frequency clock (or with an active dither).
     std::optional<double> clockPhaseDelay;
-    // R_shunt, ohm: the shunt that behavioral.currentSense.pin senses (part form, CTAS c633e52) — the resistor
+    // R_shunt, ohm: the shunt that controlLaw.currentSense.pin senses (part form, CTAS c633e52) — the resistor
     // carrying the switch current to the controller's ground, found in the circuit by the caller.
     std::optional<double> currentSenseResistance;
     // True when the circuit wires the part's feedback pin: the leaf models the part's internal error amplifier
@@ -192,9 +202,9 @@ struct CtasContext {
     // step it replaced left ngspice no step size to land on (ABT #2730). Required by those lowerings:
     // MissingSimulationSetting when absent, InvalidSimulationSetting when <= 0.
     std::optional<double> solverVoltageTolerance;
-    // Four-switch buck-boost (behavioral.controlScheme fourSwitchBuckBoost, ABT #3543), all found in the circuit:
-    std::optional<double> slopeCapacitance;     // C_SLOPE on behavioral.slopeCompensation.pin, farad
-    std::optional<double> modeStrapResistance;  // R_MODE from electrical.modeStrap.pin to the analog ground, ohm
+    // Four-switch buck-boost (controlScheme fourSwitchBuckBoost, ABT #3543), all found in the circuit:
+    std::optional<double> slopeCapacitance;     // C_SLOPE on electrical.slopeCompensation.ramp.pin, farad
+    std::optional<double> modeStrapResistance;  // R_MODE from electrical.modePin.pin to the analog ground, ohm
     enum class StrapTie { AnalogGround, BiasSupply };
     std::optional<StrapTie> modeStrapTie;       // the mode pin tied to the analog ground or to the bias regulator output
     std::optional<double> ditherCapacitance;    // C_DITH on electrical.frequencyDither.pin, farad
@@ -204,13 +214,13 @@ struct CtasContext {
     // operating point's ambient; self-heating not modelled). Required when a switch prints more than one row, or one row
     // with a stated junctionTemperature.
     std::optional<double> junctionTemperature;
-    // ohm: the resistor on the programmingPin of the part's timing law (behavioral.onTimeLaw inverseInput, or
-    // behavioral.offTimeLaw boostFrequencyResistor), found in the circuit by the caller.
+    // ohm: the resistor on the programmingPin of the part's timing law (controlLaw.onTimeLaw inverseInput, or
+    // controlLaw.offTimeLaw boostFrequencyResistor), found in the circuit by the caller.
     std::optional<double> lawProgrammingResistance;
     // The part's datasheet pins (pins[].name) the circuit wires. A converter IC whose bootstrap / VCC pins are wired
     // needs their recharge and regulator modelled (Alf 2026-12-10 ruling 13); the lowering reads this set to know.
     std::vector<std::string> wiredPins;
-    // The light-load mode the circuit selects through electrical.modeSelect.pin (the pin's level), when the part has one.
+    // The light-load mode the circuit selects through a logic electrical.modePin (the pin's level), when the part has one.
     enum class LightLoadMode { ForcedPwm, AutoLightLoad };
     std::optional<LightLoadMode> lightLoadMode;
     // Values read from the vendor's own PLAIN-TEXT simulation model for quantities the datasheet does not print, keyed
@@ -368,7 +378,7 @@ struct GateDriveLevels {
 // CtasConversionError: MissingDatasheetField (datasheetInfo.pins absent, or a field of the entry absent),
 // InvalidDatasheetValue (a named pin is not in pins[], a non-positive swing / level / resistance, onLevel not high /
 // low, an inputPin on a part that is not a gateDriver), Unsupported (unknown kind, more than one entry, a single
-// output printing only one of its two resistances), DesignValueOnPart (the behavioral block also states driveHigh /
+// output printing only one of its two resistances), DesignValueOnPart (the controlLaw also states driveHigh /
 // driveLow). Fields are addressed as ...gateDrive.outputLevels[i].<key>.
 std::optional<GateDriveLevels> gate_drive_levels(const nlohmann::json& peas);
 
@@ -423,7 +433,7 @@ std::optional<ClockFrequency> oscillator_clock(const nlohmann::json& peas, const
 // when the circuit's value lies inside the curve, and the equation otherwise (the schema's stated preference).
 
 // Part form of the current-mode schemes (CTAS c633e52; peakCurrentMode / pfcAverageCurrentMode /
-// quasiResonant on a catalogue part): behavioral.currentSense {pin, internalGain} replaces the design
+// quasiResonant on a catalogue part): controlLaw.currentSense {pin, internalGain} replaces the design
 // values switchingFrequency / currentSenseGain.
 //   * The clock (peakCurrentMode, pfcAverageCurrentMode) is the part's oscillator at the circuit's
 //     R_T / C_T (oscillator_frequency); quasiResonant has none.
@@ -432,8 +442,10 @@ std::optional<ClockFrequency> oscillator_clock(const nlohmann::json& peas, const
 //     sees internalGain * V(isenseP, isenseM), i.e. R_i * I with R_i = internalGain * R_shunt.
 //   * The lowering needs context.currentSenseResistance (the caller found the shunt); without it,
 //     MissingCircuitValue. R_i is what current_sense_gain returns.
+//   * The slope ramp of an external-shunt peakCurrentMode part is electrical.slopeCompensation.ramp: kind slope adds its
+//     rate, none (or no recorded ramp) adds nothing, notPrinted is MissingDatasheetField, any other kind Unsupported.
 // Behavioural form (no currentSense): isense carries 1 V/A and currentSenseGain is R_i, as before.
-// voltageModePWM part form (CTAS c9bf2fb): behavioral.ramp replaces switchingFrequency / rampAmplitude; the clock
+// voltageModePWM part form (CTAS c9bf2fb): controlLaw.ramp replaces switchingFrequency / rampAmplitude; the clock
 // is the part's oscillator. uses_part_form is true for every part form (currentSense or ramp);
 // uses_current_sense only for the current-mode one (the caller must find the shunt).
 bool uses_part_form(const nlohmann::json& peas);
@@ -451,17 +463,17 @@ std::optional<double> current_sense_gain(const nlohmann::json& peas, const CtasC
 
 // The clock the lowered leaf runs at, Hz: behavioral.switchingFrequency (behavioural form), or the part's
 // oscillator at the circuit's timing component (part form). nullopt for a scheme without a clock or a
-// controller without a behavioral block. Throws as oscillator_frequency, plus MissingDatasheetField /
+// controller without a control law. Throws as oscillator_frequency, plus MissingDatasheetField /
 // Unsupported when a part-form clocked scheme has no usable oscillator.
 std::optional<double> lowered_switching_frequency(const nlohmann::json& peas, const CtasContext& context);
 // lowered_switching_frequency with its range status. Same values, same exceptions.
 std::optional<ClockFrequency> lowered_clock(const nlohmann::json& peas, const CtasContext& context);
 
-// ── Four-switch buck-boost (behavioral.controlScheme fourSwitchBuckBoost; CTAS 0a77b81 + a29af09, ABT #3543) ──────
+// ── Four-switch buck-boost (controlScheme fourSwitchBuckBoost; CTAS 0a77b81 + a29af09, ABT #3543) ──────
 // A catalogue part only. The leaf runs on internal 0 / 1 logic and drives the four gate outputs through
-// electrical.gateDrive.outputLevels (one entry per behavioral.gateOutputs pin). Leaf ports (see
+// electrical.gateDrive.outputLevels (one entry per controlLaw.gateOutputs pin). Leaf ports (see
 // four_switch_buck_boost_pins): vinSense / voutSense, csP / csM, slope, ss, isnsP / isnsM (averageCurrentLimit), vin /
-// bias / vcc (biasRegulator), pgnd, boot1 / sw1 / boot2 / sw2 (the high-side entries' rails, bootstrap UVLO), dith
+// bias / vcc (biasRegulator), pgnd, boot1 / sw1 / boot2 / sw2 (the high-side entries' rails; the uvlo[] entry of side floating), dith
 // (with a C_DITH), gBuckH / gBuckL / gBoostH / gBoostL and their rail ports (gBuckHDrvHigh, ...), and the internal error
 // amplifier's fb / comp / ampRef (+ eaHighRef / eaLowRef). The control law is documented at lower_four_switch_buck_boost
 // in CtasConverter.cpp.
@@ -471,8 +483,8 @@ struct FourSwitchBuckBoostPins {
     // (datasheet pin, leaf port); one pin may carry several ports (VCC -> vcc and the low-side drivers' high rails).
     std::vector<std::pair<std::string, std::string>> pinPorts;
     std::string timingPin;                 // electrical.oscillator.programmingPin (R_T, consumed)
-    std::string slopePin;                  // behavioral.slopeCompensation.pin (C_SLOPE, aliased to slope)
-    std::string modePin;                   // electrical.modeStrap.pin (R_MODE or a tie, consumed)
+    std::string slopePin;                  // electrical.slopeCompensation.ramp.pin (C_SLOPE, aliased to slope)
+    std::string modePin;                   // electrical.modePin.pin (R_MODE or a tie, consumed)
     std::optional<std::string> ditherPin;  // electrical.frequencyDither.pin (C_DITH -> dith, or tied to AGND)
 };
 // Throws CtasConversionError (MissingDatasheetField / InvalidDatasheetValue / Unsupported) as the lowering does.
