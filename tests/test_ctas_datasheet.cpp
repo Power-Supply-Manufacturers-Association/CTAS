@@ -309,11 +309,15 @@ TEST_CASE("oscillator: fixed frequency resolves; an R_T-C_T curve reads only at 
 // gain on the CS pin voltage is internalGain, and R_i = internalGain x R_shunt needs the circuit's shunt.
 
 namespace {
+// LM3478's own ramp, SNVS085Y: 92 mV typ per period (p.5), and K = 40 uA typ out of ISEN (p.14, Eq 5).
+const json kLm3478Slope = {{"source", "internal"},
+                           {"ramp", {{"kind", "perCycle"}, {"amplitude", 0.092}, {"pinCurrentAmplitude", 40e-6}}}};
 // LM3478 record + the R_T test curve above + a part-form block. TEST INPUTS: internalGain 1 (LM3478
 // compares ISEN directly with its threshold); the drive rails 5 / 0 V come from circuit().
 json lm3478_part_form(const std::string& scheme = "peakCurrentMode") {
     json d = lm3478_with_test_oscillator();
     control_law(d) = {{"controlScheme", scheme}, {"currentSense", {{"pin", "ISEN"}, {"internalGain", 1.0}}}};
+    electrical(d)["slopeCompensation"] = kLm3478Slope;
     if (scheme == "quasiResonant") {
         control_law(d)["maximumFrequency"] = 130e3;
         control_law(d)["valleyDetectThreshold"] = 0.1;
@@ -565,9 +569,11 @@ namespace {
 using CTAS::FrequencyRangeStatus;
 const std::string kAccPath = "manufacturerInfo.datasheetInfo.electrical.oscillator.frequencyAccuracy";
 // LM3481 SNVS346I: Eq.16 f = 2.2e10 / (RFA + 5740), range 100 kHz to 1 MHz, EC table p.5 406 / 475 / 550 kHz at
-// RFA = 40 kohm. Held on the LM3478 part form, which has the same scheme.
+// RFA = 40 kohm. Held on the LM3478 part form, which has the same scheme, with LM3481's own ramp: 90 mV typ (p.6),
+// K = 40 uA typ out of ISEN (p.13, Eq 14).
 json lm3481_oscillator() {
     json d = lm3478_part_form();
+    electrical(d)["slopeCompensation"]["ramp"]["amplitude"] = 0.090;
     oscillator(d) = {{"programming", "resistor"}, {"programmingPin", "FA/SD"},
                      {"frequencyEquation", {{"form", "inverseROffset"}, {"k", 2.2e10}, {"r0", 5740.0},
                                             {"validRange", {{"minimum", 100e3}, {"maximum", 1e6}}}}},
@@ -862,6 +868,7 @@ json lm3478_row_amp() {
                                        {"outputSourceCurrent", 0.00011}, {"outputSinkCurrent", 0.00014}};
     electrical(d)["referenceVoltage"] = {{"minimum", 1.2416}, {"nominal", 1.26}, {"maximum", 1.2843}};
     control_law(d) = {{"controlScheme", "peakCurrentMode"}, {"currentSense", {{"pin", "ISEN"}, {"internalGain", 1.0}}}};
+    electrical(d)["slopeCompensation"] = kLm3478Slope;
     return d;
 }
 // + the row's pins[] and errorAmplifier.outputLevels (TAS 1afa4ea, SNVS085Y p.6: upper 1.8 / 2.2 / 2.4 V, lower
@@ -1423,34 +1430,6 @@ TEST_CASE("context drive rails are refused where they have no use", "[ctas][lawh
     }
 }
 
-TEST_CASE("the slope ramp of an external-shunt part: slope adds its rate, none adds nothing, the rest is refused",
-          "[ctas][lawhome]") {
-    const std::string ramp = kElPath + "slopeCompensation.ramp";
-    const auto ctx = circuit(40e3, 0.05);   // 300 kHz
-    auto with_ramp = [](const json& r) {
-        json d = lm3478_part_form();
-        electrical(d)["slopeCompensation"] = {{"ramp", r}};
-        return d;
-    };
-    json bare = lm3478_part_form();
-    electrical(bare).erase("slopeCompensation");
-    const std::string without = emit(CTAS::ctas_to_cias(bare, ds_fid(), "U1", ctx));
-    CHECK(emit(CTAS::ctas_to_cias(with_ramp({{"kind", "none"}}), ds_fid(), "U1", ctx)) == without);
-    CHECK(emit(CTAS::ctas_to_cias(with_ramp({{"kind", "slope"}, {"rate", 1e5}}), ds_fid(), "U1", ctx)) != without);
-
-    struct Case { json ramp; CtasConversionReason reason; std::string path; };
-    for (const Case& c : {Case{{{"kind", "perCycle"}, {"amplitude", 0.2}}, CtasConversionReason::Unsupported, ramp + ".kind"},
-                          Case{{{"kind", "programmedByResistor"}, {"k", 6e9}, {"programmingPin", "SLOPE"}},
-                               CtasConversionReason::Unsupported, ramp + ".kind"},
-                          Case{{{"kind", "notPrinted"}}, CtasConversionReason::MissingDatasheetField, ramp},
-                          Case{{{"rate", 1e5}}, CtasConversionReason::MissingBehavioralField, ramp + ".kind"}}) {
-        INFO(c.ramp.dump());
-        const auto e = typed_error([&] { CTAS::ctas_to_cias(with_ramp(c.ramp), ds_fid(), "U1", ctx); });
-        CHECK(e.reason() == c.reason);
-        CHECK(e.missing() == Paths{c.path});
-    }
-}
-
 TEST_CASE("a logic mode pin where the part straps it is MissingDatasheetField", "[ctas][lawhome]") {
     json d = lm5175();
     electrical(d)["modePin"] = {{"pin", "MODE"},
@@ -1664,6 +1643,7 @@ TEST_CASE("slope ramp: an unknown ramp is refused and named, never run as none",
                           Case{{{"source", "internal"}}, CtasConversionReason::MissingDatasheetField, ramp},
                           Case{{{"source", "external"}}, CtasConversionReason::MissingDatasheetField, ramp},
                           Case{{{"ramp", {{"kind", "notPrinted"}}}}, CtasConversionReason::MissingDatasheetField, ramp},
+                          Case{{{"ramp", {{"rate", 1e5}}}}, CtasConversionReason::MissingBehavioralField, ramp + ".kind"},
                           Case{{{"ramp", noGain}}, CtasConversionReason::MissingBehavioralField, ramp + ".gain"},
                           Case{{{"ramp", noPin}}, CtasConversionReason::MissingBehavioralField, ramp + ".pin"},
                           Case{{{"ramp", kProgrammed}}, CtasConversionReason::MissingCircuitValue, "context.slopeResistance"}}) {
