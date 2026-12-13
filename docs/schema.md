@@ -100,7 +100,7 @@ Values that the rest of the sheet also uses have their one home in `electrical` 
 the gate levels are `gateDrive.outputLevels`.
 
 - **`voltageModePWM`** — `ramp`*: `{kind: fixed, amplitude}` (printed V) or `{kind: inputFeedForward, fractionOfInput, inputPin}` (TPS40200: VDD/10); `maximumDutyCycle`.
-- **`peakCurrentMode`** — `currentSense`*: `{pin, internalGain}` (external shunt: R_i = internalGain × R_shunt, the shunt from the netlist; `internalGain` in V/V as printed or drawn) or `{switch: main, transresistance}` (internal sense, see "Converter ICs with integrated switches"); `maximumDutyCycle`.
+- **`peakCurrentMode`** — `currentSense`*: `{pin, internalGain}` (external shunt: R_i = internalGain × R_shunt, the shunt from the netlist; `internalGain` in V/V as printed or drawn), `{switch: main, transresistance}` (internal sense, see "Converter ICs with integrated switches") or `{pin, internalGain, rampPin}` (emulated current, below); `maximumDutyCycle`.
 - **`pfcAverageCurrentMode`** — `currentSense`* `{pin, internalGain}`.
 - **`quasiResonant`** (LM5023, NCP1342 class) — `currentSense`* `{pin, internalGain}`, `maximumFrequency`*, `valleyDetectThreshold`*, `blankingTime`.
 - **`constantOnTime`** — `onTimeLaw`*, `feedbackReference`, `rippleSource` (see below).
@@ -159,7 +159,18 @@ is off and its output is high impedance, so COMP is driven from outside (slave m
 the sheet does not print is left out, never inferred; a simulator treats the amplifier as off only above the printed
 `maximum`. Example (LM25122-Q1, SNVSAF0B p.6): `{pin FB, aboveVoltage {nominal 2.7, maximum 3.4}}`.
 
-`scripts/validate.py` also checks that `currentSense.pin`, `oscillator.programmingPin`, `ramp.inputPin`, the
+**Emulated peak current mode (2026-12-13, Alf approved).** `controlLaw.currentSense` `{pin, internalGain, rampPin}`, all three
+required: the part does not measure the rising current. LM5117 (SNVS698F p15 to p17; LM25117 SNVS714F p16 to p18 is the same)
+measures the falling current in the low-side shunt just before the main switch turns on, multiplies it by `internalGain` (10) and
+holds it. During the on-time the design's resistor from the switch node charges the design's capacitor on `rampPin`
+(R_RAMP, C_RAMP: never in the record), and the part empties it while the main switch is off. The comparator law is
+internalGain × V(sensed) + V(`rampPin`) against `electrical.controlInput` (V(COMP) − 1.2 V), and the same sum ends the cycle at
+internalGain × `electrical.currentMode.maxThresholdVoltage` (10 × 0.12 V = 1.2 V). V(sensed) is the drop of the falling current,
+which lies BELOW the shunt's ground: V(CSG) − V(CS) on LM5117 (Figure 21 p16; p8 "CSG to CS"). `electrical.slopeCompensation` is
+`{source: external, ramp: {kind: none}}`: what the built ramp has over the real current is the compensation, and the part adds
+nothing else. The resistance of the switch that empties the capacitor is not printed and not recorded; a simulation must be given it.
+
+`scripts/validate.py` also checks that `currentSense.pin`, `currentSense.rampPin`, `oscillator.programmingPin`, `ramp.inputPin`, the
 `gateDrive.outputLevels` pins (level pins, output pins, `inputPin`), the `errorAmplifier.outputLevels` reference pins
 and the `errorAmplifier.disable` pin name a pin of the part; and, for `gateDrive.outputLevels` (2026-12-03, replacing "exactly one `gate` pin"): every output
 pin's `function` is a gate-drive role (`gate`, `pwmOutput`, `gateHighSide`, `gateLowSide`, `syncRectifierGate`),
@@ -182,8 +193,8 @@ pin's `function` is a gate-drive role (`gate`, `pwmOutput`, `gateHighSide`, `gat
   `switches.length` (`validate.py`). `switches` and the single-FET `onResistancePoints` are mutually exclusive. Hiccup stays in
   `protections[]`. Example: TPS54202 (SLVSD26C p5) main `VIN`→`SW` 148 mΩ, `peak` 2.5/3.2/3.9 A; synchronous `SW`→`GND` 78 mΩ,
   `valley` 2.0/3.0/4.3 A.
-- `controlLaw.currentSense` (peakCurrentMode) is a `oneOf`: `{pin, internalGain}` (external shunt) or
-  `{switch: "main", transresistance}` (V/A; the comparator sees transresistance × I(main switch); printed, or the exact
+- `controlLaw.currentSense` (peakCurrentMode) is a `oneOf`: `{pin, internalGain}` (external shunt),
+  `{pin, internalGain, rampPin}` (emulated current) or `{switch: "main", transresistance}` (V/A; the comparator sees transresistance × I(main switch); printed, or the exact
   reciprocal of a printed A/V figure: TPS54360 12 A/V → 1/12). With the internal form `electrical.slopeCompensation.ramp` is
   required: no outside part can add a ramp.
 - `controlLaw` `constantOnTime`: `onTimeLaw` (`$defs/onTimeLaw`): `{form: inverseInput, k, programmingPin, inputPin}`

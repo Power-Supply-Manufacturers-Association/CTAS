@@ -9,7 +9,7 @@ Four gates:
   3. each example is also a valid PEAS document (the `controller` branch);
   4. fragment cases: the oscillator / gate-driver input / quasiResonant / part-vs-ideal-model rules accept and
      refuse what they should;
-  5. pin cross-check: currentSense.pin, oscillator.programmingPin, ramp.inputPin, the gateDrive.outputLevels pins and
+  5. pin cross-check: currentSense.pin, currentSense.rampPin, oscillator.programmingPin, ramp.inputPin, the gateDrive.outputLevels pins and
      the errorAmplifier.outputLevels referencePins name a pin of the part; every gateDrive.outputLevels output pin has
      a gate-drive role (GATE_DRIVE_ROLES), sourcePin != sinkPin, no pin is the output of two entries, a capped
      supplyPin != referencePin, and a gateDriver's entries do not share an inputPin (2026-12-03). Run over the
@@ -93,6 +93,8 @@ def pin_problems(c):
     cs = law.get("currentSense")
     if cs and "pin" in cs:
         wanted.append(("controlLaw.currentSense.pin", cs["pin"]))
+    if cs and "rampPin" in cs:
+        wanted.append(("controlLaw.currentSense.rampPin", cs["rampPin"]))
     if "pin" in el.get("controlInput", {}):
         wanted.append(("electrical.controlInput.pin", el["controlInput"]["pin"]))
     osc = el.get("oscillator", {})
@@ -324,6 +326,7 @@ def main():
     # 4. fragment cases for the simulation fields (Alf 2026-12-01): each must be accepted / refused.
     #    Numbers are test inputs, not part data.
     C = "https://psma.com/ctas/controller.json#/$defs/"
+    emu = {"pin": "CS", "internalGain": 10, "rampPin": "RAMP"}
     cases = [
         ("oscillator", True,  {"programming": "fixed", "fixedFrequency": {"nominal": 100e3}}),
         ("oscillator", False, {"programming": "fixed"}),
@@ -358,6 +361,14 @@ def main():
         ("controlLaw", False, {"controlScheme": "peakCurrentMode"}),
         ("controlLaw", False, {"controlScheme": "peakCurrentMode", "switchingFrequency": 1e5}),
         ("controlLaw", False, {"controlScheme": "peakCurrentMode", "currentSense": {"pin": "ISEN"}}),
+        # 2026-12-13: the emulated current {pin, internalGain, rampPin} (LM5117 SNVS698F p15-p16), peakCurrentMode only
+        ("controlLaw", True,  {"controlScheme": "peakCurrentMode", "currentSense": emu}),
+        *(("controlLaw", False, {"controlScheme": "peakCurrentMode", "currentSense": cs_}) for cs_ in (
+            {"internalGain": 10, "rampPin": "RAMP"}, {"pin": "CS", "rampPin": "RAMP"}, {**emu, "rampPin": ""}, {**emu, "pin": ""},
+            {**emu, "internalGain": 0}, {**emu, "returnPin": "CSG"}, {"switch": "main", "transresistance": 0.1, "rampPin": "RAMP"})),
+        ("controlLaw", False, {"controlScheme": "pfcAverageCurrentMode", "currentSense": emu}),
+        ("controlLaw", False, {"controlScheme": "quasiResonant", "currentSense": emu, "maximumFrequency": 1.3e5,
+                               "valleyDetectThreshold": 0.1}),
         ("controlLaw", True,  {"controlScheme": "quasiResonant", "currentSense": {"pin": "CS", "internalGain": 1},
                                "maximumFrequency": 130e3, "valleyDetectThreshold": 0.35}),
         ("controlLaw", True,  {"controlScheme": "pfcAverageCurrentMode", "currentSense": {"pin": "ISNS", "internalGain": 2.5}}),
@@ -1261,6 +1272,7 @@ def main():
             (True,  {}, {"batteryCharger": bc}), (False, {}, {"batteryCharger": {"cells": {"minimum": 4, "maximum": 2}}}),
             (True,  {}, {"modePin": {"pin": "VS", "levels": [lo_, hi_]}}), (False, {}, {"modePin": {"pin": "MODE", "levels": [lo_, hi_]}}),
             (True,  {**pcm_p, "currentSense": {"pin": "CS", "internalGain": 1}}, {}), (False, pcm_p, {}),
+            (True,  {**pcm_p, "currentSense": {**emu, "rampPin": "CBC"}}, {}), (False, {**pcm_p, "currentSense": emu}, {}),
             (True,  {"controlScheme": "voltageModePWM", "ramp": {"kind": "inputFeedForward", "fractionOfInput": 0.1, "inputPin": "VS"}}, {}),
             (False, {"controlScheme": "voltageModePWM", "ramp": {"kind": "inputFeedForward", "fractionOfInput": 0.1, "inputPin": "VDD"}}, {}),
             (False, cot_p, {}), (True, {**cot_p, "onTimeLaw": {**law, "programmingPin": "CS", "inputPin": "VS"}}, {}))),

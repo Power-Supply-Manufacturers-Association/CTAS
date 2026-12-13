@@ -412,7 +412,7 @@
                     "properties": {
                         "controlScheme": { "type": "string", "const": "peakCurrentMode" },
                         "currentSense": {
-                            "description": "Two closed forms (ABT #3541): {pin, internalGain} = an external shunt; the simulator finds the shunt the named pin senses in the design's netlist and uses Ri = internalGain x R_shunt. {switch: 'main', transresistance} = an INTERNAL sense of the part's own integrated main switch (electrical.integratedPowerStage.switches, role main): the comparator sees transresistance x I(main switch).",
+                            "description": "Three closed forms. {pin, internalGain} = an external shunt; the simulator finds the shunt the named pin senses in the design's netlist and uses Ri = internalGain x R_shunt. {switch: 'main', transresistance} = an INTERNAL sense of the part's own integrated main switch (electrical.integratedPowerStage.switches, role main): the comparator sees transresistance x I(main switch). {pin, internalGain, rampPin} = an EMULATED current: a sample of the valley current plus the voltage of rampPin.",
                             "type": "object",
                             "oneOf": [
                                 { "description": "External shunt on a current-sense pin.",
@@ -422,7 +422,16 @@
                                       "pin": { "description": "Name of the current-sense pin, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 },
                                       "internalGain": { "description": "Current-sense-pin voltage to comparator-voltage gain, V/V, as the datasheet prints or draws it, referred to the comparator node the sheet draws: 1 when the CS pin goes straight to the PWM comparator. A printed COMP-side divider (dVCOMP/dVCS) is NOT this gain: it is electrical.controlInput.gain, the exact reciprocal (2026-12-10 COMP-to-PWM ruling).", "type": "number", "exclusiveMinimum": 0 }
                                   } },
-                                { "$ref": "#/$defs/internalCurrentSense" }
+                                { "$ref": "#/$defs/internalCurrentSense" },
+                                { "description": "Emulated current: the valley current, sampled on pin just before turn-on, times internalGain, plus the voltage of rampPin, which the design's resistor and capacitor make during the on-time (LM5117 SNVS698F p15-p16).",
+                                  "type": "object",
+                                  "additionalProperties": false,
+                                  "required": [ "pin", "internalGain", "rampPin" ],
+                                  "properties": {
+                                      "pin": { "type": "string", "minLength": 1 },
+                                      "internalGain": { "type": "number", "exclusiveMinimum": 0 },
+                                      "rampPin": { "type": "string", "minLength": 1 }
+                                  } }
                             ]
                         },
                         "maximumDutyCycle": { "description": "Duty-cycle clamp of the modulator, dimensionless fraction. Absent = unclamped.", "type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1 }
