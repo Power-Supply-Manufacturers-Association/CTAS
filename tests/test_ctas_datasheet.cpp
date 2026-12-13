@@ -1477,9 +1477,13 @@ TEST_CASE("a logic mode pin where the part straps it is MissingDatasheetField", 
                                 {"levels", {{{"logicLevel", "low"}, {"lightLoad", "forcedPwm"}},
                                             {{"logicLevel", "high"}, {"lightLoad", "autoLightLoad"}}}}};
     const auto ctx = lm5175_circuit();
+    auto tied = ctx;   // a tie needs no source current to give the strap voltage: the pin's kind alone refuses it
+    tied.modeStrapResistance.reset();
+    tied.modeStrapTie = CTAS::CtasContext::StrapTie::AnalogGround;
     for (const auto& e : {typed_error([&] { CTAS::ctas_to_cias(d, ds_fid(), "U1", ctx); }),
                           typed_error([&] { CTAS::four_switch_buck_boost_pins(d); }),
-                          typed_error([&] { CTAS::mode_strap_selection(d, ctx); })}) {
+                          typed_error([&] { CTAS::mode_strap_selection(d, ctx); }),
+                          typed_error([&] { CTAS::mode_strap_selection(d, tied); })}) {
         CHECK(e.reason() == CtasConversionReason::MissingDatasheetField);
         CHECK(e.missing() == Paths{kElPath + "modePin.sourceCurrent"});
     }
