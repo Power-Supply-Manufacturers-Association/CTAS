@@ -36,7 +36,9 @@ CTAS covers the whole control-IC space with **one** agnostic schema, discriminat
 | `poePseController` | TPS23861 (Power over Ethernet power-sourcing equipment: detects, classifies and powers PD ports) |
 | `usbChargePortController` | TPS2513, TPS2514 (USB dedicated-charging-port data-line signatures) |
 
-The trick that keeps the field count low without losing coverage: the parametric core (`function` + the common `electrical` scalars) is shared across every category, and the category-specific data lives in **optional, closed capability sub-objects** under `electrical` (`currentMode`, `gateDrive`, `uvlo[]`, `isolation`, `senseAmplifier`, `shuntReference`, `voltageReference`, `linearRegulator`, `hotSwap`, `syncRectifier`, `burstMode`, `brownOut`, `pfc`, `loadLine`, `synchronization`, `integratedPowerStage`, `ledDriver`, `chargePump`, `idealDiode`, `rails[]`, `motorDriver`, `wirelessPower`, `poePd`, `poePse`, `usbChargePort`). A TL431 carries `shuntReference` only; a UCC21520 carries `gateDrive` + `isolation` + `uvlo[]`; neither ever sees a field it cannot use.
+The trick that keeps the field count low without losing coverage: the parametric core (`function` + the common `electrical` scalars) is shared across every category, and the category-specific data lives in **optional, closed capability sub-objects** under `electrical` (`currentMode`, `gateDrive`, `uvlo[]`, `isolation`, `senseAmplifier`, `shuntReference`, `voltageReference`, `linearRegulator`, `hotSwap`, `syncRectifier`, `burstMode`, `pfc`, `loadLine`, `synchronization`, `integratedPowerStage`, `ledDriver`, `chargePump`, `idealDiode`, `rails[]`, `motorDriver`, `wirelessPower`, `poePd`, `poePse`, `usbChargePort`, `batteryCharger`, `supervisor`). A TL431 carries `shuntReference` only; a UCC21520 carries `gateDrive` + `isolation` + `uvlo[]`; neither ever sees a field it cannot use.
+
+A part's printed control law is `manufacturerInfo.datasheetInfo.controlLaw`, beside its other datasheet values. `controller.behavioral` is the ideal, part-less model of a law for circuit simulation; a document never carries both.
 
 See [`docs/schema.md`](docs/schema.md) for the at-a-glance structure diagram and the full field-by-field reference.
 
@@ -55,7 +57,7 @@ schemas/
   outputs.json             per-operating-point results (bias loss, junction temperature, selection margins)
 examples/
   ucc256301-llc-resonant.json       hybrid-hysteretic LLC controller, both tiers
-  ucc28710-primary-side-regulated-flyback.json primary-side-regulated valley-switching flyback controller (behavioral.primarySideRegulated)
+  ucc28710-primary-side-regulated-flyback.json primary-side-regulated valley-switching flyback controller (controlLaw.primarySideRegulated)
   ucc21520-isolated-gate-driver.json reinforced dual gate driver (isolation + dual UVLO)
   tlv75733p-ldo.json                 1 A fixed-output LDO (the linearRegulator capability sub-object)
   tps60403-q1-charge-pump-inverter.json 60 mA unregulated inverting charge pump (the chargePump capability sub-object)

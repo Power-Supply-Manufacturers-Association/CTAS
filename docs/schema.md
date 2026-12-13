@@ -28,6 +28,7 @@ CTAS  (https://psma.com/ctas/CTAS.json)   { inputs, controller, outputs }
 │   └─ operatingPoints[]          → {ambientTemperature, supplyVoltage, switchingFrequency, loadFraction}
 │
 ├─ controller
+│   ├─ behavioral              ideal, part-less control law (design values); never beside manufacturerInfo
 │   ├─ manufacturerInfo            (PEAS shared identity fields)
 │   │   ├─ orderableCodes[]    → PEAS orderableCode {code*, packing, quantity, package, status}
 │   │   └─ datasheetInfo           ◄── the parametric catalog block
@@ -35,24 +36,26 @@ CTAS  (https://psma.com/ctas/CTAS.json)   { inputs, controller, outputs }
 │   │       ├─ function*   { category*, intendedTopologies[], modulation, conductionMode, channelCount,
 │   │       │                maxPhaseCount, phaseShedding, currentSharing, syncRectification, isolation,
 │   │       │                frequencyJitterSupported }
-│   │       ├─ electrical  { supplyVoltage, supplyVoltageAbsoluteMax, quiescentCurrent, startupCurrent,
-│   │       │                switchingFrequencyMin/Max, oscillator{}, maxDutyCycle, maxDutyCycleClampType, minOnTime,
+│   │       ├─ electrical  { supplyVoltage, supplyVoltageAbsoluteMax, quiescentCurrent, shutdownCurrent, startupCurrent,
+│   │       │                output{}, switchingFrequencyMin/Max, oscillator{}, maxDutyCycle, maxDutyCycleClampType, minOnTime,
 │   │       │                minOffTime, referenceVoltage, referenceTolerance, softStartTime,
-│   │       │                leadingEdgeBlanking, slopeCompensation, deadTime, lightLoadMode,
+│   │       │                leadingEdgeBlanking, slopeCompensation{}, deadTime, lightLoadMode,
 │   │       │                highVoltageStartup, capacitiveModeProtection, dynamicResponseEnhancer,
 │   │       │                ── capability sub-objects ──
 │   │       │                currentMode, errorAmplifier, gateDrive, uvlo[], isolation, senseAmplifier,
 │   │       │                shuntReference, voltageReference, linearRegulator, hotSwap, syncRectifier,
-│   │       │                burstMode, brownOut, pfc, loadLine, synchronization, integratedPowerStage,
+│   │       │                burstMode, pfc, loadLine, synchronization, integratedPowerStage,
 │   │       │                ledDriver, chargePump, idealDiode, rails[], motorDriver, wirelessPower,
 │   │       │                poePd, poePse, usbChargePort, softStart, averageCurrentLimit, biasRegulator, enable, zeroCrossDetection,
-│   │       │                modeStrap, frequencyDither }
+│   │       │                modePin, frequencyDither, batteryCharger, supervisor }
+│   │       ├─ controlLaw  { controlScheme*, … }               (the printed control law, one closed form per scheme)
 │   │       ├─ protections[] { kind*, threshold, hysteresis, mode, restartDelay, responseTime, rail }
 │   │       ├─ pins[]       { pin*, name*, function* }         (slim map for stencil wiring; the shared PEAS pin base — designator is the string `pin`, vocabulary is PEAS `pinFunction`, hoisted from CTAS controllerPinFunction 2026-08)
 │   │       ├─ pinsByPackage[]  { package* (packageType), orderableCodes[] (codes of manufacturerInfo.orderableCodes), pins[]* (as `pins`) }   (parts whose packages number their pins differently; `pins` stays the canonical map)
 │   │       ├─ digitalInterface { kind, maxClock, revision, address{}, configurableViaNvm,
 │   │       │                     nonvolatileConfig{}, telemetry[], vidDac{}, digitalControl{} }
-│   │       ├─ thermal     → datasheetInfoThermal + {maximumJunctionTemperature, thetaJA, thetaJC}
+│   │       ├─ thermal     → datasheetInfoThermal + {maximumJunctionTemperature, thermalResistanceJunctionAmbient,
+│   │       │                thermalResistanceJunctionCase}
 │   │       ├─ mechanical  → datasheetInfoMechanical + {packageType, assemblyType}
 │   │       └─ compliance  { aecQGrade, moistureSensitivityLevel, rohsCompliant, reachCompliant,
 │   │                        complianceTargets[] }
@@ -64,31 +67,61 @@ CTAS  (https://psma.com/ctas/CTAS.json)   { inputs, controller, outputs }
 
 `*` = required. An empty `controller: {}` is a valid pre-librarian seed (carry the spec in `inputs.designRequirements`); a resolved part carries `manufacturerInfo` (which requires `name` + `datasheetInfo`, and `datasheetInfo` requires `function`, and `function` requires `category`).
 
-## Ideal behavioural model (`controller.behavioral`)
+## The control law: ideal model or printed law
 
-Separate from the datasheet `electrical` capability sub-objects (which describe a *resolved real part*), a controller may carry an optional, simulator-agnostic **`behavioral`** block describing an *ideal* control LAW for circuit simulation. Since PEAS-RFC 0001 it is a complete `oneOf` keyed by `controlScheme` (each branch pins its discriminator with `const` and carries exactly the parameters its `ctas_to_cias` lowering consumes, built from AAS comparator/multiplier + TDAS oscillator/timer/latch atoms):
+A controller document is one of two things, never both (2026-12-13; the schema refuses `manufacturerInfo` beside `behavioral`):
 
-- **`synchronousRectifier`** — `sensing` (`current` = secondary/tank-current sign via a sense element — the robust choice for resonant converters; `drainSource` = per-switch Vds body-diode emulation), `topology` (fullBridge/halfBridge/centerTapped), `driveHigh`/`driveLow` (gate-drive rails), then ONE of two forms: the one-level `threshold` + `hysteresis` (half-width on the sensed signal), or (2026-12-05) the two-level `turnOnThreshold` + `turnOffThreshold` (V; both or neither, and never with `threshold`/`hysteresis`). Either form may add `minimumOnTime` / `minimumOffTime` (s, > 0): once on (off), the gate stays on (off) at least that long. A catalogue part whose `electrical.syncRectifier` states any of these four may not repeat it in `behavioral` (the lowering reads it from `electrical`). `ctas_to_cias` lowers only the one-level form; `threshold` is required there (no default), and a document stating the two-level form or a timer, in `behavioral` or in `electrical.syncRectifier`, is refused with `CtasConversionReason::Unsupported` until the two-comparator + latch + one-shot emitter exists.
-- **`voltageModePWM`** — `switchingFrequency`* (Hz), `rampAmplitude`* (V; modulator gain = 1/Vramp), `maximumDutyCycle`, `driveHigh`/`driveLow`. Part form (catalogue controller, 2026-12-02): `ramp` instead of `switchingFrequency`/`rampAmplitude`: `{kind: "fixed", amplitude}` (printed V) or `{kind: "inputFeedForward", fractionOfInput, inputPin}` (TPS40200: VDD/10); the frequency comes from `electrical.oscillator`.
+- an **ideal control block** for circuit simulation, with no part behind it: `controller.behavioral`, whose values are DESIGN values;
+- a **catalogue part**: `manufacturerInfo.datasheetInfo.controlLaw`, the law as its datasheet prints it, beside the sheet's other
+  values and their provenance. What the circuit sets (the timing resistor, the sense shunt, a divider, the drive rails) is
+  never in it: the simulator reads that from the netlist.
+
+Both are a complete `oneOf` keyed by `controlScheme` (each branch pins its discriminator with `const`).
+
+### Ideal model (`controller.behavioral`)
+
+Each branch carries exactly the parameters its `ctas_to_cias` lowering consumes, built from AAS comparator/multiplier + TDAS oscillator/timer/latch atoms (PEAS-RFC 0001):
+
+- **`synchronousRectifier`** — `sensing` (`current` = secondary/tank-current sign via a sense element — the robust choice for resonant converters; `drainSource` = per-switch Vds body-diode emulation), `topology` (fullBridge/halfBridge/centerTapped), `driveHigh`/`driveLow` (gate-drive rails), then ONE of two forms: the one-level `threshold` + `hysteresis` (half-width on the sensed signal), or (2026-12-05) the two-level `turnOnThreshold` + `turnOffThreshold` (V; both or neither, and never with `threshold`/`hysteresis`). Either form may add `minimumOnTime` / `minimumOffTime` (s, > 0): once on (off), the gate stays on (off) at least that long. A catalogue part states these in `electrical.syncRectifier`.
+- **`voltageModePWM`** — `switchingFrequency`* (Hz), `rampAmplitude`* (V; modulator gain = 1/Vramp), `maximumDutyCycle`, `driveHigh`/`driveLow`.
 - **`peakCurrentMode`** — `switchingFrequency`* (Hz), `currentSenseGain`* (V/A), `slopeCompensation` (V/s; absent = none), `maximumDutyCycle`, `driveHigh`/`driveLow`. Lowered as a real PWM latch: EDGE-SET (once per oscillator cycle, at the clock's rising crossing of its logic midpoint) and RESET-DOMINANT (after a current-sense or max-duty reset the gate stays off until the next cycle's edge); `driveHigh` must differ from `driveLow` (the edge logic reads the gate's on/off state from the swing).
-- **`constantOnTime`** — behavioural form: `onTime`* (s), `minimumOffTime` (s; absent = no blanking), `driveHigh`/`driveLow`. Part form (ABT #3541): `onTimeLaw`*, `feedbackReference`, `rippleSource` (see below).
+- **`constantOnTime`** — `onTime`* (s), `minimumOffTime` (s; absent = no blanking), `driveHigh`/`driveLow`.
+- **`frequencyControl`** (LLC/resonant FM) — `centerFrequency`* (Hz), `vcoGain`* (Hz/V), `minimumFrequency`/`maximumFrequency` (clamps), `deadTime` (s), `driveHigh`/`driveLow`.
+- **`pfcAverageCurrentMode`** — `switchingFrequency`* (Hz), `currentSenseGain`* (V/A), `driveHigh`/`driveLow`.
+- **`quasiResonant`** (valley-switching offline flyback) — `currentSenseGain`* (V/A), `maximumFrequency`* (Hz clamp), `valleyDetectThreshold`* (V, falling crossing on the auxiliary-winding sense triggers turn-on), `blankingTime` (s), `maximumDutyCycle`, `driveHigh`/`driveLow`. No clock, so no `switchingFrequency`.
+
+(`*` = required in that branch.) See `examples/ideal-sync-rectifier-behavioral.json` and `examples/ideal-voltage-mode-pwm-behavioral.json`. The mirrors on the atom side are `AAS comparator.behavioral` and the TDAS behavioral blocks.
+
+### Printed law (`manufacturerInfo.datasheetInfo.controlLaw`)
+
+Values that the rest of the sheet also uses have their one home in `electrical` and are not repeated here: the clock is
+`electrical.oscillator` (f-vs-R_T curve or equation at the design's R_T, or `fixedFrequency`), COMP to the comparator is
+`controlInput`, the ramp is `slopeCompensation`, the blanking is `leadingEdgeBlanking`, the timers are `minOnTime` / `minOffTime`,
+the gate levels are `gateDrive.outputLevels`.
+
+- **`voltageModePWM`** — `ramp`*: `{kind: fixed, amplitude}` (printed V) or `{kind: inputFeedForward, fractionOfInput, inputPin}` (TPS40200: VDD/10); `maximumDutyCycle`.
+- **`peakCurrentMode`** — `currentSense`*: `{pin, internalGain}` (external shunt: R_i = internalGain × R_shunt, the shunt from the netlist; `internalGain` in V/V as printed or drawn) or `{switch: main, transresistance}` (internal sense, see "Converter ICs with integrated switches"); `maximumDutyCycle`.
+- **`pfcAverageCurrentMode`** — `currentSense`* `{pin, internalGain}`.
+- **`quasiResonant`** (LM5023, NCP1342 class) — `currentSense`* `{pin, internalGain}`, `maximumFrequency`*, `valleyDetectThreshold`*, `blankingTime`.
+- **`constantOnTime`** — `onTimeLaw`*, `feedbackReference`, `rippleSource` (see below).
 - **`constantOffTime`** (ABT #3541 Part 5; TPS61089 adaptive constant-off-time peak-current boost) — `currentSense`* (internal form `{switch: main, transresistance}` only), `offTimeLaw`* (`{form: boostFrequencyResistor, k, capacitance, delay, programmingPin, inputPin, outputPin}`: R = k (1/f_SW − delay·V_OUT/V_IN)/capacitance, SLVSD38C p14 Eq 3 with k = 4, C_FREQ = 24 pF, t_DELAY = 86 ns; in CCM t_off = (C·R/k)·V_IN/V_OUT + delay).
 - **`hystereticCurrentMode`** (ABT #3541 Part 5; TPS61099 SLVSD88M p10) — `currentRipple`* (PEAS `dimensionWithTolerance`, A peak-to-peak; 300 mA typ). The error amplifier sets the band's offset; that law is not printed.
 - **`valleyCurrentConstantOnTime`** (ABT #3541 Part 5; TPS61240-Q1 SLVSAO4C p9) — `onTimeLaw` (optional: the sheet says the on-time is predicted from V_IN/V_OUT without printing the law). The valley threshold is the synchronous switch's `currentLimits` `valley` row.
-- **`frequencyControl`** (LLC/resonant FM) — `centerFrequency`* (Hz), `vcoGain`* (Hz/V), `minimumFrequency`/`maximumFrequency` (clamps), `deadTime` (s), `driveHigh`/`driveLow`.
-- **`pfcAverageCurrentMode`** — `switchingFrequency`* (Hz), `currentSenseGain`* (V/A), `driveHigh`/`driveLow`.
-- **`fourSwitchBuckBoost`** (ABT #3543; LM5175 class) — part form only, see "Four-switch buck-boost controllers" below.
-- **`quasiResonant`** (valley-switching offline flyback: LM5023, NCP1342 class) — `currentSenseGain`* (V/A), `maximumFrequency`* (Hz clamp), `valleyDetectThreshold`* (V, falling crossing on the auxiliary-winding sense triggers turn-on), `blankingTime` (s), `maximumDutyCycle`, `driveHigh`/`driveLow`. No clock, so no `switchingFrequency`.
-- **`primarySideRegulated`** (valley-switching flyback controllers regulated from the auxiliary winding or an FB-pin current: UCC28700 / 704 / 710 / 722 / 730 / 740) — part form only, see "Primary-side-regulated flyback controllers" below.
+- **`fourSwitchBuckBoost`** (ABT #3543; LM5175 class) — see "Four-switch buck-boost controllers" below.
+- **`primarySideRegulated`** (valley-switching flyback controllers regulated from the auxiliary winding or an FB-pin current: UCC28700 / 704 / 710 / 722 / 730 / 740) — see "Primary-side-regulated flyback controllers" below.
 
-**Part form vs behavioural form (2026-12-01).** In `peakCurrentMode`, `pfcAverageCurrentMode` and `quasiResonant`,
-`switchingFrequency` and `currentSenseGain` are DESIGN values (the design's R_T and sense resistor), so:
-- a **catalogue part** (`manufacturerInfo` present) must use the part form: `currentSense` `{pin, internalGain}` instead,
-  and may not carry `switchingFrequency` / `currentSenseGain`. `pin` names a `datasheetInfo.pins[].name`;
-  `internalGain` (V/V) is the CS-pin-to-comparator gain as the datasheet prints or draws it. The simulator takes
-  R_i = internalGain × R_shunt from the netlist, and the frequency from `electrical.oscillator` (f-vs-R_T curve at the
-  design's R_T, or `fixedFrequency`);
-- a **part-less behavioural block** keeps the starred fields above and may not use `currentSense`.
+**Slope compensation (2026-12-13, one home).** `electrical.slopeCompensation` `{source, ramp}`, at least one of the two.
+`source` `internal` (the part) | `external` (the design's parts) | `notApplicable` (the law needs none; never with a `ramp`).
+`ramp` is the ramp as printed:
+`{kind: perCycle, amplitude}` (V per clock period; LM5001 0.45 V), `{kind: slope, rate}` (V/s), `{kind: programmedByResistor, k,
+programmingPin}` (rate = k / R; LM5122 `SLOPE` 6e9 V·Ω/s, p17 Eq 5), `{kind: adaptiveCapacitor, pin, transconductance,
+buckOffsetCurrent, boostOffsetCurrent}` (four-switch parts only), `{kind: none}`, or `{kind: notPrinted}` (a ramp exists, its size
+is not printed: the simulator refuses, never uses zero). A `source` without a `ramp` says that the ramp's size has not been
+recorded. A `ramp` is refused beside a `controlLaw` that is not `peakCurrentMode` or `fourSwitchBuckBoost`.
+
+**Leading-edge blanking.** `electrical.leadingEdgeBlanking` (s) is a plain number, or a `dimensionWithTolerance` with every bound
+> 0 when the sheet prints minimum / typical / maximum (UCC28710 180 / 235 / 280 ns). A `primarySideRegulated` part must state it.
+
 **Gate-drive levels (2026-12-02, array form 2026-12-03).** `electrical.gateDrive.outputLevels` is an array with one entry
 per driven output (channel; a single-output part has one entry). Each entry states that output's levels relative to the
 part's own pins, as printed: `railToRail` {highPin, lowPin}, `belowSupply` {supplyPin, swing} (P-channel drivers: TPS40200
@@ -105,8 +138,8 @@ substituted). `inputPin`, the pin whose logic level commands the output, is requ
 scheme). Every kind also requires `onLevel` (`high` | `low`, 2026-12-02): which
 of the two levels turns the driven switch on, as the sheet states it (TPS40200 "designed to drive P-channel power FETs" →
 `low`). It is the output level during the PWM on-time; there is no default and it is not inferred from the kind or from
-`channelConfiguration`. A catalogue part that states `outputLevels` may not carry `behavioral.driveHigh` /
-`driveLow`: the simulator drives the gate from the real pin voltages.
+`channelConfiguration`. No part states drive rails (`driveHigh` / `driveLow` belong to the ideal
+model): the simulator drives the gate from the real pin voltages.
 
 **Error-amplifier output levels (2026-12-02).** `electrical.errorAmplifier.outputLevels` holds the printed COMP / EA
 output limits: `high` (VOH, upper limit or COMP high clamp) and/or `low` (VOL, lower limit, low clamp), each
@@ -145,27 +178,26 @@ pin's `function` is a gate-drive role (`gate`, `pwmOutput`, `gateHighSide`, `gat
   `switches.length` (`validate.py`). `switches` and the single-FET `onResistancePoints` are mutually exclusive. Hiccup stays in
   `protections[]`. Example: TPS54202 (SLVSD26C p5) main `VIN`→`SW` 148 mΩ, `peak` 2.5/3.2/3.9 A; synchronous `SW`→`GND` 78 mΩ,
   `valley` 2.0/3.0/4.3 A.
-- `behavioral.currentSense` (peakCurrentMode) is a `oneOf`: `{pin, internalGain}` (external shunt, unchanged) or
+- `controlLaw.currentSense` (peakCurrentMode) is a `oneOf`: `{pin, internalGain}` (external shunt) or
   `{switch: "main", transresistance}` (V/A; the comparator sees transresistance × I(main switch); printed, or the exact
-  reciprocal of a printed A/V figure: TPS54360 12 A/V → 1/12). With the internal form `slopeRamp` is required:
-  `{kind: perCycle, amplitude}` (V per clock period; LM5001 0.45 V), `{kind: slope, rate}` (V/s), `{kind: programmedByResistor,
-  k, programmingPin}` (rate = k / R; LM5122 `SLOPE` 6e9 V·Ω/s, p17 Eq 5), `{kind: none}`, or
-  `{kind: notPrinted}` (a ramp exists, its size is not printed: the simulator refuses, never uses zero). A catalogue part may not
-  carry `slopeCompensation` (a design value).
-- `behavioral.constantOnTime` part form: `onTimeLaw` (`$defs/onTimeLaw`): `{form: inverseInput, k, programmingPin, inputPin}`
+  reciprocal of a printed A/V figure: TPS54360 12 A/V → 1/12). With the internal form `electrical.slopeCompensation.ramp` is
+  required: no outside part can add a ramp.
+- `controlLaw` `constantOnTime`: `onTimeLaw` (`$defs/onTimeLaw`): `{form: inverseInput, k, programmingPin, inputPin}`
   t_ON = k·R_prog/V(inputPin) (LM5017 / LM5160 k = 1e-10 C), `{form: outputOverInput, k, inputPin, outputPin}`
   t_ON = k·V(outputPin)/V(inputPin) (TPS62160-Q1 420 ns, TPS62175 1 µs), `{form: fixed, onTime}`. `feedbackReference`
   `internal` (FB vs `referenceVoltage`) | `errorAmplifierOutput` (FB vs the part's own amplifier output, LM5160);
-  `rippleSource` `external` | `internalEmulated` (DCS-Control). A catalogue part's `constantOnTime` requires `onTimeLaw` and may
-  not carry `onTime` / `minimumOffTime` (it reads `electrical.minOnTime` / `minOffTime`).
+  `rippleSource` `external` | `internalEmulated` (DCS-Control). `onTimeLaw` is required; the
+  minimum on / off times are `electrical.minOnTime` / `minOffTime`.
 - `electrical.fixedOutput` `{voltage*, sensePin*}`: internal divider, used instead of `referenceVoltage` + external divider.
-- `electrical.modeSelect` `{pin*, low*, high*}`, each `forcedPwm` | `autoLightLoad`: what each level of a logic mode pin selects
-  (LM5160 FPWM low = diode emulation, high = forced PWM). Resistor-coded configuration pins are not this form.
+- `electrical.modePin`, logic form `{pin*, levels*: [{logicLevel: low, lightLoad}, {logicLevel: high, fromVoltage, lightLoad}]}`, exactly
+  these two in this order, `lightLoad` `forcedPwm` | `autoLightLoad`: what each level of a logic mode pin selects (LM5160 FPWM
+  low = diode emulation, high = forced PWM). `fromVoltage` (dWT, V) is the printed voltage above which the pin reads high (LM5122
+  1.24 V); absent = not recorded. The resistor-strapped form is below.
 - `validate.py` additionally checks the switch counts above, and that `drainPin` / `sourcePin`, the on/off-time law pins,
-  `modeSelect.pin` and `fixedOutput.sensePin` name a pin of the part.
+  `modePin.pin` and `fixedOutput.sensePin` name a pin of the part.
 
 **Four-switch buck-boost controllers (ABT #3543, Alf approved 2026-12-10; LM5175 SNVSA37A, LM5175-Q1 SNVSAD9, LM5176 SNVSAI1D).**
-- `behavioral.fourSwitchBuckBoost` (PART form only: a part-less block is refused, it has no behavioural form yet). One PWM
+- `controlLaw` `fourSwitchBuckBoost` (it has no ideal model). One PWM
   comparator runs two modulators on one inductor. All fields required, the block closed:
   - `buckModulation` / `boostModulation`: `valleyCurrentMode` | `peakCurrentMode` (LM5175: buck valley, boost peak, p14).
   - `modeSelection` `{kind: inputVersusOutput, inputSensePin, outputSensePin}`: buck while V(input) > V(output) (LM5175 `VISNS`,
@@ -176,7 +208,7 @@ pin's `function` is a gate-drive role (`gate`, `pwmOutput`, `gateHighSide`, `gat
     V_COMP = 1.6 V + A_CS·R_S·i_L(peak) + V_slope) is `electrical.controlInput` `{pin: COMP, offset 1.6, gain 1}`, which a
     `fourSwitchBuckBoost` part must state with both `offset` and `gain` (it replaced the block's `comparatorOffset`,
     2026-12-10 COMP-to-PWM ruling; see below).
-  - `slopeCompensation` `{kind: adaptiveCapacitor, pin, transconductance, buckOffsetCurrent, boostOffsetCurrent}`:
+  - The ramp is `electrical.slopeCompensation.ramp` `{kind: adaptiveCapacitor, pin, transconductance, buckOffsetCurrent, boostOffsetCurrent}`, required:
     I = gm·|V_in − V_out| + offset charges the design's C_SLOPE from each clock edge (LM5175 2 µS, 6 µA, 5 µA; p7, eq.7/9).
   - `gateOutputs` `{buckHighSide, buckLowSide, boostHighSide, boostLowSide}`: pin names; each the `output.pin` of exactly one
     `gateDrive.outputLevels` entry (`validate.py`).
@@ -185,13 +217,16 @@ pin's `function` is a gate-drive role (`gate`, `pwmOutput`, `gateHighSide`, `gat
 - `electrical.oscillator.frequencyEquation` form `reciprocalLinearR` `{a, b, validRange}`: f = 1/(a·R + b), `a` in s/Ω, `b` in s
   (LM5175 eq.5 p16: a = 37e-12, b = 200e-9, 100–600 kHz). Allowed with `programming: resistor`.
 - `electrical.gateDrive.deadTimes[].edge` gains `highSideOffToLowSideOn` and `lowSideOffToHighSideOn` (synchronous half-bridge
-  legs; LM5175 tDT1 / tDT2 55 ns typ, p8). `electrical.gateDrive.bootstrap` `{uvloThreshold*, uvloHysteresis*,
-  refreshThreshold}` in V across BOOT–SW (LM5175 2.73 V, 0.28 V, refresh 4.45 V; LM5176 prints no refresh threshold).
+  legs; LM5175 tDT1 / tDT2 55 ns typ, p8). The bootstrap lockout is the `electrical.uvlo[]` entry of `side: floating`, in V
+  across BOOT–SW: `stopThreshold`, `hysteresisVoltage` (on a sheet that prints one threshold and the difference; never beside both
+  thresholds) and `refreshThreshold` (floating side only: below it the part forces a low-side pulse) (LM5175 2.73 V, 0.28 V,
+  refresh 4.45 V; LM5176 prints no refresh threshold).
 - `electrical.currentMode.valleyLimitVoltage` (V, signed, measured as V(currentSense.pin) − V(currentSense.returnPin); LM5175
   −0.076 V). `maxThresholdVoltage` keeps the peak limit in the same convention (LM5175 +0.170 V).
 - `electrical.softStart` `{pin*, chargeCurrent*, clampVoltage, referenceOffset, reference*: lowerOfSoftStartAndReference}`:
   the amplifier regulates to min(referenceVoltage, V(SS) + referenceOffset) (LM5175 5.65 µA, 1.27 V, −15 mV, p6).
-- `electrical.enable` `{pin*, startThreshold*, standbyThreshold, hysteresisCurrent}` (dWT; V, V, A): the enable / programmable
+- `electrical.enable` `{pin*, startThreshold*, stopThreshold | hysteresisVoltage, standbyThreshold, hysteresisCurrent}` (dWT; V, A;
+  the shared shape `$defs/pinThreshold`, a falling level or the printed difference but not both): the enable / programmable
   line-UVLO pin the design's divider drives (LM5122 `UVLO` 1.17/1.2/1.23 V, 0.3/0.4/0.5 V, 7/10/13 µA, p7). `electrical.uvlo`
   stays the supply-rail lockout.
 - `electrical.zeroCrossDetection` `{positivePin*, negativePin*, threshold*}` (dWT, V, signed): diode-emulation turn-off of the
@@ -200,27 +235,28 @@ pin's `function` is a gate-drive role (`gate`, `pwmOutput`, `gateHighSide`, `gat
   required (LM5175 `ISNS(+)` / `ISNS(–)`, 43/50/57 mV, 1 mS, p7).
 - `electrical.biasRegulator` `{outputPin*, inputPin*, regulationVoltage*, currentLimit, dropoutResistance, auxiliaryInput
   {pin, switchoverVoltage}}` (LM5175 VCC from VIN 6.95/7.35/7.88 V, ≥ 65 mA, 9.3 Ω typ; BIAS above 7.25/8/8.75 V; p6).
-- `electrical.modeStrap` `{pin, sourceCurrent, levels[]}`, all required: a resistor-strapped mode pin; each level
+- `electrical.modePin`, strapped form `{pin, sourceCurrent, levels[]}`, all required: a resistor-strapped mode pin; each level
   `{fromVoltage, lightLoad: ccm | diodeEmulation, overload: hiccup | cycleByCycle}`. Only the first level may have
   `fromVoltage: null` (from 0 V), and need not (LM5176 prints nothing below 1.18 V, so a voltage below its first level is
-  unprinted). Ascending order is checked by `validate.py`. Distinct from `modeSelect` (logic-level pins).
+  unprinted). Ascending order is checked by `validate.py`. `sourceCurrent` tells the two forms apart; `ccm` is the same mode as
+  the logic form's `forcedPwm` and `diodeEmulation` the same as `autoLightLoad`.
 - `electrical.frequencyDither` `{pin, current, upperThreshold, lowerThreshold, deviation}`, all required: a triangle on the
   design's capacitor modulates f_SW by ± `deviation` (LM5175 10.5 µA, 1.27 / 1.16 V, 0.05; p7, p17). LM5176's "10 %" is
   ambiguous (± or peak to peak) and stays unfilled.
 - `validate.py` checks that every pin these blocks name is a pin of the part, the `gateOutputs` rule above, ascending
-  `modeStrap.levels[]` and `frequencyDither.upperThreshold` > `lowerThreshold`. Example:
+  `modePin.levels[]` and `frequencyDither.upperThreshold` > `lowerThreshold`. Example:
   `examples/lm5175-four-switch-buck-boost.json`.
 
 **Primary-side-regulated flyback controllers (Alf approved 2026-12-12; UCC28700 SLUSB41A, UCC28700-Q1 SLUSC61A, UCC28704
 SLUSCA8A, UCC28710 SLUSB86C, UCC28722 SLUSBL7B, UCC28730 SLUSBL5A, UCC28740 SLUSBF3D).**
-- `behavioral.primarySideRegulated` (PART form only: a part-less block is refused). An internal control voltage V_CL sets the
+- `controlLaw` `primarySideRegulated` (it has no ideal model). An internal control voltage V_CL sets the
   frequency and the peak-current threshold. Turn-on at the first valley after 1/f_SW(V_CL) has elapsed, or after the
   zero-crossing timeout; turn-off when the sensed current reaches the threshold; constant current by holding the
   demagnetisation duty. Closed, `*` required; dWT = PEAS `dimensionWithTolerance`:
   - `voltageFeedback`* by `kind`: `kneeSample` `{pin*, regulationLevel* (dWT, V)}` (VS sampled at the end of
     demagnetisation), or `feedbackCurrent` `{pin*, controlLawGain* (ohm), controlLawOffset* (V), inputResistance (dWT, ohm),
     inputOffset (dWT, V)}`: V_CL = offset − gain·I(pin) (UCC28740: 5 V − 192 kohm·I_FB, 10 / 14 / 18 kohm + 0.55 V; p.5, p.9).
-  - `controlLaw` `{points*[] {controlVoltage* V, frequency* Hz, peakThreshold* V}, frequencyInterpolation* linear |
+  - `modulationLaw` `{points*[] {controlVoltage* V, frequency* Hz, peakThreshold* V}, frequencyInterpolation* linear |
     logarithmic, belowFirstPoint* hold | unmodelled}`: at least two points, strictly ascending (`validate.py`). The points are
     numbers the sheet prints (figure tick labels, provenance naming figure and page; the electrical-characteristics typical
     where both exist), never read off a curve. Absent = not printed against a control voltage (UCC28910 / UCC28911, only
@@ -232,9 +268,9 @@ SLUSCA8A, UCC28710 SLUSB86C, UCC28722 SLUSBL7B, UCC28730 SLUSBL5A, UCC28740 SLUS
   - `cableCompensation` by `kind`: `programmable` `{pin*, maxPinVoltage* (dWT, V), maxVsShift* (dWT, V), internalResistance*
     (ohm), mirrorResistance* (ohm)}`, or `fixed` `{vsShiftAtFullLoad* (dWT, V)}`. Absent = the part has none (UCC28740).
   - `valley`* `{zeroCrossingTimeout* (dWT, s), negativeClampLevel* (dWT, V, NEGATIVE: "250 mV below ground" is −0.25)}`.
-  - `leadingEdgeBlanking`* (dWT, s).
   - `startup` `{limitedCycles*, specialMode {entryVsLevel* V, exitVsLevel* V, peakFraction*, demagDutyLimit*}}`; exit above
     entry (`validate.py`).
+- The blanking after turn-on is `electrical.leadingEdgeBlanking`, required on such a part.
 - **Not schema fields, but run settings:** the speed (integrator time constant) of the internal voltage regulator and the
   slope fraction at which the knee sampler holds. No sheet prints them, so they are never stored on a part: the simulation
   run states them explicitly and a simulator refuses when they are missing. Steady state does not depend on the first.
@@ -251,11 +287,11 @@ SLUSCA8A, UCC28710 SLUSB86C, UCC28722 SLUSBL7B, UCC28730 SLUSBL5A, UCC28740 SLUS
   The comparator sees `gain × (V(pin) − offset)`. `pin` (a `pins[].name`): COMP of the internal amplifier, CTL of an opto /
   PoE input. `offset` (PEAS `dimensionWithTolerance`, V, signed): the pin voltage at zero command: the printed COMP offset,
   level shift, VZDC, or in voltage mode the ramp valley. `gain` (`dimensionWithTolerance`, V/V, every stated bound > 0).
-- **Comparator-node convention.** The comparator node is the one the sheet draws. `behavioral.currentSense.internalGain`
+- **Comparator-node convention.** The comparator node is the one the sheet draws. `controlLaw.currentSense.internalGain`
   maps the CS pin to it and `controlInput.gain` maps the control pin to it, so a part whose CS goes straight to the
   comparator has `internalGain` 1 and a printed ΔVCOMP/ΔVCS goes in `gain` as its exact reciprocal (UCC28C45 SLUS458I p8
   A_CS 2.85 / 3 / 3.15 → gain 1/3.15, 1/3, 1/2.85; offset 1.15 V typ → `{nominal: 1.15}`).
-  `currentMode.maxThresholdVoltage` and `slopeRamp` stay referred to the CS pin.
+  `currentMode.maxThresholdVoltage` and `slopeCompensation.ramp` stay referred to the CS pin.
 - **Absent = not printed.** An absent `offset` or `gain` means the sheet does not print it (LM3478, LM3481 store
   `{pin: COMP}` only); a simulator refuses (MissingDatasheetField) instead of using 0 or 1, and refuses the same way for a
   part-form clocked scheme with no `controlInput`. A value from the maker's simulation model enters with provenance
@@ -265,9 +301,9 @@ SLUSCA8A, UCC28710 SLUSB86C, UCC28722 SLUSBL7B, UCC28730 SLUSBL5A, UCC28740 SLUS
   `{pin: COMP, offset {0.7, 1.0, 1.2}, gain {nominal 1}}` (SLUS970C p5 VVALLEY); LM5175 `{pin: COMP, offset {nominal 1.6},
   gain {nominal 1}}` (`examples/lm5175-four-switch-buck-boost.json`).
 - `electrical.oscillator.frequencyEquation` gains `inverseROffset` `{k, r0, validRange}`: f = k/(R + r0), `k` Hz·Ω > 0, `r0` Ω
-  signed (LM5117 SNVS698F Eq.3 RT = 5.2e9/fSW − 948 → k 5.2e9, r0 948), and `inverseAffineR` `{a, b, validRange}`: 1/f = a + b·R,
-  `a` s signed, `b` s/Ω > 0 (LM5141 SNVSAU0 Eq.1 → a 2.16e-8, b 8.6e-12). Both with `programming: resistor`, constants as
-  printed (converted to SI only). A simulator refuses when R + r0 ≤ 0 or a + b·R ≤ 0 at the circuit's R.
+  signed (LM5117 SNVS698F Eq.3 RT = 5.2e9/fSW − 948 → k 5.2e9, r0 948), with `programming: resistor`, constants as printed (converted to SI only). A
+  simulator refuses when R + r0 ≤ 0 at the circuit's R. A sheet that prints 1/f as a straight line in R uses `reciprocalLinearR`
+  (LM5141 SNVSAU0 Eq.1 → a 8.6e-12 s/Ω, b 2.16e-8 s); the form `inverseAffineR` was the same law with a and b swapped and is gone.
 - `electrical.oscillator.frequencyEquation` form `polynomialRC` `{kFC, kF2, kF, k0, kC, kC2, validRange}` (2026-12-12 ruling), with
   `programming: resistorCapacitor`, for a sheet that prints the timing resistor as a function of f_SW and C_T:
   1/R = kFC·f·C + kF2·f² + kF·f + k0 + kC·C + kC2·C². All six coefficients are required and signed as printed; a term the sheet
@@ -305,17 +341,18 @@ SLUSCA8A, UCC28710 SLUSB86C, UCC28722 SLUSBL7B, UCC28730 SLUSBL5A, UCC28740 SLUS
   `validRange` always comes first; with none inside, one near solution is taken and two are `AmbiguousFrequencySolution`.
 - `validate.py` checks that `controlInput.pin` names a pin of the part.
 
-(`*` = required in that branch.) A document may carry `behavioral` **without** `manufacturerInfo` (an ideal block, not a catalog part). See `examples/ideal-sync-rectifier-behavioral.json` and `examples/ideal-voltage-mode-pwm-behavioral.json`. The mirrors on the atom side are `AAS comparator.behavioral` and the TDAS behavioral blocks.
-
 ## Which capability sub-object belongs to which category
 
 | Sub-object (`electrical.*`) | Populated for | Carries (headline) |
 | --- | --- | --- |
+| `output` | converters, except the classes with their own output fields (linearRegulator, chargePump, pmic, motorDriver, voltageReference, shuntRegulator, batteryCharger) | `voltage` (dWT, the lowest and highest settable output; a fixed-output part states `fixedOutput`), `maximumCurrent` (A; only beside `integratedPowerStage`: with external switches it depends on the design) |
+| `batteryCharger` | batteryCharger | `cells` `{minimum, maximum}` in series, `chemistry[]`, `chargeVoltage` (dWT, whole string), `maximumChargeCurrent` (A) |
+| `supervisor` | supervisor | `threshold` (dWT, V falling), `resetDelay` (dWT, s), `monitoredSupplies`, `outputType[]` (activeLowOpenDrain / activeLowPushPull / activeHighPushPull) |
 | `controlInput` | every clocked PWM part (PCM, VM, QR, PFC, four-switch) | `{pin*, offset, gain}`: the comparator sees gain × (V(pin) − offset); absent value = not printed (refused by a simulator) |
 | `currentMode` | peak/avg current-mode PWM, PFC | `maxThresholdVoltage` (CS comparator clamp, **signed** — positive for source/series sensing, UC384x 1.0 V; negative for return-path sensing, UCC2806x / ICE3PCS01G −0.2 V) |
 | `errorAmplifier` | all switchers | `type`, `transconductance`/`openLoopGain`, `gainBandwidth`, `secondInstance` (PFC 2nd loop), `outputLevels` {high?, low?} (printed COMP swing / clamp, each `{referencePin, level}`), `disable` `{pin, aboveVoltage}` (the pin level that switches the amplifier off) |
 | `gateDrive` | drivers + switchers with on-die output | source/sink peak, `driveVoltage`, `negativeBiasMin`, prop-delay + matching, `deadTimes[]`, Miller clamp |
-| `uvlo[]` | nearly universal | per-rail `startThreshold`/`stopThreshold`/`side` (array: input + output + floating) |
+| `uvlo[]` | nearly universal | per-rail `startThreshold` / `stopThreshold` / `hysteresisVoltage` (at most two of the three), `side` (array: input + output + floating), `refreshThreshold` (floating only) |
 | `isolation` | isolated gate drivers / opto feedback | the shared **PEAS `isolationRating`** (`https://psma.com/peas/utils.json#/$defs/isolationRating`; CTAS `#/$defs/isolationRating` is a pure `$ref` alias, hoisted 2026-10 with the same key names): `isolationType` (PEAS `isolationClass`: functional / basic / supplementary / double / reinforced — the old `none` is gone, a non-isolated part omits the block), `withstandVoltageRms` (+ `withstandVoltageDuration`), `workingVoltage` (V_IORM pk), `workingVoltageRms` (V_IOWM), `transientVoltage`, `impulseVoltage`, `surgeVoltage`, `cmti`, `barrierCapacitance`, `barrierResistance`, `creepage`, `clearance`, `distanceThroughInsulation`, `comparativeTrackingIndex`, `materialGroup`, `pollutionDegree`, `ratedInsulationVoltage[]`. AAS digital isolators, current sensors and isolated amplifiers / ADCs carry the same block at the same path |
 | `senseAmplifier` | current-sense / isolated amps / iso-modulators | `gain`/`gainOptions`, `cmrr`, `commonModeRange`, `outputFormat` (analog vs bitstream) |
 | `shuntReference` | TL431-class shunt regulators | cathode-current window, `dynamicImpedance` (PEAS `dimensionWithTolerance`, ohm, as printed: typical in `nominal`, a bound in `maximum`; a bare number since 2026-12-05 is refused), `adjustableRange` |
@@ -324,7 +361,6 @@ SLUSCA8A, UCC28710 SLUSB86C, UCC28722 SLUSBL7B, UCC28730 SLUSBL5A, UCC28740 SLUS
 | `hotSwap` | hot-swap / eFuse | `currentLimit`, `circuitBreakerThreshold`, `powerLimit` (SOA), `faultResponse` |
 | `syncRectifier` | SR controllers | negative `turnOnThreshold`, `turnOffThreshold` (both PEAS `dimensionWithTolerance`, V; `turnOffThreshold` was a bare number before 2026-12-05), `rearmThreshold` (V), `minimumOnTime`, `minimumOffTime`, `maximumOffBlankingTime`, `turnOnDelay`, `turnOffDelay` (all `dimensionWithTolerance`, s; UCC24612 t_ON(min), t_OFF_ABSMIN, t_OFF_MAX, t_dVGON, t_dVGOFF), `proportionalGateDrive`, `ccmCycleLimit` |
 | `burstMode` | LLC / flyback light-load | entry/exit thresholds, `standbyPower` |
-| `brownOut` | offline PWM/LLC/PFC | bulk-node `threshold`/`hysteresis` (NOT VCC UVLO units) |
 | `pfc` | PFC controllers | `multiplierInput`, `lineFeedforward`, `frequencyFoldbackFloor`, `valleySwitching` |
 | `loadLine` | multiphase VR | droop `slope`, `dcrSenseSupported` |
 | `synchronization` | parallelable / interleaved | `role` (master/slave), `frequencyMultiplier`, `phaseShift` (degrees: delay of the chip's sync output, pin function `syncOut`, relative to its own switching cycle) |
