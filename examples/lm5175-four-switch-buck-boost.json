@@ -168,18 +168,19 @@
                   "nominal": 5.5e-08
                 }
               }
-            ],
-            "bootstrap": {
-              "uvloThreshold": 2.73,
-              "uvloHysteresis": 0.28,
-              "refreshThreshold": 4.45
-            }
+            ]
           },
           "uvlo": [
             {
               "startThreshold": 3.27,
               "stopThreshold": 3.11,
               "side": "input"
+            },
+            {
+              "side": "floating",
+              "stopThreshold": 2.73,
+              "hysteresisVoltage": 0.28,
+              "refreshThreshold": 4.45
             }
           ],
           "softStart": {
@@ -223,7 +224,23 @@
               }
             }
           },
-          "modeStrap": {
+          "frequencyDither": {
+            "pin": "DITH",
+            "current": 1.05e-05,
+            "upperThreshold": 1.27,
+            "lowerThreshold": 1.16,
+            "deviation": 0.05
+          },
+          "slopeCompensation": {
+            "ramp": {
+              "kind": "adaptiveCapacitor",
+              "pin": "SLOPE",
+              "transconductance": 2e-06,
+              "buckOffsetCurrent": 6e-06,
+              "boostOffsetCurrent": 5e-06
+            }
+          },
+          "modePin": {
             "pin": "MODE",
             "sourceCurrent": {
               "minimum": 1.7e-05,
@@ -264,13 +281,27 @@
                 "overload": "cycleByCycle"
               }
             ]
+          }
+        },
+        "controlLaw": {
+          "controlScheme": "fourSwitchBuckBoost",
+          "buckModulation": "valleyCurrentMode",
+          "boostModulation": "peakCurrentMode",
+          "modeSelection": {
+            "kind": "inputVersusOutput",
+            "inputSensePin": "VISNS",
+            "outputSensePin": "VOSNS"
           },
-          "frequencyDither": {
-            "pin": "DITH",
-            "current": 1.05e-05,
-            "upperThreshold": 1.27,
-            "lowerThreshold": 1.16,
-            "deviation": 0.05
+          "currentSense": {
+            "pin": "CS",
+            "returnPin": "CSG",
+            "internalGain": 5
+          },
+          "gateOutputs": {
+            "buckHighSide": "HDRV1",
+            "buckLowSide": "LDRV1",
+            "boostHighSide": "HDRV2",
+            "boostLowSide": "LDRV2"
           }
         },
         "protections": [
@@ -745,34 +776,6 @@
             ]
           }
         ]
-      }
-    },
-    "behavioral": {
-      "controlScheme": "fourSwitchBuckBoost",
-      "buckModulation": "valleyCurrentMode",
-      "boostModulation": "peakCurrentMode",
-      "modeSelection": {
-        "kind": "inputVersusOutput",
-        "inputSensePin": "VISNS",
-        "outputSensePin": "VOSNS"
-      },
-      "currentSense": {
-        "pin": "CS",
-        "returnPin": "CSG",
-        "internalGain": 5
-      },
-      "slopeCompensation": {
-        "kind": "adaptiveCapacitor",
-        "pin": "SLOPE",
-        "transconductance": 2e-06,
-        "buckOffsetCurrent": 6e-06,
-        "boostOffsetCurrent": 5e-06
-      },
-      "gateOutputs": {
-        "buckHighSide": "HDRV1",
-        "buckLowSide": "LDRV1",
-        "boostHighSide": "HDRV2",
-        "boostLowSide": "LDRV2"
       }
     }
   },

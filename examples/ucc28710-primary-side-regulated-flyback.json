@@ -71,6 +71,102 @@
                 }
               }
             ]
+          },
+          "leadingEdgeBlanking": {
+            "minimum": 1.8e-07,
+            "nominal": 2.35e-07,
+            "maximum": 2.8e-07
+          }
+        },
+        "controlLaw": {
+          "controlScheme": "primarySideRegulated",
+          "voltageFeedback": {
+            "kind": "kneeSample",
+            "pin": "VS",
+            "regulationLevel": {
+              "minimum": 4.01,
+              "nominal": 4.05,
+              "maximum": 4.09
+            }
+          },
+          "controlLaw": {
+            "points": [
+              {
+                "controlVoltage": 0.75,
+                "frequency": 680.0,
+                "peakThreshold": 0.195
+              },
+              {
+                "controlVoltage": 1.3,
+                "frequency": 3300.0,
+                "peakThreshold": 0.195
+              },
+              {
+                "controlVoltage": 2.2,
+                "frequency": 33000.0,
+                "peakThreshold": 0.195
+              },
+              {
+                "controlVoltage": 3.55,
+                "frequency": 33000.0,
+                "peakThreshold": 0.78
+              },
+              {
+                "controlVoltage": 5,
+                "frequency": 100000.0,
+                "peakThreshold": 0.78
+              }
+            ],
+            "frequencyInterpolation": "linear",
+            "belowFirstPoint": "hold"
+          },
+          "constantCurrent": {
+            "demagDutyLimit": {
+              "nominal": 0.425
+            }
+          },
+          "currentSense": {
+            "kind": "shunt",
+            "pin": "CS",
+            "internalGain": 1
+          },
+          "lineCompensation": {
+            "currentRatio": {
+              "minimum": 24.0,
+              "nominal": 25.0,
+              "maximum": 28.6
+            }
+          },
+          "cableCompensation": {
+            "kind": "programmable",
+            "pin": "CBC",
+            "maxPinVoltage": {
+              "minimum": 2.9,
+              "nominal": 3.2,
+              "maximum": 3.5
+            },
+            "maxVsShift": {
+              "minimum": 0.275,
+              "nominal": 0.32,
+              "maximum": 0.375
+            },
+            "internalResistance": 28000.0,
+            "mirrorResistance": 3000.0
+          },
+          "valley": {
+            "zeroCrossingTimeout": {
+              "minimum": 1.8e-06,
+              "nominal": 2.1e-06,
+              "maximum": 2.55e-06
+            },
+            "negativeClampLevel": {
+              "minimum": -0.325,
+              "nominal": -0.25,
+              "maximum": -0.19
+            }
+          },
+          "startup": {
+            "limitedCycles": 3
           }
         },
         "pins": [
@@ -110,102 +206,6 @@
             "function": "vSense"
           }
         ]
-      }
-    },
-    "behavioral": {
-      "controlScheme": "primarySideRegulated",
-      "voltageFeedback": {
-        "kind": "kneeSample",
-        "pin": "VS",
-        "regulationLevel": {
-          "minimum": 4.01,
-          "nominal": 4.05,
-          "maximum": 4.09
-        }
-      },
-      "controlLaw": {
-        "points": [
-          {
-            "controlVoltage": 0.75,
-            "frequency": 680.0,
-            "peakThreshold": 0.195
-          },
-          {
-            "controlVoltage": 1.3,
-            "frequency": 3300.0,
-            "peakThreshold": 0.195
-          },
-          {
-            "controlVoltage": 2.2,
-            "frequency": 33000.0,
-            "peakThreshold": 0.195
-          },
-          {
-            "controlVoltage": 3.55,
-            "frequency": 33000.0,
-            "peakThreshold": 0.78
-          },
-          {
-            "controlVoltage": 5,
-            "frequency": 100000.0,
-            "peakThreshold": 0.78
-          }
-        ],
-        "frequencyInterpolation": "linear",
-        "belowFirstPoint": "hold"
-      },
-      "constantCurrent": {
-        "demagDutyLimit": {
-          "nominal": 0.425
-        }
-      },
-      "currentSense": {
-        "kind": "shunt",
-        "pin": "CS",
-        "internalGain": 1
-      },
-      "lineCompensation": {
-        "currentRatio": {
-          "minimum": 24.0,
-          "nominal": 25.0,
-          "maximum": 28.6
-        }
-      },
-      "cableCompensation": {
-        "kind": "programmable",
-        "pin": "CBC",
-        "maxPinVoltage": {
-          "minimum": 2.9,
-          "nominal": 3.2,
-          "maximum": 3.5
-        },
-        "maxVsShift": {
-          "minimum": 0.275,
-          "nominal": 0.32,
-          "maximum": 0.375
-        },
-        "internalResistance": 28000.0,
-        "mirrorResistance": 3000.0
-      },
-      "valley": {
-        "zeroCrossingTimeout": {
-          "minimum": 1.8e-06,
-          "nominal": 2.1e-06,
-          "maximum": 2.55e-06
-        },
-        "negativeClampLevel": {
-          "minimum": -0.325,
-          "nominal": -0.25,
-          "maximum": -0.19
-        }
-      },
-      "leadingEdgeBlanking": {
-        "minimum": 1.8e-07,
-        "nominal": 2.35e-07,
-        "maximum": 2.8e-07
-      },
-      "startup": {
-        "limitedCycles": 3
       }
     }
   }

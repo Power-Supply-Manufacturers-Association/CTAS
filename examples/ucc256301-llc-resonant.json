@@ -101,10 +101,6 @@
                         "exitThreshold": 1.1,
                         "programmable": true,
                         "standbyPower": 0.05
-                    },
-                    "brownOut": {
-                        "threshold": 80.0,
-                        "hysteresis": 10.0
                     }
                 },
                 "protections": [
@@ -124,7 +120,9 @@
                     {
                         "kind": "brownOut",
                         "mode": "autorestart",
-                        "rail": "input"
+                        "rail": "input",
+                        "threshold": 80.0,
+                        "hysteresis": 10.0
                     }
                 ],
                 "pins": [

@@ -111,7 +111,7 @@
                         "unit": "Cel"
                     },
                     "maximumJunctionTemperature": 150.0,
-                    "thetaJA": 231.1
+                    "thermalResistanceJunctionAmbient": 231.1
                 },
                 "mechanical": {
                     "packageType": "SOT-23-5",

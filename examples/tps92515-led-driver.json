@@ -165,8 +165,8 @@
                         "maximum": 125
                     },
                     "maximumJunctionTemperature": 150,
-                    "thetaJA": 56.2,
-                    "thetaJC": 44.7
+                    "thermalResistanceJunctionAmbient": 56.2,
+                    "thermalResistanceJunctionCase": 44.7
                 },
                 "mechanical": {
                     "packageType": "HVSSOP-10",
@@ -194,8 +194,8 @@
                             "pins",
                             "thermal.operatingTemperature",
                             "thermal.maximumJunctionTemperature",
-                            "thermal.thetaJA",
-                            "thermal.thetaJC",
+                            "thermal.thermalResistanceJunctionAmbient",
+                            "thermal.thermalResistanceJunctionCase",
                             "mechanical.packageType",
                             "compliance.moistureSensitivityLevel"
                         ],

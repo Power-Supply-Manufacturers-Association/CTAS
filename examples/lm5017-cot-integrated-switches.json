@@ -89,6 +89,17 @@
                         ]
                     }
                 },
+                "controlLaw": {
+                    "controlScheme": "constantOnTime",
+                    "onTimeLaw": {
+                        "form": "inverseInput",
+                        "k": 1e-10,
+                        "programmingPin": "RON",
+                        "inputPin": "VIN"
+                    },
+                    "feedbackReference": "internal",
+                    "rippleSource": "external"
+                },
                 "pins": [
                     {
                         "pin": "1",
@@ -137,17 +148,6 @@
                     }
                 ]
             }
-        },
-        "behavioral": {
-            "controlScheme": "constantOnTime",
-            "onTimeLaw": {
-                "form": "inverseInput",
-                "k": 1e-10,
-                "programmingPin": "RON",
-                "inputPin": "VIN"
-            },
-            "feedbackReference": "internal",
-            "rippleSource": "external"
         }
     },
     "outputs": []

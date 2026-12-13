@@ -57,6 +57,14 @@
      ],
      "quiescentCurrent": 0.0015
     },
+    "controlLaw": {
+     "controlScheme": "voltageModePWM",
+     "ramp": {
+      "kind": "inputFeedForward",
+      "fractionOfInput": 0.1,
+      "inputPin": "VDD"
+     }
+    },
     "thermal": {
      "operatingTemperature": {
       "minimum": -40.0,
@@ -101,14 +109,6 @@
     ]
    },
    "description": "Wide Input Non-Synchronous Buck DC/DC Controller"
-  },
-  "behavioral": {
-   "controlScheme": "voltageModePWM",
-   "ramp": {
-    "kind": "inputFeedForward",
-    "fractionOfInput": 0.1,
-    "inputPin": "VDD"
-   }
   }
  }
 }

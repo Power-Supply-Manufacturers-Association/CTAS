@@ -77,7 +77,7 @@
                         "minimum": -40.0,
                         "maximum": 125.0
                     },
-                    "thetaJA": 106.6
+                    "thermalResistanceJunctionAmbient": 106.6
                 },
                 "provenance": [
                     {

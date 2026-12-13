@@ -47,7 +47,6 @@
             "outputSourceCurrent": 0.00025,
             "outputSinkCurrent": 0.0025
           },
-          "slopeCompensation": "internal",
           "oscillator": {
             "programming": "resistorCapacitor",
             "programmingPin": "RC",
@@ -97,6 +96,16 @@
             "gain": {
               "nominal": 1
             }
+          },
+          "slopeCompensation": {
+            "source": "internal"
+          }
+        },
+        "controlLaw": {
+          "controlScheme": "peakCurrentMode",
+          "currentSense": {
+            "pin": "ISNS",
+            "internalGain": 5.6
           }
         },
         "pins": [
@@ -151,13 +160,6 @@
             "function": "vdd"
           }
         ]
-      }
-    },
-    "behavioral": {
-      "controlScheme": "peakCurrentMode",
-      "currentSense": {
-        "pin": "ISNS",
-        "internalGain": 5.6
       }
     }
   },

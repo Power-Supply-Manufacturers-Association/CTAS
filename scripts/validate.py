@@ -48,7 +48,8 @@ PSMA = os.path.dirname(HERE)
 def load_all():
     resources = []
     for repo in ("PEAS", "MAS", "CAS", "SAS", "RAS", "CONAS", "CTAS", "AAS", "TDAS", "EMAS", "TMAS", "FAS", "RFAS", "TAS", "CIAS", "COAS"):
-        pat = os.path.join(PSMA, repo, "schemas", "**", "*.json")
+        # CTAS is THIS checkout (a worktree is not named CTAS); only the siblings come from the parent directory
+        pat = os.path.join(HERE if repo == "CTAS" else os.path.join(PSMA, repo), "schemas", "**", "*.json")
         for f in glob.glob(pat, recursive=True):
             try:
                 doc = json.load(open(f))
