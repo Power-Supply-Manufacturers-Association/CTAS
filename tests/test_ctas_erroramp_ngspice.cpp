@@ -36,8 +36,6 @@ std::string amplifier_subckt() {
     REQUIRE(f.good());
     json d = json::parse(f);
     json& ds = d["controller"]["manufacturerInfo"]["datasheetInfo"];
-    d["controller"]["behavioral"]["driveHigh"] = 10.0;
-    d["controller"]["behavioral"]["driveLow"] = 0.0;
     ds["pins"] = json::array({{{"pin", "5"}, {"name", "GND"}, {"function", "ground"}}});
     ds["electrical"]["errorAmplifier"]["outputLevels"] = {
         {"high", {{"referencePin", "GND"}, {"level", {{"nominal", kHigh}}}}},
@@ -45,6 +43,8 @@ std::string amplifier_subckt() {
     CTAS::CtasContext context;
     context.timingResistance = 68.1e3;                                      // PMP7207's R_T / C_T
     context.timingCapacitance = 470e-12;
+    context.driveHigh = 10.0;
+    context.driveLow = 0.0;
     context.internalErrorAmplifier = true;
     context.solverVoltageTolerance = 1e-6;
     const json leaf = CTAS::ctas_to_cias(d, PEAS::Fidelity(PEAS::Fidelity::Origin::DATASHEET), "U1", context);
