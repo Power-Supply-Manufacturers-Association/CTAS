@@ -203,6 +203,11 @@ struct CtasContext {
     // step it replaced left ngspice no step size to land on (ABT #2730). Required by those lowerings:
     // MissingSimulationSetting when absent, InvalidSimulationSetting when <= 0.
     std::optional<double> solverVoltageTolerance;
+    // s: the lag with which the sample-and-hold of an emulated current sense (currentSense.rampPin) follows the amplified
+    // valley current while the main switch is off. A setting of the simulation, not a property of the part: the held value is
+    // late by this time x the current's fall, so it belongs well below the off-time. Required by that lowering:
+    // MissingSimulationSetting when absent, InvalidSimulationSetting when <= 0.
+    std::optional<double> sampleTimeConstant;
     // ohm: the resistor the circuit puts on the programmingPin of a programmedByResistor slope ramp (slope_ramp().pin).
     std::optional<double> slopeResistance;
     // Four-switch buck-boost (controlScheme fourSwitchBuckBoost, ABT #3543), all found in the circuit:
@@ -463,6 +468,15 @@ std::optional<ClockFrequency> oscillator_clock(const nlohmann::json& peas, const
 //     controller ground). slope: the rate. programmedByResistor: k / context.slopeResistance (MissingCircuitValue without
 //     it). none: no ramp. A record that states no slopeCompensation, states it without a ramp, or says notPrinted is
 //     MissingDatasheetField: an unknown ramp is never run as no ramp.
+//   * Emulated current {pin, internalGain, rampPin} (LM5117 SNVS698F p.15 to p.17), peakCurrentMode only. + ports rampP /
+//     rampM: rampPin (emulated_current_ramp_pin()) and its ground, where the design's R and C build the ramp. isenseP /
+//     isenseM are the sense pin and the shunt's ground (LM5117 CS / CSG, across the LOW-side shunt). internalGain x
+//     V(isenseM, isenseP) is followed while the PWM latch is off and held while it is on. held + V(rampP, rampM) (+ the
+//     part's slope ramp) ends the cycle at electrical.controlInput (V(errP, errM) - offset) x gain, and at internalGain x
+//     electrical.currentMode.maxThresholdVoltage. A resistance across rampP / rampM empties the capacitor while the latch
+//     is off: CtasContext::vendorModelValues 'controlLaw.currentSense#rampDischargeResistance' (ohm), since LM5117 and
+//     LM25117 do not print it; VendorModelValueNotStored without it. Needs context.sampleTimeConstant.
+//     Not modelled: the forced off-time (electrical.minOffTime), the hiccup counter, diode emulation.
 // Behavioural form (no currentSense): isense carries 1 V/A and currentSenseGain is R_i, as before.
 // voltageModePWM part form (CTAS c9bf2fb): controlLaw.ramp replaces switchingFrequency / rampAmplitude; the clock
 // is the part's oscillator. uses_part_form is true for every part form (currentSense or ramp);
@@ -474,6 +488,10 @@ bool uses_current_sense(const nlohmann::json& peas);
 // other scheme. Throws CtasConversionError (DesignValueOnPart / Unsupported / InvalidDatasheetValue /
 // MissingBehavioralField).
 std::optional<RampSetting> ramp_setting(const nlohmann::json& peas);
+
+// The pin the caller wires to the leaf's rampP (rampM to that pin's ground): controlLaw.currentSense.rampPin of an emulated
+// current sense. nullopt for every other law. Throws CtasConversionError as the lowering does for a form that is not valid.
+std::optional<std::string> emulated_current_ramp_pin(const nlohmann::json& peas);
 
 // The slope ramp of a peakCurrentMode catalogue part; nullopt for an ideal block, another scheme or no law. Throws
 // CtasConversionError as the lowering does for a ramp that is not stated or not valid.

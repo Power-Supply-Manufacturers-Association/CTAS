@@ -610,6 +610,50 @@ std::optional<SlopeSawtooth> slope_sawtooth(const json& ctrl, const Law& b, doub
     throw std::logic_error("ctas_to_cias: unhandled SlopeRamp kind");
 }
 
+// electrical.controlInput, resolved: the comparator compares gain (V(pin) - offset). Read by control_input() only.
+struct ControlInput { std::string pin; double offset = 0.0, gain = 0.0; };
+ControlInput control_input(const json& ds);
+
+// The emulated current sense {pin, internalGain, rampPin} (LM5117 SNVS698F p.15 to p.17), see CtasConverter.hpp.
+bool uses_emulated_sense(const Law& b) {
+    return b.contains("currentSense") && b.at("currentSense").is_object() && b.at("currentSense").contains("rampPin");
+}
+struct EmulatedSense {
+    ControlInput control;
+    double limit = 0.0;                // V at the sum: internalGain x currentMode.maxThresholdVoltage
+    double dischargeResistance = 0.0;  // ohm, across rampP / rampM while the latch is off
+    double sampleTimeConstant = 0.0;   // s
+};
+EmulatedSense emulated_sense(const json& ctrl, double internalGain, const CtasContext& ctx) {
+    EmulatedSense out;
+    const json& ds = *datasheet_of(ctrl);
+    out.control = control_input(ds);
+    const std::string limitPath = kDs + "electrical.currentMode.maxThresholdVoltage";
+    const json& el = ds.at("electrical");
+    if (!el.contains("currentMode") || !el.at("currentMode").contains("maxThresholdVoltage"))
+        fail(CtasConversionReason::MissingDatasheetField, {limitPath},
+             "the emulated current also ends the cycle at the current limit, which the record does not state");
+    out.limit = internalGain * law_positive(el.at("currentMode"), "maxThresholdVoltage", kDs + "electrical.currentMode");
+    const std::string key = "controlLaw.currentSense#rampDischargeResistance";
+    const auto r = ctx.vendorModelValues.find(key);
+    if (r == ctx.vendorModelValues.end())
+        fail(CtasConversionReason::VendorModelValueNotStored, {key},
+             "the resistance of the switch that empties the ramp capacitor while the main switch is off is not printed, and no "
+             "vendor-model value is staged for it");
+    if (!(r->second > 0.0))
+        fail(CtasConversionReason::InvalidDatasheetValue, {key}, key + " must be > 0, is " + num(r->second));
+    out.dischargeResistance = r->second;
+    if (!ctx.sampleTimeConstant)
+        fail(CtasConversionReason::MissingSimulationSetting, {"context.sampleTimeConstant"},
+             "the sample-and-hold of the emulated current follows the valley current with a lag the simulation must set, and the "
+             "context gives none");
+    if (!(*ctx.sampleTimeConstant > 0.0))
+        fail(CtasConversionReason::InvalidSimulationSetting, {"context.sampleTimeConstant"},
+             "the sample-and-hold's lag must be > 0 s, the context gives " + num(*ctx.sampleTimeConstant));
+    out.sampleTimeConstant = *ctx.sampleTimeConstant;
+    return out;
+}
+
 // ── peakCurrentMode (RFC 0001 §6.2) ───────────────────────────────────────────────────────────
 //
 // TDAS square clock (duty 0.05 — the narrow set pulse of the clock template; amplitude 1/offset 0
@@ -642,6 +686,15 @@ std::optional<SlopeSawtooth> slope_sawtooth(const json& ctrl, const Law& b, doub
 // the clock frequency (high past dmax of each period) is OR'd (max()) into the latch reset.
 // A part's ramp current out of the current-sense pin (PinRamp) is the same sawtooth as a current from isenseM into
 // isenseP: what it adds is set by the resistance and capacitance the board has there.
+// Emulated current sense (currentSense.rampPin): only the comparator's current signal changes. `Sum` = V(held) + V(rcP, rcM)
+// (+ the slope ramp) takes the place of Ri v(isP, isM), and Sense refers it to the control pin, offset + Sum / gain.
+//   HoldI / HoldC  the sample-and-hold, a state node in normalised units (1 A per V, C = the sample time constant, as the
+//                  amplifier's pole): it follows Ri v(isM, isP) while the PWM latch is off and gets no current while it is
+//                  on. The latch crosses 0.5 one latch transition before the gate moves (see above), so the value held is
+//                  the one just before turn-on.
+//   Empty          V(rcP, rcM) / R across the ramp capacitor while the latch is off.
+//   Limit          the same Sum against the current limit, OR'd into the reset. A valley still above it (or above the
+//                  control voltage) at the clock edge consumes Arm: that cycle is skipped, as p.17 describes.
 json lower_peak_current_mode(const json& ctrl, const Law& b, const std::string& name, double fsw, double ri,
                              const CtasContext& ctx, double w) {
     const double vH  = drive_high(b);
@@ -656,8 +709,14 @@ json lower_peak_current_mode(const json& ctrl, const Law& b, const std::string& 
     json leaf; leaf["name"] = name;
     leaf["ports"] = json::array({port("errP"), port("errM"),
                                  port("isenseP"), port("isenseM"), port("gate")});
-    std::string senseExpr = "(" + num(ri) + ")*v(isP,isM)";
-    if (slope) senseExpr += slope->term();
+    std::optional<EmulatedSense> emu;
+    if (uses_emulated_sense(b)) emu = emulated_sense(ctrl, ri, ctx);
+    // The component the current signal is formed in: Sense, or the emulated sense's Sum on the logic ground.
+    const char* const signal = emu ? "Sum" : "Sense";
+    std::string signalExpr = emu ? "v(h,ref)+v(rcP,rcM)" : "(" + num(ri) + ")*v(isP,isM)";
+    if (slope) signalExpr += slope->term();
+    const std::string senseExpr =
+        emu ? "(" + num(emu->control.offset) + ")+v(sum,g)/(" + num(emu->control.gain) + ")" : signalExpr;
     json comps = json::array({
         comp("Clk",   oscillator_atom("square", fsw, clkAmp, clkOff, 0.05)),
         comp("Sense", controlled_v_atom(senseExpr)),
@@ -687,15 +746,39 @@ json lower_peak_current_mode(const json& ctrl, const Law& b, const std::string& 
                             C("Out","setMinus"), C("Out","resetPlus"), C("Out","outMinus"),
                             C("Arm","setPlus"), C("Arm","resetMinus"), C("Arm","outMinus"),
                             C("Consume","ref"), C("SetE","ref")});
-    json isenseP = json::array({P("isenseP"), C("Sense","isP")});
-    json isenseM = json::array({P("isenseM"), C("Sense","isM")});
+    json isenseP = json::array({P("isenseP"), C(emu ? "HoldI" : "Sense","isP")});
+    json isenseM = json::array({P("isenseM"), C(emu ? "HoldI" : "Sense","isM")});
+    // What can end the cycle besides the PWM comparator: (net, component).
+    std::vector<std::pair<const char*, const char*>> moreResets;
+    if (emu) {
+        const std::string off = smooth_step("(0.5-v(q,ref))", w);   // 1 while the PWM latch is off
+        comps.push_back(comp("HoldI", controlled_i_atom("ref", "h", off + "*((" + num(ri) + ")*v(isM,isP)-v(h,ref))")));
+        comps.push_back(comp("HoldC", capacitor_atom(emu->sampleTimeConstant)));
+        comps.push_back(comp("Empty", controlled_i_atom("rcP", "rcM", off + "*v(rcP,rcM)/(" + num(emu->dischargeResistance) + ")")));
+        comps.push_back(comp("Sum",   controlled_v_atom(signalExpr)));
+        comps.push_back(comp("Limit", controlled_v_atom(smooth_step("(v(sum,ref)-(" + num(emu->limit) + "))", w))));
+        for (auto& c : conns)
+            if (c.at("name") == "pwm") {
+                c["endpoints"].push_back(C("HoldI","q"));
+                c["endpoints"].push_back(C("Empty","q"));
+            }
+        conns.push_back(cn("held",  {C("HoldI","h"), C("HoldC","1"), C("Sum","h")}));
+        conns.push_back(cn("sum",   {C("Sum","out"), C("Sense","sum"), C("Limit","sum")}));
+        conns.push_back(cn("rampP", {P("rampP"), C("Empty","rcP"), C("Sum","rcP")}));
+        conns.push_back(cn("rampM", {P("rampM"), C("Empty","rcM"), C("Sum","rcM")}));
+        leaf["ports"].push_back(port("rampP"));
+        leaf["ports"].push_back(port("rampM"));
+        for (const json& e : {C("HoldI","ref"), C("HoldC","2"), C("Empty","ref"), C("Sum","ref"), C("Sense","g"), C("Limit","ref")})
+            gnd.push_back(e);
+        moreResets.push_back({"rstLimit", "Limit"});
+    }
     if (slope) {
         // The sawtooth return and the sense block's rampM pin sit on ground (the sawtooth needs
         // a DC reference — a floating source pair sensed only by a B-source is singular).
         comps.push_back(comp("Slope", oscillator_atom("sawtooth", fsw, slope->sawtooth, 0.0)));
-        json slopeP = json::array({C("Slope","outPlus"), C("Sense","rampP")});
+        json slopeP = json::array({C("Slope","outPlus"), C(signal,"rampP")});
         gnd.push_back(C("Slope","outMinus"));
-        gnd.push_back(C("Sense","rampM"));
+        gnd.push_back(C(signal,"rampM"));
         if (slope->pinCurrent) {
             comps.push_back(comp("PinRamp", controlled_i_atom("ref", "cs", "(" + num(*slope->pinCurrent / slope->sawtooth) +
                                                                                 ")*v(s,g)")));
@@ -708,8 +791,8 @@ json lower_peak_current_mode(const json& ctrl, const Law& b, const std::string& 
         if (slope->fromPin) {
             leaf["ports"].push_back(port("rampInP"));
             leaf["ports"].push_back(port("rampInM"));
-            conns.push_back(cn("rampInP", {P("rampInP"), C("Sense","inP")}));
-            conns.push_back(cn("rampInM", {P("rampInM"), C("Sense","inM")}));
+            conns.push_back(cn("rampInP", {P("rampInP"), C(signal,"inP")}));
+            conns.push_back(cn("rampInM", {P("rampInM"), C(signal,"inM")}));
         }
     }
     conns.push_back(cn("isenseP", isenseP));
@@ -717,16 +800,24 @@ json lower_peak_current_mode(const json& ctrl, const Law& b, const std::string& 
     if (dmax) {
         comps.push_back(comp("RampD", oscillator_atom("sawtooth", fsw, 1.0, 0.0)));
         comps.push_back(comp("CmpD",  comparator_atom(1.0, 0.0, *dmax)));
-        comps.push_back(comp("OrR",   controlled_v_atom("max(v(a,ref),v(b,ref))")));
         conns.push_back(cn("rampD",   {C("RampD","outPlus"), C("CmpD","inPlus")}));
-        conns.push_back(cn("rstPwm",  {C("CmpR","out"), C("OrR","a")}));
-        conns.push_back(cn("rstDuty", {C("CmpD","out"), C("OrR","b")}));
-        conns.push_back(cn("reset",   {C("OrR","out"), C("Latch","resetPlus"), C("Consume","r")}));
         gnd.push_back(C("RampD","outMinus"));
         gnd.push_back(C("CmpD","inMinus"));
-        gnd.push_back(C("OrR","ref"));
-    } else {
+        moreResets.push_back({"rstDuty", "CmpD"});
+    }
+    if (moreResets.empty()) {
         conns.push_back(cn("reset", {C("CmpR","out"), C("Latch","resetPlus"), C("Consume","r")}));
+    } else {
+        static const char* const kPins[] = {"b", "c"};
+        std::string any = "v(a,ref)";
+        conns.push_back(cn("rstPwm", {C("CmpR","out"), C("OrR","a")}));
+        for (size_t i = 0; i < moreResets.size(); ++i) {
+            any = "max(" + any + ",v(" + kPins[i] + ",ref))";
+            conns.push_back(cn(moreResets[i].first, {C(moreResets[i].second,"out"), C("OrR",kPins[i])}));
+        }
+        comps.push_back(comp("OrR", controlled_v_atom(any)));
+        conns.push_back(cn("reset", {C("OrR","out"), C("Latch","resetPlus"), C("Consume","r")}));
+        gnd.push_back(C("OrR","ref"));
     }
     conns.push_back(json{{"name", "0"}, {"endpoints", gnd}});
     leaf["components"] = comps;
@@ -1305,6 +1396,15 @@ double part_form_internal_gain(const Law& b) {
                  "controlScheme is '" + scheme + "'");
         return internal_transresistance(b);
     }
+    if (uses_emulated_sense(b)) {
+        if (scheme != "peakCurrentMode")
+            fail(CtasConversionReason::Unsupported, {b.field("currentSense.rampPin")},
+                 "the emulated current sense {pin, internalGain, rampPin} is a peakCurrentMode form, and the block's "
+                 "controlScheme is '" + scheme + "'");
+        if (!cs.at("rampPin").is_string() || cs.at("rampPin").get<std::string>().empty())
+            fail(CtasConversionReason::MissingBehavioralField, {b.field("currentSense.rampPin")},
+                 b.path + ".currentSense names no rampPin");
+    }
     if (!cs.is_object() || !cs.contains("internalGain") || !cs.at("internalGain").is_number())
         fail(CtasConversionReason::MissingDatasheetField, {b.field("currentSense.internalGain")},
              b.path + ".currentSense states no internalGain");
@@ -1398,6 +1498,13 @@ bool is_unclocked_part_scheme(const Law& b) {
 bool uses_part_form(const json& peas) {
     const std::optional<Law> b = law_of(controller_of(peas));
     return b && (b->contains("currentSense") || is_four_switch(*b) || b->contains("ramp"));
+}
+
+std::optional<std::string> emulated_current_ramp_pin(const json& peas) {
+    const std::optional<Law> b = law_of(controller_of(peas));
+    if (!b || !uses_emulated_sense(*b)) return std::nullopt;
+    part_form_internal_gain(*b);   // validates the form
+    return b->at("currentSense").at("rampPin").get<std::string>();
 }
 
 std::optional<SlopeRamp> slope_ramp(const json& peas) {
@@ -2316,7 +2423,6 @@ namespace {
 const std::string kEl = std::string("manufacturerInfo.datasheetInfo.electrical.");
 
 // The ONLY reader of the comparator law's offset and COMP gain: electrical.controlInput (CTAS a29af09), resolved.
-struct ControlInput { std::string pin; double offset = 0.0, gain = 0.0; };
 ControlInput control_input(const json& ds) {
     const std::string p = kEl + "controlInput";
     if (!ds.contains("electrical") || !ds.at("electrical").contains("controlInput"))

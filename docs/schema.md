@@ -169,6 +169,7 @@ internalGain × `electrical.currentMode.maxThresholdVoltage` (10 × 0.12 V = 1.2
 which lies BELOW the shunt's ground: V(CSG) − V(CS) on LM5117 (Figure 21 p16; p8 "CSG to CS"). `electrical.slopeCompensation` is
 `{source: external, ramp: {kind: none}}`: what the built ramp has over the real current is the compensation, and the part adds
 nothing else. The resistance of the switch that empties the capacitor is not printed and not recorded; a simulation must be given it.
+`examples/lm5117-emulated-current-mode-buck.json`.
 
 `scripts/validate.py` also checks that `currentSense.pin`, `currentSense.rampPin`, `oscillator.programmingPin`, `ramp.inputPin`, the
 `gateDrive.outputLevels` pins (level pins, output pins, `inputPin`), the `errorAmplifier.outputLevels` reference pins

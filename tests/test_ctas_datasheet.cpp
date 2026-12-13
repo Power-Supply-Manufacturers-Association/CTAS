@@ -1662,3 +1662,94 @@ TEST_CASE("slope ramp: an unknown ramp is refused and named, never run as none",
     // An ideal block is no part: no ramp stated is no ramp.
     CHECK_FALSE(CTAS::slope_ramp(example("ideal-voltage-mode-pwm-behavioral.json")).has_value());
 }
+
+// ── emulated peak current mode (LM5117 SNVS698F p.15 to p.17, 2026-12-13) ────────────────────────────────────────
+
+namespace {
+const std::string kDischarge = "controlLaw.currentSense#rampDischargeResistance";
+// The example's LM5117 without its gate levels: one main gate on the context's rails (the HO / LO pair is another lowering).
+json lm5117() {
+    json d = example("lm5117-emulated-current-mode-buck.json");
+    gate_drive(d).erase("outputLevels");
+    return d;
+}
+// 200.4 kHz (R_T 25 kohm), 10 mohm shunt. TEST INPUTS: 20 ohm for the emptying switch (not printed), 1 ns sampling lag.
+CTAS::CtasContext lm5117_circuit() {
+    auto c = circuit(25e3, 0.01);
+    c.vendorModelValues[kDischarge] = 20.0;
+    c.sampleTimeConstant = 1e-9;
+    return c;
+}
+}  // namespace
+
+TEST_CASE("emulated current: the held valley plus V(RAMP) meets V(COMP) - 1.2 V and the 1.2 V limit, all from the record",
+          "[ctas][emulated]") {
+    const json d = lm5117();
+    CHECK(*CTAS::emulated_current_ramp_pin(d) == "RAMP");
+    CHECK_FALSE(CTAS::emulated_current_ramp_pin(lm3478_part_form()).has_value());
+    CHECK_THAT(*CTAS::current_sense_gain(d, lm5117_circuit()), WithinRel(0.1, 1e-12));   // 10 x 10 mohm
+    const json leaf = CTAS::ctas_to_cias(d, ds_fid(), "U1", lm5117_circuit());
+    CHECK(ports(leaf) == std::set<std::string>{"errP", "errM", "isenseP", "isenseM", "gate", "rampP", "rampM"});
+    const std::string net = emit(leaf);
+    INFO(net);
+    // CSG above CS while the low-side shunt carries the falling current (Figure 21, p.16).
+    CHECK_THAT(net, ContainsSubstring("*((10)*V(isenseM,isenseP)-V(held,0))"));
+    CHECK_THAT(net, ContainsSubstring("BSum sum 0 V=V(held,0)+V(rampP,rampM)\n"));
+    CHECK_THAT(net, ContainsSubstring("BSense sense errM V=(1.2)+V(sum,0)/(1)\n"));
+    CHECK_THAT(net, ContainsSubstring("(V(sum,0)-(1.2))/(1e-06)"));                      // 10 x 0.12 V
+    CHECK_THAT(net, ContainsSubstring("*V(rampP,rampM)/(20)"));
+    CHECK_THAT(net, !ContainsSubstring("slopeP"));                                       // ramp none: nothing else is added
+    // controlInput.gain divides, the part's own ramp would add to the same sum, and a duty clamp joins the reset.
+    json x = lm5117();
+    electrical(x)["controlInput"]["gain"]["nominal"] = 0.5;   // TEST INPUT
+    electrical(x)["slopeCompensation"]["ramp"] = kPerCycle;   // TEST INPUT
+    control_law(x)["maximumDutyCycle"] = 0.9;                 // TEST INPUT
+    const std::string all = emit(CTAS::ctas_to_cias(x, ds_fid(), "U1", lm5117_circuit()));
+    INFO(all);
+    CHECK_THAT(all, ContainsSubstring("BSense sense errM V=(1.2)+V(sum,0)/(0.5)\n"));
+    CHECK_THAT(all, ContainsSubstring("BSum sum 0 V=V(held,0)+V(rampP,rampM)+V(slopeP,0)\n"));
+    CHECK_THAT(all, ContainsSubstring("BOrR reset 0 V=max(max(V(rstPwm,0),V(rstLimit,0)),V(rstDuty,0))\n"));
+}
+
+TEST_CASE("emulated current: a value the sheet, the circuit or the simulation does not give is refused and named",
+          "[ctas][emulated]") {
+    const json d = lm5117();
+    auto refused = [&](const json& doc, const CTAS::CtasContext& c, CtasConversionReason reason, const std::string& path) {
+        const auto e = typed_error([&] { CTAS::ctas_to_cias(doc, ds_fid(), "U1", c); });
+        INFO(e.what());
+        CHECK(e.reason() == reason);
+        CHECK(e.missing() == Paths{path});
+    };
+    // The resistance of the switch that empties the ramp capacitor: not printed for LM5117 / LM25117.
+    auto c = lm5117_circuit();
+    c.vendorModelValues.clear();
+    refused(d, c, CtasConversionReason::VendorModelValueNotStored, kDischarge);
+    c.vendorModelValues[kDischarge] = 0.0;
+    refused(d, c, CtasConversionReason::InvalidDatasheetValue, kDischarge);
+    c = lm5117_circuit();
+    c.sampleTimeConstant.reset();
+    refused(d, c, CtasConversionReason::MissingSimulationSetting, "context.sampleTimeConstant");
+    c.sampleTimeConstant = 0.0;
+    refused(d, c, CtasConversionReason::InvalidSimulationSetting, "context.sampleTimeConstant");
+    c = lm5117_circuit();
+    c.currentSenseResistance.reset();
+    refused(d, c, CtasConversionReason::MissingCircuitValue, "context.currentSenseResistance");
+    json x = d;
+    electrical(x).erase("controlInput");
+    refused(x, lm5117_circuit(), CtasConversionReason::MissingDatasheetField, kElPath + "controlInput");
+    x = d;
+    electrical(x).erase("currentMode");
+    refused(x, lm5117_circuit(), CtasConversionReason::MissingDatasheetField, kElPath + "currentMode.maxThresholdVoltage");
+    x = d;
+    electrical(x).erase("slopeCompensation");
+    refused(x, lm5117_circuit(), CtasConversionReason::MissingDatasheetField, kElPath + "slopeCompensation");
+    x = d;
+    control_law(x)["currentSense"]["rampPin"] = "";
+    refused(x, lm5117_circuit(), CtasConversionReason::MissingBehavioralField, kLawPath + ".currentSense.rampPin");
+    x = d;
+    control_law(x)["currentSense"].erase("internalGain");
+    refused(x, lm5117_circuit(), CtasConversionReason::MissingDatasheetField, kLawPath + ".currentSense.internalGain");
+    x = d;
+    control_law(x)["controlScheme"] = "pfcAverageCurrentMode";
+    refused(x, lm5117_circuit(), CtasConversionReason::Unsupported, kLawPath + ".currentSense.rampPin");
+}

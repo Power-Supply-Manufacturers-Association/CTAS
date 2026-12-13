@@ -1,0 +1,457 @@
+{
+    "inputs": {
+        "designRequirements": {
+            "name": "Synchronous buck, emulated peak current mode",
+            "category": "pwmController",
+            "topology": "buckConverter",
+            "modulation": "peakCurrentMode",
+            "switchingFrequency": {
+                "nominal": 200000.0
+            }
+        }
+    },
+    "controller": {
+        "manufacturerInfo": {
+            "name": "Texas Instruments",
+            "reference": "LM5117",
+            "status": "production",
+            "datasheetUrl": "https://www.ti.com/lit/gpn/LM5117",
+            "datasheetInfo": {
+                "part": {
+                    "deviceType": "controller",
+                    "partNumber": "LM5117"
+                },
+                "function": {
+                    "category": "pwmController",
+                    "intendedTopologies": [
+                        "buckConverter"
+                    ],
+                    "modulation": "peakCurrentMode"
+                },
+                "electrical": {
+                    "supplyVoltage": {
+                        "minimum": 5.5,
+                        "maximum": 65.0
+                    },
+                    "maxDutyCycle": 0.98,
+                    "referenceVoltage": {
+                        "minimum": 0.788,
+                        "nominal": 0.8,
+                        "maximum": 0.812
+                    },
+                    "errorAmplifier": {
+                        "type": "voltage",
+                        "openLoopGain": 80,
+                        "gainBandwidth": 3000000.0,
+                        "outputLevels": {
+                            "high": {
+                                "referencePin": "AGND",
+                                "level": {
+                                    "minimum": 2.8
+                                }
+                            },
+                            "low": {
+                                "referencePin": "AGND",
+                                "level": {
+                                    "maximum": 0.26
+                                }
+                            }
+                        }
+                    },
+                    "currentMode": {
+                        "maxThresholdVoltage": 0.12
+                    },
+                    "minOnTime": 1e-07,
+                    "minOffTime": 3.2e-07,
+                    "gateDrive": {
+                        "sinkCurrentPeak": 3.3,
+                        "deadTimeMode": "adaptive",
+                        "outputLevels": [
+                            {
+                                "kind": "railToRail",
+                                "highPin": "HB",
+                                "lowPin": "SW",
+                                "onLevel": "high",
+                                "output": {
+                                    "kind": "single",
+                                    "pin": "HO"
+                                }
+                            },
+                            {
+                                "kind": "railToRail",
+                                "highPin": "VCC",
+                                "lowPin": "PGND",
+                                "onLevel": "high",
+                                "output": {
+                                    "kind": "single",
+                                    "pin": "LO"
+                                }
+                            }
+                        ],
+                        "deadTimes": [
+                            {
+                                "edge": "highSideOffToLowSideOn",
+                                "value": {
+                                    "nominal": 7.1e-08
+                                }
+                            },
+                            {
+                                "edge": "lowSideOffToHighSideOn",
+                                "value": {
+                                    "nominal": 7.2e-08
+                                }
+                            }
+                        ]
+                    },
+                    "oscillator": {
+                        "programming": "resistor",
+                        "programmingPin": "RT",
+                        "frequencyEquation": {
+                            "form": "inverseROffset",
+                            "k": 5200000000.0,
+                            "r0": 948.0,
+                            "validRange": {
+                                "minimum": 50000.0,
+                                "maximum": 750000.0
+                            }
+                        },
+                        "frequencyAccuracy": {
+                            "frequency": {
+                                "minimum": 180000.0,
+                                "nominal": 200000.0,
+                                "maximum": 220000.0
+                            },
+                            "conditions": {
+                                "timingResistance": 25000.0
+                            }
+                        }
+                    },
+                    "controlInput": {
+                        "pin": "COMP",
+                        "offset": {
+                            "nominal": 1.2
+                        },
+                        "gain": {
+                            "nominal": 1
+                        }
+                    },
+                    "slopeCompensation": {
+                        "source": "external",
+                        "ramp": {
+                            "kind": "none"
+                        }
+                    }
+                },
+                "controlLaw": {
+                    "controlScheme": "peakCurrentMode",
+                    "currentSense": {
+                        "pin": "CS",
+                        "internalGain": 10,
+                        "rampPin": "RAMP"
+                    }
+                },
+                "thermal": {
+                    "operatingTemperature": {
+                        "minimum": -40.0,
+                        "maximum": 125.0
+                    }
+                },
+                "pins": [
+                    {
+                        "pin": "1",
+                        "name": "UVLO",
+                        "function": "enable"
+                    },
+                    {
+                        "pin": "2",
+                        "name": "DEMB",
+                        "function": "modeSelect"
+                    },
+                    {
+                        "pin": "3",
+                        "name": "RES",
+                        "function": "other"
+                    },
+                    {
+                        "pin": "4",
+                        "name": "SS",
+                        "function": "softStart"
+                    },
+                    {
+                        "pin": "5",
+                        "name": "RT",
+                        "function": "rt"
+                    },
+                    {
+                        "pin": "6",
+                        "name": "AGND",
+                        "function": "agnd"
+                    },
+                    {
+                        "pin": "7",
+                        "name": "VCCDIS",
+                        "function": "disable"
+                    },
+                    {
+                        "pin": "8",
+                        "name": "FB",
+                        "function": "feedback"
+                    },
+                    {
+                        "pin": "9",
+                        "name": "COMP",
+                        "function": "compensation"
+                    },
+                    {
+                        "pin": "10",
+                        "name": "CM",
+                        "function": "other"
+                    },
+                    {
+                        "pin": "11",
+                        "name": "RAMP",
+                        "function": "slopeCompensation"
+                    },
+                    {
+                        "pin": "12",
+                        "name": "CS",
+                        "function": "currentSense"
+                    },
+                    {
+                        "pin": "13",
+                        "name": "CSG",
+                        "function": "currentSenseNegative"
+                    },
+                    {
+                        "pin": "14",
+                        "name": "PGND",
+                        "function": "pgnd"
+                    },
+                    {
+                        "pin": "15",
+                        "name": "LO",
+                        "function": "gateLowSide"
+                    },
+                    {
+                        "pin": "16",
+                        "name": "VCC",
+                        "function": "vcc"
+                    },
+                    {
+                        "pin": "17",
+                        "name": "SW",
+                        "function": "switchNode"
+                    },
+                    {
+                        "pin": "18",
+                        "name": "HO",
+                        "function": "gateHighSide"
+                    },
+                    {
+                        "pin": "19",
+                        "name": "HB",
+                        "function": "bootstrap"
+                    },
+                    {
+                        "pin": "20",
+                        "name": "VIN",
+                        "function": "vin"
+                    },
+                    {
+                        "pin": "EP",
+                        "name": "EP",
+                        "function": "thermalPad"
+                    }
+                ],
+                "provenance": [
+                    {
+                        "source": "manufacturerParametric",
+                        "sourceName": "Texas Instruments parametric search",
+                        "sourceUrl": "https://www.ti.com/selectionmodel/api/gpn/result-list?destinationId=399852&destinationType=GPT&mode=parametric&locale=en-US",
+                        "retrievedDate": "2026-10-09",
+                        "fields": [
+                            "datasheetInfo.electrical.maxDutyCycle",
+                            "datasheetInfo.electrical.supplyVoltage",
+                            "datasheetInfo.function.category",
+                            "datasheetInfo.function.intendedTopologies",
+                            "datasheetInfo.thermal.operatingTemperature"
+                        ],
+                        "verification": "valuesReadFromSource",
+                        "verificationDate": "2026-11-06",
+                        "verificationMethod": "Values read from the generic part entry in TI's parametric result list for its category; compared to the stored fields; no conversions other than percent to fraction."
+                    },
+                    {
+                        "source": "manufacturerDatasheet",
+                        "sourceName": "Texas Instruments datasheet SNVS698F",
+                        "sourceUrl": "https://www.ti.com/lit/ds/symlink/lm5117.pdf",
+                        "retrievedDate": "2026-12-10",
+                        "verification": "valuesReadFromSource",
+                        "verificationDate": "2026-12-10",
+                        "verificationMethod": "LM5117/LM5117-Q1 share this one datasheet; Pin Functions table, PDF pp.4-5 (HTSSOP-20 pin numbers; the WQFN-24 package numbers some pins differently and is not stored); EP stored as thermalPad.",
+                        "fields": [
+                            "pins"
+                        ]
+                    },
+                    {
+                        "source": "manufacturerDatasheet",
+                        "sourceName": "Texas Instruments datasheet SNVS698F",
+                        "sourceUrl": "https://www.ti.com/lit/ds/symlink/lm5117.pdf",
+                        "retrievedDate": "2026-12-10",
+                        "verification": "valuesReadFromSource",
+                        "verificationDate": "2026-12-10",
+                        "verificationMethod": "Description: emulated peak current mode control, PDF p.1 (Features).",
+                        "fields": [
+                            "function.modulation"
+                        ]
+                    },
+                    {
+                        "source": "manufacturerDatasheet",
+                        "sourceName": "Texas Instruments datasheet SNVS698F",
+                        "sourceUrl": "https://www.ti.com/lit/ds/symlink/lm5117.pdf",
+                        "retrievedDate": "2026-12-10",
+                        "verification": "valuesReadFromSource",
+                        "verificationDate": "2026-12-10",
+                        "verificationMethod": "LM5117/LM5117-Q1 share this one datasheet; 6.6 Electrical Characteristics, VREF FB reference voltage 788/800/812 mV, PDF p.7; TJ = -40 to 125 C min/max, 25 C typ.",
+                        "fields": [
+                            "electrical.referenceVoltage"
+                        ]
+                    },
+                    {
+                        "source": "manufacturerDatasheet",
+                        "sourceName": "Texas Instruments datasheet SNVS698F",
+                        "sourceUrl": "https://www.ti.com/lit/ds/symlink/lm5117.pdf",
+                        "retrievedDate": "2026-12-10",
+                        "verification": "valuesReadFromSource",
+                        "verificationDate": "2026-12-10",
+                        "verificationMethod": "LM5117/LM5117-Q1 share this one datasheet; 6.6 Electrical Characteristics, ERROR AMPLIFIER, PDF p.7: AOL 80 dB, fBW unity-gain bandwidth 3 MHz, VOH 2.8 V min at ISOURCE = 3 mA, VOL 0.26 V max at ISINK = 3 mA (one-sided limits, measured from AGND).",
+                        "fields": [
+                            "electrical.errorAmplifier"
+                        ]
+                    },
+                    {
+                        "source": "manufacturerDatasheet",
+                        "sourceName": "Texas Instruments datasheet SNVS698F",
+                        "sourceUrl": "https://www.ti.com/lit/ds/symlink/lm5117.pdf",
+                        "retrievedDate": "2026-12-10",
+                        "verification": "valuesReadFromSource",
+                        "verificationDate": "2026-12-10",
+                        "verificationMethod": "LM5117/LM5117-Q1 share this one datasheet; 6.6 Electrical Characteristics, CURRENT LIMIT, PDF p.8: VCS(TH) cycle-by-cycle sense threshold 106/120/135 mV typ 120 mV, VRAMP = 0 V, CSG to CS.",
+                        "fields": [
+                            "electrical.currentMode"
+                        ]
+                    },
+                    {
+                        "source": "manufacturerDatasheet",
+                        "sourceName": "Texas Instruments datasheet SNVS698F",
+                        "sourceUrl": "https://www.ti.com/lit/ds/symlink/lm5117.pdf",
+                        "retrievedDate": "2026-12-10",
+                        "verification": "valuesReadFromSource",
+                        "verificationDate": "2026-12-10",
+                        "verificationMethod": "LM5117/LM5117-Q1 share this one datasheet; 6.6 Electrical Characteristics, PWM COMPARATOR, PDF p.7: tON(MIN) minimum HO on-time 100 ns typical at VIN = 65 V.",
+                        "fields": [
+                            "electrical.minOnTime"
+                        ]
+                    },
+                    {
+                        "source": "manufacturerDatasheet",
+                        "sourceName": "Texas Instruments datasheet SNVS698F",
+                        "sourceUrl": "https://www.ti.com/lit/ds/symlink/lm5117.pdf",
+                        "retrievedDate": "2026-12-10",
+                        "verification": "valuesReadFromSource",
+                        "verificationDate": "2026-12-10",
+                        "verificationMethod": "LM5117/LM5117-Q1 share this one datasheet; 6.6 Electrical Characteristics, PWM COMPARATOR, PDF p.7: tHO(OFF) forced HO off-time 260/320/440 ns, typical 320 ns.",
+                        "fields": [
+                            "electrical.minOffTime"
+                        ]
+                    },
+                    {
+                        "source": "manufacturerDatasheet",
+                        "sourceName": "Texas Instruments datasheet SNVS698F",
+                        "sourceUrl": "https://www.ti.com/lit/ds/symlink/lm5117.pdf",
+                        "retrievedDate": "2026-12-10",
+                        "verification": "valuesReadFromSource",
+                        "verificationDate": "2026-12-10",
+                        "verificationMethod": "LM5117/LM5117-Q1 share this one datasheet; 6.6 Electrical Characteristics, HO/LO GATE DRIVER, PDF p.8: IOLH and IOLL peak sink current 3.3 A (both drivers); source peak differs (HO 2.2 A, LO 2.5 A) so it is not stored. Adaptive dead-time control: Features, PDF p.1. HO swings HB to SW, LO swings VCC to PGND (Pin Functions HB, HO, LO, PDF pp.4-5).",
+                        "fields": [
+                            "electrical.gateDrive"
+                        ]
+                    },
+                    {
+                        "source": "manufacturerDatasheet",
+                        "sourceName": "Texas Instruments datasheet SNVS698F",
+                        "sourceUrl": "https://www.ti.com/lit/ds/symlink/lm5117.pdf",
+                        "retrievedDate": "2026-12-10",
+                        "verification": "valuesReadFromSource",
+                        "verificationDate": "2026-12-10",
+                        "verificationMethod": "Electrical Characteristics PDF p.7: COMP to PWM comparator offset 1.2 V (typical only). 7.3 PDF p.17: the cycle ends when the emulated current sense signal is greater than VCOMP - 1.2 V, so gain = 1.",
+                        "fields": [
+                            "electrical.controlInput"
+                        ]
+                    },
+                    {
+                        "source": "manufacturerDatasheet",
+                        "sourceName": "Texas Instruments datasheet SNVS698F",
+                        "sourceUrl": "https://www.ti.com/lit/ds/symlink/lm5117.pdf",
+                        "retrievedDate": "2026-12-10",
+                        "verification": "valuesReadFromSource",
+                        "verificationDate": "2026-12-10",
+                        "verificationMethod": "7.3.3 Oscillator, Equation (3) RT = 5.2e9 / fSW - 948 (ohm, Hz), PDF p.15, stored as printed (k = 5.2e9, r0 = 948); range \"programmable from 50 kHz to 750 kHz\", PDF p.1. Replaces the curve evaluated from the same equation. Cross-check: RT = 25 kOhm gives 200 kHz.",
+                        "fields": [
+                            "electrical.oscillator"
+                        ]
+                    },
+                    {
+                        "source": "manufacturerDatasheet",
+                        "sourceName": "Texas Instruments datasheet SNVS698F",
+                        "sourceUrl": "https://www.ti.com/lit/ds/symlink/lm5117.pdf",
+                        "retrievedDate": "2026-12-09",
+                        "verification": "valuesReadFromSource",
+                        "verificationDate": "2026-12-12",
+                        "verificationMethod": "Electrical Characteristics, OSCILLATOR, row 'fSW1 Frequency 1', PDF p.7: 180 / 200 / 220 kHz at RT = 25 kohm. The sheet prints a second row, fSW2 430 / 480 / 530 kHz at RT = 10 kohm; the row with the smaller relative tolerance is stored.",
+                        "fields": [
+                            "electrical.oscillator.frequencyAccuracy"
+                        ]
+                    },
+                    {
+                        "source": "manufacturerDatasheet",
+                        "sourceName": "Texas Instruments datasheet SNVS698F",
+                        "sourceUrl": "https://www.ti.com/lit/ds/symlink/lm5117.pdf",
+                        "retrievedDate": "2026-12-12",
+                        "verification": "valuesReadFromSource",
+                        "verificationDate": "2026-12-12",
+                        "verificationMethod": "TDHL HO fall to LO rise delay 71 ns, TDLH LO fall to HO rise delay 72 ns (typ), PDF p.8.",
+                        "fields": [
+                            "electrical.gateDrive.deadTimes"
+                        ]
+                    },
+                    {
+                        "source": "manufacturerDatasheet",
+                        "sourceName": "Texas Instruments datasheet SNVS698F",
+                        "sourceUrl": "https://www.ti.com/lit/ds/symlink/lm5117.pdf",
+                        "retrievedDate": "2026-12-13",
+                        "verification": "valuesReadFromSource",
+                        "verificationDate": "2026-12-13",
+                        "verificationMethod": "p.8: current sense amplifier gain 10 V/V; p.15: the sense resistor voltage is \"sampled and held just prior to the onset of the next conduction interval\"; p.16 Figure 21: the RAMP pin voltage is added to it.",
+                        "fields": [
+                            "controlLaw"
+                        ]
+                    },
+                    {
+                        "source": "manufacturerDatasheet",
+                        "sourceName": "Texas Instruments datasheet SNVS698F",
+                        "sourceUrl": "https://www.ti.com/lit/ds/symlink/lm5117.pdf",
+                        "retrievedDate": "2026-12-13",
+                        "verification": "valuesReadFromSource",
+                        "verificationDate": "2026-12-13",
+                        "verificationMethod": "p.4: an external resistor and capacitor set the PWM ramp slope; p.16 Figure 20: RAMPPK = VIN x tON / (RRAMP x CRAMP), \"Additional Slope\"; the part adds no ramp of its own.",
+                        "fields": [
+                            "electrical.slopeCompensation"
+                        ]
+                    }
+                ]
+            },
+            "description": "5.5-65V Wide Vin, Current Mode Synchronous Buck Controller with Analog Current Monitor"
+        }
+    },
+    "outputs": []
+}
