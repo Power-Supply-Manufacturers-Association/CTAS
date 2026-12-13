@@ -3691,7 +3691,8 @@ static json lower_scheme(const json& peas, const std::string& name, const CtasCo
         if (category && *category == "gateDriver")     return lower_gate_driver(ctrl, name);
         fail(CtasConversionReason::MissingBehavioralModel, {ctrl.contains("manufacturerInfo") ? kDs + "controlLaw" : "controller.behavioral"},
              "controller '" + name + "'" + (category ? " (category " + *category + ")" : "") +
-                 " states no control law and no datasheet realization exists for its "
+                 " states no control law (datasheetInfo.controlLaw of a part, 'behavioral' of an ideal "
+                 "model) and no datasheet realization exists for its "
                  "category (only shuntRegulator and gateDriver are lowered from the record)");
     }
     // With gateDrive.outputLevels the scheme runs on internal 0 / 1 logic (the gate outputs are rebuilt on the part's
