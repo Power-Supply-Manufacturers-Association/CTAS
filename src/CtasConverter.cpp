@@ -516,37 +516,98 @@ const std::string kSlopeRamp = kDs + "electrical.slopeCompensation.ramp";
 const json* datasheet_of(const json& ctrl);
 double law_positive(const json& o, const char* k, const std::string& path);
 
-// The printed ramp of a current-mode part (electrical.slopeCompensation.ramp), or nullptr when none is recorded. A ramp
-// whose size the sheet does not print is refused, never taken as zero.
-const json* part_slope_ramp(const json& ctrl, const Law& b) {
+// The printed ramp of a peakCurrentMode part (electrical.slopeCompensation.ramp). A part whose record states no ramp, or
+// one the sheet does not size, is refused: its ramp is unknown, which is not a ramp of zero.
+SlopeRamp part_slope_ramp(const json& ctrl, const Law& b) {
     if (b.contains("slopeCompensation"))
         fail(CtasConversionReason::DesignValueOnPart, {b.field("slopeCompensation")},
              "a catalogue part states its ramp in electrical.slopeCompensation.ramp, not the design value slopeCompensation");
     const json* ds = datasheet_of(ctrl);
-    if (!ds || !ds->contains("electrical") || !ds->at("electrical").contains("slopeCompensation")) return nullptr;
+    if (!ds || !ds->contains("electrical") || !ds->at("electrical").contains("slopeCompensation"))
+        fail(CtasConversionReason::MissingDatasheetField, {kDs + "electrical.slopeCompensation"},
+             "the record does not say whether this peak-current-mode part adds a slope ramp");
     const json& sc = ds->at("electrical").at("slopeCompensation");
-    if (!sc.contains("ramp")) return nullptr;
+    if (!sc.contains("ramp"))
+        fail(CtasConversionReason::MissingDatasheetField, {kSlopeRamp},
+             "the record states the part's slope compensation and not the ramp's size");
     const json& r = sc.at("ramp");
     if (!r.contains("kind"))
         fail(CtasConversionReason::MissingBehavioralField, {kSlopeRamp + ".kind"}, "electrical.slopeCompensation.ramp states no kind");
-    if (r.at("kind") == "notPrinted")
+    const std::string kind = r.at("kind").get<std::string>();
+    auto pin = [&](const char* k) -> std::string {
+        if (!r.contains(k) || !r.at(k).is_string() || r.at(k).get<std::string>().empty())
+            fail(CtasConversionReason::MissingBehavioralField, {kSlopeRamp + "." + k}, "a '" + kind + "' ramp states no " + k);
+        return r.at(k).get<std::string>();
+    };
+    SlopeRamp out;
+    if (kind == "none") {
+        out.kind = SlopeRamp::Kind::None;
+    } else if (kind == "perCycle") {
+        out.kind = SlopeRamp::Kind::PerCycle;
+        out.amplitude = law_positive(r, "amplitude", kSlopeRamp);
+        if (r.contains("pinCurrentAmplitude")) out.pinCurrentAmplitude = law_positive(r, "pinCurrentAmplitude", kSlopeRamp);
+    } else if (kind == "perCycleFromPin") {
+        out.kind = SlopeRamp::Kind::PerCycleFromPin;
+        out.pin = pin("pin");
+        out.gain = law_positive(r, "gain", kSlopeRamp);
+    } else if (kind == "slope") {
+        out.kind = SlopeRamp::Kind::Slope;
+        out.rate = law_positive(r, "rate", kSlopeRamp);
+    } else if (kind == "programmedByResistor") {
+        out.kind = SlopeRamp::Kind::ProgrammedByResistor;
+        out.pin = pin("programmingPin");
+        out.k = law_positive(r, "k", kSlopeRamp);
+    } else if (kind == "notPrinted") {
         fail(CtasConversionReason::MissingDatasheetField, {kSlopeRamp},
              "the part has a slope ramp whose size the datasheet does not print");
-    return &r;
+    } else {
+        fail(CtasConversionReason::Unsupported, {kSlopeRamp + ".kind"},
+             "a slopeCompensation ramp of kind '" + kind + "' is not lowered for peakCurrentMode");
+    }
+    return out;
 }
 
-// V/s added to the sensed signal of lower_peak_current_mode, nullopt for no ramp: the ideal block's slopeCompensation, or
-// a part's ramp of kind slope (none = no ramp; no ramp recorded = no ramp). Any other kind is refused, not ignored.
-std::optional<double> external_sense_slope(const json& ctrl, const Law& b) {
-    if (!b.part) return opt_num(b, "slopeCompensation");
-    const json* r = part_slope_ramp(ctrl, b);
-    if (!r) return std::nullopt;
-    const std::string kind = r->at("kind").get<std::string>();
-    if (kind == "none") return std::nullopt;
-    if (kind != "slope")
-        fail(CtasConversionReason::Unsupported, {kSlopeRamp + ".kind"},
-             "a slopeCompensation ramp of kind '" + kind + "' is not lowered for an external current-sense shunt");
-    return law_positive(*r, "rate", kSlopeRamp);
+// The ramp as the leaf realises it: a sawtooth (component Slope, in phase with the clock: 0 at the clock edge, `sawtooth`
+// volts at the end of the period) and the term the Sense block adds after the sense gain, i.e. at the PWM comparator.
+struct SlopeSawtooth {
+    double sawtooth = 0.0;             // V; with fromPin V per V of the pin
+    bool fromPin = false;              // the term is scaled by V(rampInP, rampInM): the leaf has those ports
+    std::optional<double> pinCurrent;  // A at the end of the period, out of the current-sense pin
+    std::string term() const { return fromPin ? "+v(inP,inM)*v(rampP,rampM)" : "+v(rampP,rampM)"; }
+};
+
+// nullopt: no ramp (the ideal block states none, or the part's ramp is of kind none).
+std::optional<SlopeSawtooth> slope_sawtooth(const json& ctrl, const Law& b, double fsw, const CtasContext& ctx) {
+    SlopeSawtooth out;
+    if (!b.part) {
+        const std::optional<double> rate = opt_num(b, "slopeCompensation");
+        if (!rate) return std::nullopt;
+        out.sawtooth = *rate / fsw;
+        return out;
+    }
+    const SlopeRamp r = part_slope_ramp(ctrl, b);
+    switch (r.kind) {
+        case SlopeRamp::Kind::None: return std::nullopt;
+        case SlopeRamp::Kind::PerCycle:
+            out.sawtooth = r.amplitude;
+            out.pinCurrent = r.pinCurrentAmplitude;
+            return out;
+        case SlopeRamp::Kind::PerCycleFromPin:
+            out.sawtooth = r.gain;
+            out.fromPin = true;
+            return out;
+        case SlopeRamp::Kind::Slope: out.sawtooth = r.rate / fsw; return out;
+        case SlopeRamp::Kind::ProgrammedByResistor:
+            if (!ctx.slopeResistance)
+                fail(CtasConversionReason::MissingCircuitValue, {"context.slopeResistance"},
+                     "the slope ramp is set by the circuit's resistor on pin " + r.pin + ", which was not supplied");
+            if (!(*ctx.slopeResistance > 0.0))
+                fail(CtasConversionReason::InvalidCircuitValue, {"context.slopeResistance"},
+                     "the slope resistor on pin " + r.pin + " must be > 0 ohm, is " + num(*ctx.slopeResistance));
+            out.sawtooth = r.k / *ctx.slopeResistance / fsw;
+            return out;
+    }
+    throw std::logic_error("ctas_to_cias: unhandled SlopeRamp kind");
 }
 
 // ── peakCurrentMode (RFC 0001 §6.2) ───────────────────────────────────────────────────────────
@@ -572,18 +633,20 @@ std::optional<double> external_sense_slope(const json& ctrl, const Law& b) {
 // gate) the reset trips at the very 0.5 crossing that would commit the latch, and with the sense loop
 // closed at zero delay (LM3478 low side, ABT #2730) the latch slid along 0.5 without time progress,
 // as the clock-LEVEL set used before did for the whole clock pulse. A `controlled` block forms the comparator
-// signal Ri*v(isenseP,isenseM) (+ the slope-compensation sawtooth when slopeCompensation [V/s] is
-// present, emitted as a same-frequency sawtooth of amplitude slopeCompensation*T volts); the
+// signal Ri*v(isenseP,isenseM) (+ the slope-compensation sawtooth of slope_sawtooth, at the clock frequency); the
 // reset comparator (internal 0/1 logic) trips when that signal reaches the differential error
 // (errP/errM) — the peak-current comparison. The sensed current enters as a voltage on
 // isenseP/isenseM carrying 1 V/A (the TAS stage wires a current sense there); currentSenseGain
 // Ri [V/A] is applied inside (part form: isense is the CS pin voltage and `ri` is internalGain, see
 // CtasConverter.hpp). maximumDutyCycle present -> a second comparator on a sawtooth at
 // the clock frequency (high past dmax of each period) is OR'd (max()) into the latch reset.
-json lower_peak_current_mode(const json& ctrl, const Law& b, const std::string& name, double fsw, double ri, double w) {
+// A part's ramp current out of the current-sense pin (PinRamp) is the same sawtooth as a current from isenseM into
+// isenseP: what it adds is set by the resistance and capacitance the board has there.
+json lower_peak_current_mode(const json& ctrl, const Law& b, const std::string& name, double fsw, double ri,
+                             const CtasContext& ctx, double w) {
     const double vH  = drive_high(b);
     const double vL  = drive_low(b);
-    const std::optional<double> slope = external_sense_slope(ctrl, b);
+    const std::optional<SlopeSawtooth> slope = slope_sawtooth(ctrl, b, fsw, ctx);
     const std::optional<double> dmax  = opt_num(b, "maximumDutyCycle");
     if (dmax && (*dmax <= 0.0 || *dmax >= 1.0))
         throw std::runtime_error("ctas_to_cias: maximumDutyCycle must lie in (0, 1)");
@@ -594,7 +657,7 @@ json lower_peak_current_mode(const json& ctrl, const Law& b, const std::string& 
     leaf["ports"] = json::array({port("errP"), port("errM"),
                                  port("isenseP"), port("isenseM"), port("gate")});
     std::string senseExpr = "(" + num(ri) + ")*v(isP,isM)";
-    if (slope) senseExpr += "+v(rampP,rampM)";
+    if (slope) senseExpr += slope->term();
     json comps = json::array({
         comp("Clk",   oscillator_atom("square", fsw, clkAmp, clkOff, 0.05)),
         comp("Sense", controlled_v_atom(senseExpr)),
@@ -612,8 +675,6 @@ json lower_peak_current_mode(const json& ctrl, const Law& b, const std::string& 
         cn("set",     {C("SetE","out"),     C("Latch","setPlus")}),
         cn("pwm",     {C("Latch","outPlus"), C("Out","setPlus"), C("Out","resetMinus"), C("Consume","m")}),
         cn("consume", {C("Consume","out"),  C("Arm","resetPlus")}),
-        cn("isenseP", {P("isenseP"), C("Sense","isP")}),
-        cn("isenseM", {P("isenseM"), C("Sense","isM")}),
         // The sense block rides on errM so the reset comparator sees sense - (errP-errM).
         cn("errM",    {P("errM"), C("Sense","ref")}),
         cn("errP",    {P("errP"), C("CmpR","inMinus")}),
@@ -626,15 +687,33 @@ json lower_peak_current_mode(const json& ctrl, const Law& b, const std::string& 
                             C("Out","setMinus"), C("Out","resetPlus"), C("Out","outMinus"),
                             C("Arm","setPlus"), C("Arm","resetMinus"), C("Arm","outMinus"),
                             C("Consume","ref"), C("SetE","ref")});
+    json isenseP = json::array({P("isenseP"), C("Sense","isP")});
+    json isenseM = json::array({P("isenseM"), C("Sense","isM")});
     if (slope) {
-        // slopeCompensation [V/s] over one period T = slope/fsw volts of sawtooth amplitude.
         // The sawtooth return and the sense block's rampM pin sit on ground (the sawtooth needs
         // a DC reference — a floating source pair sensed only by a B-source is singular).
-        comps.push_back(comp("Slope", oscillator_atom("sawtooth", fsw, *slope / fsw, 0.0)));
-        conns.push_back(cn("slopeP", {C("Slope","outPlus"), C("Sense","rampP")}));
+        comps.push_back(comp("Slope", oscillator_atom("sawtooth", fsw, slope->sawtooth, 0.0)));
+        json slopeP = json::array({C("Slope","outPlus"), C("Sense","rampP")});
         gnd.push_back(C("Slope","outMinus"));
         gnd.push_back(C("Sense","rampM"));
+        if (slope->pinCurrent) {
+            comps.push_back(comp("PinRamp", controlled_i_atom("ref", "cs", "(" + num(*slope->pinCurrent / slope->sawtooth) +
+                                                                                ")*v(s,g)")));
+            slopeP.push_back(C("PinRamp","s"));
+            gnd.push_back(C("PinRamp","g"));
+            isenseP.push_back(C("PinRamp","cs"));
+            isenseM.push_back(C("PinRamp","ref"));
+        }
+        conns.push_back(cn("slopeP", slopeP));
+        if (slope->fromPin) {
+            leaf["ports"].push_back(port("rampInP"));
+            leaf["ports"].push_back(port("rampInM"));
+            conns.push_back(cn("rampInP", {P("rampInP"), C("Sense","inP")}));
+            conns.push_back(cn("rampInM", {P("rampInM"), C("Sense","inM")}));
+        }
     }
+    conns.push_back(cn("isenseP", isenseP));
+    conns.push_back(cn("isenseM", isenseM));
     if (dmax) {
         comps.push_back(comp("RampD", oscillator_atom("sawtooth", fsw, 1.0, 0.0)));
         comps.push_back(comp("CmpD",  comparator_atom(1.0, 0.0, *dmax)));
@@ -1319,6 +1398,13 @@ bool is_unclocked_part_scheme(const Law& b) {
 bool uses_part_form(const json& peas) {
     const std::optional<Law> b = law_of(controller_of(peas));
     return b && (b->contains("currentSense") || is_four_switch(*b) || b->contains("ramp"));
+}
+
+std::optional<SlopeRamp> slope_ramp(const json& peas) {
+    const json& ctrl = controller_of(peas);
+    const std::optional<Law> b = law_of(ctrl);
+    if (!b || !b->part || req_str(*b, "controlScheme") != "peakCurrentMode") return std::nullopt;
+    return part_slope_ramp(ctrl, *b);
 }
 
 std::optional<RampSetting> ramp_setting(const json& peas) {
@@ -3475,24 +3561,17 @@ json lower_constant_off_time(const json& ctrl, const Law& b, const std::string& 
 // peakCurrentMode with the internal sense {switch: main, transresistance} (ABT #3541): as lower_peak_current_mode
 // (clock sets, sense + ramp vs the error voltage resets, Arm / Consume one set per clock period) with
 //   sense = transresistance x I(main) = (transresistance / R_on) V(d, s) q, riding on errM;
-//   the slope ramp from electrical.slopeCompensation.ramp: perCycle amplitude, slope rate / f_SW, none no ramp, notPrinted refused;
+//   the slope ramp as there (slope_sawtooth);
 //   the peak current limit a further reset input, a valley limit holding the set off;
 //   q drives the integrated switches (no gate port).
 json lower_pcm_internal(const json& ctrl, const Law& b, const std::string& name, const CtasContext& ctx,
                         const std::vector<IntegratedSwitchModel>& sws, double fsw, double w) {
     const json& el = *electrical_of(ctrl);
     const double rt = internal_transresistance(b);
-    const json* sr = part_slope_ramp(ctrl, b);
-    if (!sr)
-        fail(CtasConversionReason::MissingBehavioralField, {kSlopeRamp},
-             "the internal current sense needs electrical.slopeCompensation.ramp");
-    const std::string kind = sr->at("kind").get<std::string>();
-    std::optional<double> rampAmp;
-    if (kind == "perCycle") rampAmp = law_positive(*sr, "amplitude", kSlopeRamp);
-    else if (kind == "slope") rampAmp = law_positive(*sr, "rate", kSlopeRamp) / fsw;
-    else if (kind != "none")
-        fail(CtasConversionReason::Unsupported, {kSlopeRamp + ".kind"},
-             "a slopeCompensation ramp of kind '" + kind + "' is not lowered for an internal current sense");
+    const std::optional<SlopeSawtooth> slope = slope_sawtooth(ctrl, b, fsw, ctx);
+    if (slope && slope->pinCurrent)
+        fail(CtasConversionReason::InvalidDatasheetValue, {kSlopeRamp + ".pinCurrentAmplitude"},
+             "the part senses its own switch and has no current-sense pin for a ramp current");
     const std::optional<double> dmax = opt_num(b, "maximumDutyCycle");
     if (dmax && (*dmax <= 0.0 || *dmax >= 1.0))
         fail(CtasConversionReason::InvalidBehavioralValue, {b.field("maximumDutyCycle")},
@@ -3504,16 +3583,20 @@ json lower_pcm_internal(const json& ctrl, const Law& b, const std::string& name,
     L.add("Clk", oscillator_atom("square", fsw, 1.0, 0.0, 0.05));
     L.link("clk", "Clk", "outPlus"); L.link("0", "Clk", "outMinus");
     std::string senseExpr = "(" + num(rt / main->onResistance) + ")*v(d,s)*v(g,gr)";
-    if (rampAmp) senseExpr += "+v(rampP,rampM)";
+    if (slope) senseExpr += slope->term();
     L.add("Sense", controlled_v_atom(senseExpr));
     L.port("errM"); L.link("errM", "Sense", "ref");
     L.port(main->drainPort); L.link(main->drainPort, "Sense", "d");
     L.port(main->sourcePort); L.link(main->sourcePort, "Sense", "s");
     L.link("q", "Sense", "g"); L.link("0", "Sense", "gr"); L.link("sense", "Sense", "out");
-    if (rampAmp) {
-        L.add("Slope", oscillator_atom("sawtooth", fsw, *rampAmp, 0.0));
+    if (slope) {
+        L.add("Slope", oscillator_atom("sawtooth", fsw, slope->sawtooth, 0.0));
         L.link("slopeP", "Slope", "outPlus"); L.link("slopeP", "Sense", "rampP");
         L.link("0", "Slope", "outMinus"); L.link("0", "Sense", "rampM");
+        if (slope->fromPin) {
+            L.port("rampInP"); L.link("rampInP", "Sense", "inP");
+            L.port("rampInM"); L.link("rampInM", "Sense", "inM");
+        }
     }
     L.add("CmpR", smooth_comparator_atom(w));
     L.link("sense", "CmpR", "inPlus"); L.port("errP"); L.link("errP", "CmpR", "inMinus");
@@ -3547,6 +3630,7 @@ json lower_pcm_internal(const json& ctrl, const Law& b, const std::string& name,
     L.link("consume", "Consume", "out"); L.link("0", "Consume", "ref");
     add_q_latch(L);
     std::vector<std::string> ports{"errP", "errM"};
+    if (slope && slope->fromPin) { ports.push_back("rampInP"); ports.push_back("rampInM"); }
     for (const auto& p : st.ports) ports.push_back(p);
     return L.leaf(name, ports);
 }
@@ -3704,7 +3788,7 @@ static json lower_scheme(const json& peas, const std::string& name, const CtasCo
     // controlScheme is the schema's oneOf discriminator; each scheme's lowering pulls exactly the
     // fields its branch carries. No magic defaults anywhere: a field the lowering needs (the
     // drive rails included — the schema documents no default for them) must be present or we
-    // throw; optionals whose ABSENCE has a documented meaning (no clamp, no slope compensation,
+    // throw; optionals whose ABSENCE has a documented meaning (no clamp, no slope compensation on an ideal block,
     // no blanking, zero dead time) simply omit the corresponding sub-network.
     const std::string scheme = req_str(b, "controlScheme");
     // Converter ICs (ABT #3541): integrated switches, the internal sense, the constant-on-time part form and the
@@ -3733,7 +3817,7 @@ static json lower_scheme(const json& peas, const std::string& name, const CtasCo
         return lower_voltage_mode_pwm(b, name, fsw, *ramp_setting(peas));
     }
     if (scheme == "peakCurrentMode")        return lower_peak_current_mode(ctrl, b, name, clock(), sense(),
-                                                                       solver_voltage_tolerance(context));
+                                                                       context, solver_voltage_tolerance(context));
     if (scheme == "constantOnTime")         return lower_constant_on_time(b, name);
     if (scheme == "frequencyControl")       return lower_frequency_control(b, name);
     if (scheme == "pfcAverageCurrentMode")  return lower_pfc_average_current_mode(b, name, clock(), sense());

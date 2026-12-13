@@ -121,7 +121,7 @@ programmingPin}` (rate = k / R; LM5122 `SLOPE` 6e9 V·Ω/s, p17 Eq 5), `{kind: a
 buckOffsetCurrent, boostOffsetCurrent}` (four-switch parts only), `{kind: none}` (the part adds none; the design may add one
 with its own parts), or `{kind: notPrinted}` (a ramp exists, its size
 is not printed: the simulator refuses, never uses zero). A `source` without a `ramp` says that the ramp's size has not been
-recorded. A `ramp` is refused beside a `controlLaw` that is not `peakCurrentMode` or `fourSwitchBuckBoost`.
+recorded: the simulator refuses that too, and a `peakCurrentMode` part that states no `slopeCompensation` at all. A `ramp` is refused beside a `controlLaw` that is not `peakCurrentMode` or `fourSwitchBuckBoost`.
 
 **Leading-edge blanking.** `electrical.leadingEdgeBlanking` (s) is a plain number, or a `dimensionWithTolerance` with every bound
 > 0 when the sheet prints minimum / typical / maximum (UCC28710 180 / 235 / 280 ns). A `primarySideRegulated` part must state it.

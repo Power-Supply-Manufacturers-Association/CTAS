@@ -1554,3 +1554,131 @@ TEST_CASE("integrated-switch part (LM5017): the law in controlLaw times the main
     control_law(x)["onTimeLaw"]["k"] = 2e-10;
     CHECK(changed(leaf, CTAS::ctas_to_cias(x, ds_fid(), "U1", ctx)) == std::set<std::string>{"Ton"});
 }
+
+// ── the slope ramp at the PWM comparator, per printed kind (2026-12-13) ──────────────────────────────────────────
+
+namespace {
+// lm3478_part_form at 300 kHz, internalGain 3 (TEST INPUT: the ramp must act after the gain), with this slopeCompensation.
+json with_slope(const json& slopeCompensation) {
+    json d = lm3478_part_form();
+    control_law(d)["currentSense"]["internalGain"] = 3.0;
+    electrical(d).erase("slopeCompensation");
+    if (!slopeCompensation.is_null()) electrical(d)["slopeCompensation"] = slopeCompensation;
+    return d;
+}
+// LM5017's switches under a peak-current law that senses its own main switch at 1 ohm, 100 kHz fixed (TEST INPUTS).
+json internal_sense(const json& ramp) {
+    json d = lm5017();
+    control_law(d) = {{"controlScheme", "peakCurrentMode"}, {"currentSense", {{"switch", "main"}, {"transresistance", 1.0}}}};
+    electrical(d)["oscillator"] = {{"programming", "fixed"}, {"fixedFrequency", {{"nominal", 100e3}}}};
+    if (!ramp.is_null()) electrical(d)["slopeCompensation"] = {{"ramp", ramp}};
+    return d;
+}
+double sawtooth_amplitude(const json& leaf, const std::string& name) {
+    const json& o = component(leaf, name).at("data").at("timeBase").at("oscillator").at("behavioral");
+    CHECK(o.at("shape") == "sawtooth");
+    CHECK(o.at("offset") == 0.0);
+    return o.at("amplitude").get<double>();
+}
+const json kPerCycle = {{"kind", "perCycle"}, {"amplitude", 0.092}};
+const json kFromPin = {{"kind", "perCycleFromPin"}, {"pin", "VIN"}, {"gain", 0.05}};
+const json kRate = {{"kind", "slope"}, {"rate", 1e5}};
+const json kProgrammed = {{"kind", "programmedByResistor"}, {"k", 6e9}, {"programmingPin", "SLOPE"}};
+}  // namespace
+
+TEST_CASE("slope ramp: each printed kind reaches its hand-calculated voltage at the comparator, after the sense gain",
+          "[ctas][slope]") {
+    auto ctx = circuit(40e3, 0.05);      // 300 kHz
+    ctx.slopeResistance = 57.6e3;        // PMP9403's R17
+    struct Case { json ramp; double volts; };
+    for (const Case& c : {Case{kPerCycle, 0.092},                        // LM3478: 92 mV per period, as printed
+                          Case{kRate, 1.0 / 3.0},                        // 1e5 V/s x 3.333 us
+                          Case{kProgrammed, 6e9 / 57.6e3 / 300e3}}) {    // 104.2 kV/s x 3.333 us = 0.347 V
+        INFO(c.ramp.dump());
+        const json leaf = CTAS::ctas_to_cias(with_slope({{"ramp", c.ramp}}), ds_fid(), "U1", ctx);
+        CHECK_THAT(sawtooth_amplitude(leaf, "Slope"), WithinRel(c.volts, 1e-12));
+        CHECK_THAT(emit(leaf), ContainsSubstring("BSense sense errM V=(3)*V(isenseP,isenseM)+V(slopeP,0)\n"));
+        CHECK(ports(leaf) == std::set<std::string>{"errP", "errM", "isenseP", "isenseM", "gate"});
+    }
+    // TPS4021x: V(pin) / 20 per period. The pin is a port, so the ramp follows the supply.
+    const json d = with_slope({{"ramp", kFromPin}});
+    const json leaf = CTAS::ctas_to_cias(d, ds_fid(), "U1", ctx);
+    CHECK_THAT(sawtooth_amplitude(leaf, "Slope"), WithinRel(0.05, 1e-12));
+    CHECK_THAT(emit(leaf), ContainsSubstring("BSense sense errM V=(3)*V(isenseP,isenseM)+V(rampInP,rampInM)*V(slopeP,0)\n"));
+    CHECK(ports(leaf) == std::set<std::string>{"errP", "errM", "isenseP", "isenseM", "gate", "rampInP", "rampInM"});
+    REQUIRE(CTAS::slope_ramp(d).has_value());
+    CHECK(CTAS::slope_ramp(d)->kind == CTAS::SlopeRamp::Kind::PerCycleFromPin);
+    CHECK(CTAS::slope_ramp(d)->pin == "VIN");
+    // none: the plain sense, no sawtooth.
+    const std::string none = emit(CTAS::ctas_to_cias(with_slope({{"ramp", {{"kind", "none"}}}}), ds_fid(), "U1", ctx));
+    CHECK_THAT(none, !ContainsSubstring("slopeP"));
+}
+
+TEST_CASE("slope ramp: pinCurrentAmplitude is a current from the controller's ground into the sense pin, on the clock",
+          "[ctas][slope]") {
+    json ramp = kPerCycle;
+    ramp["pinCurrentAmplitude"] = 40e-6;
+    auto ctx = circuit(40e3, 0.05);
+    const json leaf = CTAS::ctas_to_cias(with_slope({{"ramp", ramp}}), ds_fid(), "U1", ctx);
+    CHECK_THAT(sawtooth_amplitude(leaf, "Slope"), WithinRel(0.092, 1e-12));   // the printed ramp is not changed by it
+    // 40 uA when the 92 mV sawtooth is at its end: 40e-6 / 0.092 = 4.347826087e-04 A/V.
+    CHECK_THAT(emit(leaf), ContainsSubstring("GPinRamp isenseM isenseP slopeP 0 0.0004347826087\n"));
+    // It starts with the clock of a delayed leaf too: 90 degrees of 3.333 us.
+    ctx.clockPhaseDelay = 90.0;
+    CHECK_THAT(emit(CTAS::ctas_to_cias(with_slope({{"ramp", ramp}}), ds_fid(), "U1", ctx)),
+               ContainsSubstring("VSlope slopeP 0 PULSE(0 0.092 8.333333333e-07 "));
+}
+
+TEST_CASE("slope ramp: a part that senses its own switch takes the same kinds, and has no pin for a ramp current",
+          "[ctas][slope][integrated]") {
+    auto ctx = lm5017_circuit();
+    ctx.slopeResistance = 20e3;
+    struct Case { json ramp; double volts; };
+    for (const Case& c : {Case{kPerCycle, 0.092}, Case{kRate, 1.0}, Case{kProgrammed, 3.0}, Case{kFromPin, 0.05}}) {
+        INFO(c.ramp.dump());
+        const json leaf = CTAS::ctas_to_cias(internal_sense(c.ramp), ds_fid(), "U1", ctx);
+        CHECK_THAT(sawtooth_amplitude(leaf, "Slope"), WithinRel(c.volts, 1e-12));
+        const bool fromPin = c.ramp == kFromPin;
+        CHECK_THAT(emit(leaf), ContainsSubstring(fromPin ? "+V(rampInP,rampInM)*V(slopeP,0)\n" : "+V(slopeP,0)\n"));
+        CHECK(ports(leaf).count("rampInP") == (fromPin ? 1 : 0));
+        CHECK(ports(leaf).count("rampInM") == (fromPin ? 1 : 0));
+    }
+    json ramp = kPerCycle;
+    ramp["pinCurrentAmplitude"] = 40e-6;
+    auto e = typed_error([&] { CTAS::ctas_to_cias(internal_sense(ramp), ds_fid(), "U1", ctx); });
+    CHECK(e.reason() == CtasConversionReason::InvalidDatasheetValue);
+    CHECK(e.missing() == Paths{kElPath + "slopeCompensation.ramp.pinCurrentAmplitude"});
+    e = typed_error([&] { CTAS::ctas_to_cias(internal_sense(nullptr), ds_fid(), "U1", ctx); });
+    CHECK(e.reason() == CtasConversionReason::MissingDatasheetField);
+    CHECK(e.missing() == Paths{kElPath + "slopeCompensation"});
+}
+
+TEST_CASE("slope ramp: an unknown ramp is refused and named, never run as none", "[ctas][slope]") {
+    const std::string sc = kElPath + "slopeCompensation", ramp = sc + ".ramp";
+    const auto ctx = circuit(40e3, 0.05);
+    struct Case { json slopeCompensation; CtasConversionReason reason; std::string path; };
+    json noGain = kFromPin, noPin = kFromPin;
+    noGain.erase("gain");
+    noPin.erase("pin");
+    for (const Case& c : {Case{nullptr, CtasConversionReason::MissingDatasheetField, sc},
+                          Case{{{"source", "internal"}}, CtasConversionReason::MissingDatasheetField, ramp},
+                          Case{{{"source", "external"}}, CtasConversionReason::MissingDatasheetField, ramp},
+                          Case{{{"ramp", {{"kind", "notPrinted"}}}}, CtasConversionReason::MissingDatasheetField, ramp},
+                          Case{{{"ramp", noGain}}, CtasConversionReason::MissingBehavioralField, ramp + ".gain"},
+                          Case{{{"ramp", noPin}}, CtasConversionReason::MissingBehavioralField, ramp + ".pin"},
+                          Case{{{"ramp", kProgrammed}}, CtasConversionReason::MissingCircuitValue, "context.slopeResistance"}}) {
+        INFO(c.slopeCompensation.dump());
+        const auto e = typed_error([&] { CTAS::ctas_to_cias(with_slope(c.slopeCompensation), ds_fid(), "U1", ctx); });
+        CHECK(e.reason() == c.reason);
+        CHECK(e.missing() == Paths{c.path});
+    }
+    // The refusal of a resistor-programmed ramp names the pin the resistor sits on; a 0 ohm resistor is not realized.
+    const json d = with_slope({{"ramp", kProgrammed}});
+    CHECK_THAT(typed_error([&] { CTAS::ctas_to_cias(d, ds_fid(), "U1", ctx); }).what(), ContainsSubstring("SLOPE"));
+    auto zero = ctx;
+    zero.slopeResistance = 0.0;
+    CHECK(typed_error([&] { CTAS::ctas_to_cias(d, ds_fid(), "U1", zero); }).reason() ==
+          CtasConversionReason::InvalidCircuitValue);
+    // An ideal block is no part: no ramp stated is no ramp.
+    CHECK_FALSE(CTAS::slope_ramp(example("ideal-voltage-mode-pwm-behavioral.json")).has_value());
+}

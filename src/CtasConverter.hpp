@@ -43,7 +43,8 @@
 //                            clock rising edge through a set-dominant arm latch re-armed while the
 //                            clock is low and consumed by turn-on or reset); comparator of
 //                            Ri*isense (+ slope-comp sawtooth) vs error resets it; ports
-//                            errP/errM/isenseP/isenseM/gate (isense carries 1 V/A).
+//                            errP/errM/isenseP/isenseM/gate (isense carries 1 V/A); a part whose ramp a
+//                            pin's voltage sets adds rampInP/rampInM (that pin, controller ground).
 //                            maximumDutyCycle -> second comparator OR'd into reset.
 //   - constantOnTime       : feedback comparator -> TDAS monostable (onTime, non-retriggerable);
 //                            ports errP/errM/gate. minimumOffTime -> blanking one-shot gating
@@ -202,6 +203,8 @@ struct CtasContext {
     // step it replaced left ngspice no step size to land on (ABT #2730). Required by those lowerings:
     // MissingSimulationSetting when absent, InvalidSimulationSetting when <= 0.
     std::optional<double> solverVoltageTolerance;
+    // ohm: the resistor the circuit puts on the programmingPin of a programmedByResistor slope ramp (slope_ramp().pin).
+    std::optional<double> slopeResistance;
     // Four-switch buck-boost (controlScheme fourSwitchBuckBoost, ABT #3543), all found in the circuit:
     std::optional<double> slopeCapacitance;     // C_SLOPE on electrical.slopeCompensation.ramp.pin, farad
     std::optional<double> modeStrapResistance;  // R_MODE from electrical.modePin.pin to the analog ground, ohm
@@ -393,6 +396,18 @@ struct RampSetting {
     std::string inputPin;            // InputFeedForward: datasheet pin name
 };
 
+// The slope ramp a peakCurrentMode catalogue part adds (electrical.slopeCompensation.ramp, as printed). Every ramp starts
+// at the clock edge and acts at the PWM comparator, after the sense gain.
+struct SlopeRamp {
+    enum class Kind { None, PerCycle, PerCycleFromPin, Slope, ProgrammedByResistor } kind = Kind::None;
+    double amplitude = 0.0;                      // PerCycle: V reached per clock period
+    std::optional<double> pinCurrentAmplitude;   // PerCycle: A reached per clock period, out of the current-sense pin
+    double gain = 0.0;                           // PerCycleFromPin: V per clock period per V on `pin`
+    double rate = 0.0;                           // Slope: V/s
+    double k = 0.0;                              // ProgrammedByResistor: V ohm / s, the rate is k / context.slopeResistance
+    std::string pin;                             // PerCycleFromPin / ProgrammedByResistor: datasheet pin name
+};
+
 // peas: a PEAS/CTAS controller document. Returns a CIAS leaf brick as JSON.
 nlohmann::json ctas_to_cias(const nlohmann::json& peas,
                             const PEAS::Fidelity& fidelity,
@@ -442,8 +457,12 @@ std::optional<ClockFrequency> oscillator_clock(const nlohmann::json& peas, const
 //     sees internalGain * V(isenseP, isenseM), i.e. R_i * I with R_i = internalGain * R_shunt.
 //   * The lowering needs context.currentSenseResistance (the caller found the shunt); without it,
 //     MissingCircuitValue. R_i is what current_sense_gain returns.
-//   * The slope ramp of an external-shunt peakCurrentMode part is electrical.slopeCompensation.ramp: kind slope adds its
-//     rate, none (or no recorded ramp) adds nothing, notPrinted is MissingDatasheetField, any other kind Unsupported.
+//   * The slope ramp of a peakCurrentMode part (external shunt or internal sense) is electrical.slopeCompensation.ramp,
+//     see SlopeRamp. perCycle: its amplitude, and pinCurrentAmplitude as a ramp current out of the CS pin (isenseM ->
+//     isenseP), which the board's resistors turn into volts. perCycleFromPin: + ports rampInP / rampInM (slope_ramp().pin,
+//     controller ground). slope: the rate. programmedByResistor: k / context.slopeResistance (MissingCircuitValue without
+//     it). none: no ramp. A record that states no slopeCompensation, states it without a ramp, or says notPrinted is
+//     MissingDatasheetField: an unknown ramp is never run as no ramp.
 // Behavioural form (no currentSense): isense carries 1 V/A and currentSenseGain is R_i, as before.
 // voltageModePWM part form (CTAS c9bf2fb): controlLaw.ramp replaces switchingFrequency / rampAmplitude; the clock
 // is the part's oscillator. uses_part_form is true for every part form (currentSense or ramp);
@@ -455,6 +474,10 @@ bool uses_current_sense(const nlohmann::json& peas);
 // other scheme. Throws CtasConversionError (DesignValueOnPart / Unsupported / InvalidDatasheetValue /
 // MissingBehavioralField).
 std::optional<RampSetting> ramp_setting(const nlohmann::json& peas);
+
+// The slope ramp of a peakCurrentMode catalogue part; nullopt for an ideal block, another scheme or no law. Throws
+// CtasConversionError as the lowering does for a ramp that is not stated or not valid.
+std::optional<SlopeRamp> slope_ramp(const nlohmann::json& peas);
 
 // R_i in V/A for a part-form controller: internalGain x context.currentSenseResistance. nullopt when the
 // block is not part form. Throws CtasConversionError (MissingCircuitValue / InvalidCircuitValue /
