@@ -113,9 +113,13 @@ the gate levels are `gateDrive.outputLevels`.
 **Slope compensation (2026-12-13, one home).** `electrical.slopeCompensation` `{source, ramp}`, at least one of the two.
 `source` `internal` (the part) | `external` (the design's parts) | `notApplicable` (the law needs none; never with a `ramp`).
 `ramp` is the ramp as printed:
-`{kind: perCycle, amplitude}` (V per clock period; LM5001 0.45 V), `{kind: slope, rate}` (V/s), `{kind: programmedByResistor, k,
+`{kind: perCycle, amplitude, pinCurrentAmplitude}` (V per clock period with no outside resistor; LM5001 0.45 V. The optional
+`pinCurrentAmplitude`, in A, is the peak of a ramp current the part sends out of its current-sense pin, where the design's
+resistance R adds I·R: LM3478 and LM3481 40 µA, LM5022 45 µA, LM5020-1 and LM5021-1 50 µA), `{kind: perCycleFromPin, pin, gain}`
+(amplitude = gain × V(pin); TPS4021x `VDD`, 0.05: SLUS772G p19 Eq 17), `{kind: slope, rate}` (V/s), `{kind: programmedByResistor, k,
 programmingPin}` (rate = k / R; LM5122 `SLOPE` 6e9 V·Ω/s, p17 Eq 5), `{kind: adaptiveCapacitor, pin, transconductance,
-buckOffsetCurrent, boostOffsetCurrent}` (four-switch parts only), `{kind: none}`, or `{kind: notPrinted}` (a ramp exists, its size
+buckOffsetCurrent, boostOffsetCurrent}` (four-switch parts only), `{kind: none}` (the part adds none; the design may add one
+with its own parts), or `{kind: notPrinted}` (a ramp exists, its size
 is not printed: the simulator refuses, never uses zero). A `source` without a `ramp` says that the ramp's size has not been
 recorded. A `ramp` is refused beside a `controlLaw` that is not `peakCurrentMode` or `fourSwitchBuckBoost`.
 

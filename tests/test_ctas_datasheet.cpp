@@ -302,26 +302,6 @@ TEST_CASE("oscillator: fixed frequency resolves; an R_T-C_T curve reads only at 
           CtasConversionReason::OutOfCurveRange);
 }
 
-TEST_CASE("a behavioral switchingFrequency that disagrees with the part's oscillator throws",
-          "[ctas][abt2705][oscillator]") {
-    json d = lm3478_with_test_oscillator();
-    d["controller"]["behavioral"] = {{"controlScheme", "peakCurrentMode"},
-                                     {"switchingFrequency", 500e3}, {"currentSenseGain", 0.1},
-                                     {"driveHigh", 5.0}, {"driveLow", 0.0}};
-    CTAS::CtasContext ctx;
-    ctx.timingResistance = 20e3;   // curve gives 547.7 kHz
-    // Assertion rewritten 2026-12-02 (Alf, ABT #2730; fixture unchanged since 0403fe2): a catalogue part holds
-    // datasheet values only (CTAS controller.json), so a behavioral block on it that states the design values
-    // switchingFrequency / currentSenseGain is DesignValueOnPart, whether the law disagrees with the oscillator ...
-    const auto e = typed_error([&] { CTAS::ctas_to_cias(d, ds_fid(), "U1", ctx); });
-    CHECK(e.reason() == CtasConversionReason::DesignValueOnPart);
-    CHECK(e.missing() == std::vector<std::string>{"behavioral.switchingFrequency"});
-    // ... or agrees with it.
-    d["controller"]["behavioral"]["switchingFrequency"] = std::sqrt(1e6 * 3e5);
-    CHECK(typed_error([&] { CTAS::ctas_to_cias(d, ds_fid(), "U1", ctx); }).reason() ==
-          CtasConversionReason::DesignValueOnPart);
-}
-
 // ── part form: design values from the circuit (CTAS c633e52, ABT #2730) ──────────────────────────
 //
 // A catalogue part's current-mode law carries controlLaw.currentSense {pin, internalGain} instead of

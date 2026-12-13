@@ -1040,6 +1040,16 @@ def main():
         (True, pr), (False, without(pr, "k")), (False, without(pr, "programmingPin")), (False, {**pr, "k": 0}), (False, {**pr, "rate": 1}),
         (True, {"kind": "slope", "rate": 1e5}), (False, {"kind": "slope"}), (False, {"kind": "slope", "rate": 0}),
         (True, {"kind": "none"}), (True, {"kind": "notPrinted"}), (False, {"kind": "none", "amplitude": 1}), (False, {"kind": "linear"}), (False, 1e5))]
+    # Alf 2026-12-13: the ramp current out of the current-sense pin, and the ramp a pin's voltage sets.
+    pci = {"kind": "perCycle", "amplitude": 0.092, "pinCurrentAmplitude": 4e-5}
+    pfp = {"kind": "perCycleFromPin", "pin": "VDD", "gain": 0.05}
+    cases += [("slopeCompensation", ok, {"ramp": i}) for ok, i in (
+        (True, pci), (True, without(pci, "pinCurrentAmplitude")), (False, without(pci, "amplitude")),
+        (False, {**pci, "pinCurrentAmplitude": 0}), (False, {**pci, "pinCurrentAmplitude": -4e-5}), (False, {**pci, "pinCurrentAmplitude": "40u"}),
+        *((False, {**r, "pinCurrentAmplitude": 4e-5}) for r in (pfp, pr, {"kind": "slope", "rate": 1e5}, {"kind": "none"}, {"kind": "notPrinted"})),
+        (False, {**pfp, "amplitude": 0.62}), (False, {**pfp, "gain": 0}))]
+    cases += [("@root", True,  on_part(pcm_p, slopeCompensation={"source": "internal", "ramp": r})) for r in (pci, pfp)]
+    cases += [("@root", False, on_part(cot_p, slopeCompensation={"ramp": r})) for r in (pci, pfp)]          # a ramp on a law without one
     cases += [("electrical", True, {"enable": en, "zeroCrossDetection": zc}), ("electrical", False, {"enable": {}}), ("electrical", False, {"zeroCrossDetection": {}})]
     # 2026-12-13 (Alf): one home per fact, and the four new blocks.
     cases += [("slopeCompensation", ok, i) for ok, i in (
@@ -1059,7 +1069,7 @@ def main():
         (False, [{**lo_, "fromVoltage": {"nominal": 1.24}}, hi_]),                                       # the low level has no threshold
         (False, [lo_, {**hi_, "fromVoltage": 1.24}]), (False, [lo_, {**hi_, "extra": 1}]), (False, [lo_, without(hi_, "lightLoad")]),
         (False, [lo_, {**hi_, "overload": "hiccup"}]), (False, ms["levels"]))]                           # strapped levels need sourceCurrent
-    for ramp in ({"kind": "perCycle", "amplitude": 0.45}, {"kind": "slope", "rate": 1e5}, pr, fsc["ramp"], {"kind": "none"}, {"kind": "notPrinted"}):
+    for ramp in ({"kind": "perCycle", "amplitude": 0.45}, {"kind": "slope", "rate": 1e5}, pr, fsc["ramp"], pfp, {"kind": "none"}, {"kind": "notPrinted"}):
         cases += [("slopeCompensation", True, {"ramp": ramp}), ("slopeCompensation", False, {"ramp": {**ramp, "extra": 1}}),
                   *(("slopeCompensation", False, {"ramp": without(ramp, k)}) for k in ramp),
                   *(("slopeCompensation", False, {"ramp": {**ramp, k: v}}) for k in ramp if k != "kind" for v in (("", 1) if k.lower().endswith("pin") else (-1, "1")))]
@@ -1247,6 +1257,7 @@ def main():
         *((ok, mkl(law_, el)) for ok, law_, el in (
             (True,  {}, {"enable": {**en, "pin": "VS"}}), (False, {}, {"enable": en}),
             (True,  {}, {"slopeCompensation": {"ramp": {**pr, "programmingPin": "VS"}}}), (False, {}, {"slopeCompensation": {"ramp": pr}}),
+            (True,  {}, {"slopeCompensation": {"ramp": {**pfp, "pin": "VS"}}}), (False, {}, {"slopeCompensation": {"ramp": pfp}}),
             (True,  {}, {"batteryCharger": bc}), (False, {}, {"batteryCharger": {"cells": {"minimum": 4, "maximum": 2}}}),
             (True,  {}, {"modePin": {"pin": "VS", "levels": [lo_, hi_]}}), (False, {}, {"modePin": {"pin": "MODE", "levels": [lo_, hi_]}}),
             (True,  {**pcm_p, "currentSense": {"pin": "CS", "internalGain": 1}}, {}), (False, pcm_p, {}),

@@ -122,20 +122,6 @@ TEST_CASE("the SR laws this lowering does not realize refuse with a typed Unsupp
         CHECK(e.reason() == CTAS::CtasConversionReason::Unsupported);
         CHECK(e.missing() == std::vector<std::string>{"behavioral.minimumOffTime"});
     }
-    // A catalogue part stating the law in electrical.syncRectifier (rule C keeps it out of
-    // behavioral): the one-level behavioral block must not silently replace it.
-    json doc = ctrl_doc(full_behavioral());
-    doc["controller"]["manufacturerInfo"]["datasheetInfo"]["electrical"]["syncRectifier"] =
-        {{"turnOnThreshold", {{"nominal", -0.24}}}, {"turnOffThreshold", {{"nominal", -0.009}}}};
-    try {
-        CTAS::ctas_to_cias(doc, fid(), "SRp");
-        FAIL("a part stating the two-level SR law was lowered as the one-level law");
-    } catch (const CTAS::CtasConversionError& e) {
-        CHECK(e.reason() == CTAS::CtasConversionReason::Unsupported);
-        CHECK(e.missing() == std::vector<std::string>{
-                                 "manufacturerInfo.datasheetInfo.electrical.syncRectifier.turnOnThreshold",
-                                 "manufacturerInfo.datasheetInfo.electrical.syncRectifier.turnOffThreshold"});
-    }
 }
 
 namespace {

@@ -98,7 +98,12 @@
             }
           },
           "slopeCompensation": {
-            "source": "internal"
+            "source": "internal",
+            "ramp": {
+              "kind": "perCycleFromPin",
+              "pin": "VDD",
+              "gain": 0.05
+            }
           }
         },
         "controlLaw": {
