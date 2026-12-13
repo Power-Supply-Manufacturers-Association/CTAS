@@ -966,6 +966,20 @@ def main():
         (False, {"thresholdScaled": {"atMaximumThreshold": {"nominal": 0.02}}}))]
     cases += [("gateDriveOutput", False, {"kind": "split", "sourcePin": "OUTH", "sinkPin": "OUTL", "pullUpResistance": {"nominal": 1},   # single only
                                           "pullDownResistance": {"nominal": 1}, "pullUpCurrent": {"nominal": 0.02}})]
+    # Alf 2026-12-12 / 13: enable pin, zero-cross comparator, resistor-programmed slope ramp.
+    en = {"pin": "UVLO", "startThreshold": {"nominal": 1.2}}
+    zc = {"positivePin": "CSP", "negativePin": "CSN", "threshold": {"nominal": 0.006}}
+    pr = {"kind": "programmedByResistor", "k": 6e9, "programmingPin": "SLOPE"}
+    without = lambda o, k: {a: b for a, b in o.items() if a != k}
+    cases += [("enable", ok, i) for ok, i in (
+        (True, en), (True, {**en, "standbyThreshold": {"nominal": 0.4}, "hysteresisCurrent": {"nominal": 1e-5}}),
+        (False, without(en, "pin")), (False, without(en, "startThreshold")), (False, {**en, "startThreshold": 1.2}), (False, {**en, "extra": 1}))]
+    cases += [("zeroCrossDetection", ok, i) for ok, i in (
+        (True, zc), (True, {**zc, "threshold": {"nominal": -0.005}}), (False, {**zc, "extra": 1}), (False, {**zc, "threshold": 0.006}),
+        *((False, without(zc, k)) for k in zc))]
+    cases += [("slopeRamp", ok, i) for ok, i in (
+        (True, pr), (False, without(pr, "k")), (False, without(pr, "programmingPin")), (False, {**pr, "k": 0}), (False, {**pr, "rate": 1}))]
+    cases += [("electrical", True, {"enable": en, "zeroCrossDetection": zc}), ("electrical", False, {"enable": {}}), ("electrical", False, {"zeroCrossDetection": {}})]
     for name, ok, inst in cases:
         ref = "https://psma.com/ctas/controller.json" if name == "@root" else C + name
         v = Draft202012Validator({"$ref": ref}, registry=registry)

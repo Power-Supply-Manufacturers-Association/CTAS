@@ -45,7 +45,7 @@ CTAS  (https://psma.com/ctas/CTAS.json)   { inputs, controller, outputs }
 │   │       │                shuntReference, voltageReference, linearRegulator, hotSwap, syncRectifier,
 │   │       │                burstMode, brownOut, pfc, loadLine, synchronization, integratedPowerStage,
 │   │       │                ledDriver, chargePump, idealDiode, rails[], motorDriver, wirelessPower,
-│   │       │                poePd, poePse, usbChargePort, softStart, averageCurrentLimit, biasRegulator,
+│   │       │                poePd, poePse, usbChargePort, softStart, averageCurrentLimit, biasRegulator, enable, zeroCrossDetection,
 │   │       │                modeStrap, frequencyDither }
 │   │       ├─ protections[] { kind*, threshold, hysteresis, mode, restartDelay, responseTime, rail }
 │   │       ├─ pins[]       { pin*, name*, function* }         (slim map for stencil wiring; the shared PEAS pin base — designator is the string `pin`, vocabulary is PEAS `pinFunction`, hoisted from CTAS controllerPinFunction 2026-08)
@@ -148,7 +148,8 @@ pin's `function` is a gate-drive role (`gate`, `pwmOutput`, `gateHighSide`, `gat
 - `behavioral.currentSense` (peakCurrentMode) is a `oneOf`: `{pin, internalGain}` (external shunt, unchanged) or
   `{switch: "main", transresistance}` (V/A; the comparator sees transresistance × I(main switch); printed, or the exact
   reciprocal of a printed A/V figure: TPS54360 12 A/V → 1/12). With the internal form `slopeRamp` is required:
-  `{kind: perCycle, amplitude}` (V per clock period; LM5001 0.45 V), `{kind: slope, rate}` (V/s), `{kind: none}`, or
+  `{kind: perCycle, amplitude}` (V per clock period; LM5001 0.45 V), `{kind: slope, rate}` (V/s), `{kind: programmedByResistor,
+  k, programmingPin}` (rate = k / R; LM5122 `SLOPE` 6e9 V·Ω/s, p17 Eq 5), `{kind: none}`, or
   `{kind: notPrinted}` (a ramp exists, its size is not printed: the simulator refuses, never uses zero). A catalogue part may not
   carry `slopeCompensation` (a design value).
 - `behavioral.constantOnTime` part form: `onTimeLaw` (`$defs/onTimeLaw`): `{form: inverseInput, k, programmingPin, inputPin}`
@@ -190,6 +191,11 @@ pin's `function` is a gate-drive role (`gate`, `pwmOutput`, `gateHighSide`, `gat
   −0.076 V). `maxThresholdVoltage` keeps the peak limit in the same convention (LM5175 +0.170 V).
 - `electrical.softStart` `{pin*, chargeCurrent*, clampVoltage, referenceOffset, reference*: lowerOfSoftStartAndReference}`:
   the amplifier regulates to min(referenceVoltage, V(SS) + referenceOffset) (LM5175 5.65 µA, 1.27 V, −15 mV, p6).
+- `electrical.enable` `{pin*, startThreshold*, standbyThreshold, hysteresisCurrent}` (dWT; V, V, A): the enable / programmable
+  line-UVLO pin the design's divider drives (LM5122 `UVLO` 1.17/1.2/1.23 V, 0.3/0.4/0.5 V, 7/10/13 µA, p7). `electrical.uvlo`
+  stays the supply-rail lockout.
+- `electrical.zeroCrossDetection` `{positivePin*, negativePin*, threshold*}` (dWT, V, signed): diode-emulation turn-off of the
+  synchronous switch by a controller with external switches (LM5122 `CSP`–`CSN` 0.5/6/12 mV falling, p9).
 - `electrical.averageCurrentLimit` `{positivePin, negativePin, threshold, transconductance, action: dischargeSoftStart}`, all
   required (LM5175 `ISNS(+)` / `ISNS(–)`, 43/50/57 mV, 1 mS, p7).
 - `electrical.biasRegulator` `{outputPin*, inputPin*, regulationVoltage*, currentLimit, dropoutResistance, auxiliaryInput

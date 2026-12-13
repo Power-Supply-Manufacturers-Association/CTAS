@@ -1145,7 +1145,7 @@
             }
         },
         "slopeRamp": {
-            "description": "PART form only: the slope-compensation ramp as the datasheet prints it (ABT #3541). A closed oneOf keyed by kind. perCycle: the ramp reaches amplitude (V) at the end of each clock period, so its slope is amplitude x f_SW with f_SW from the circuit (electrical.oscillator). slope: a printed rate in V/s. none: the sheet states there is no slope compensation. notPrinted: the part has a ramp whose size the sheet does not print (TPS54360 SLVSBB4G p13 7.3.2); a simulator refuses (MissingDatasheetField) instead of using zero.",
+            "description": "PART form only: the slope-compensation ramp as the datasheet prints it (ABT #3541). A closed oneOf keyed by kind. perCycle: the ramp reaches amplitude (V) at the end of each clock period, so its slope is amplitude x f_SW with f_SW from the circuit (electrical.oscillator). slope: a printed rate in V/s. programmedByResistor: the rate is k / R_prog (Alf approved 2026-12-13). none: the sheet states there is no slope compensation. notPrinted: the part has a ramp whose size the sheet does not print (TPS54360 SLVSBB4G p13 7.3.2); a simulator refuses (MissingDatasheetField) instead of using zero.",
             "type": "object",
             "oneOf": [
                 { "additionalProperties": false, "required": [ "kind", "amplitude" ],
@@ -1153,6 +1153,8 @@
                 { "additionalProperties": false, "required": [ "kind", "rate" ],
                   "properties": { "kind": { "const": "slope" }, "rate": { "description": "Printed ramp slope, in V/s.", "type": "number", "exclusiveMinimum": 0 } } },
                 { "additionalProperties": false, "required": [ "kind" ], "properties": { "kind": { "const": "none" } } },
+                { "additionalProperties": false, "required": [ "kind", "k", "programmingPin" ],
+                  "properties": { "kind": { "const": "programmedByResistor" }, "k": { "description": "Printed constant, in V ohm / s: the ramp rate is k / R_prog (LM5122 SNVS954H p17 Eq 5: 6e9).", "type": "number", "exclusiveMinimum": 0 }, "programmingPin": { "description": "Pin the slope resistor connects to (SLOPE), as in datasheetInfo.pins[].name; the resistor is a design value read from the circuit.", "type": "string", "minLength": 1 } } },
                 { "additionalProperties": false, "required": [ "kind" ], "properties": { "kind": { "const": "notPrinted" } } }
             ]
         },
@@ -1640,7 +1642,36 @@
                 },
                 "frequencyDither": {
                     "$ref": "#/$defs/frequencyDither"
+                },
+                "enable": {
+                    "$ref": "#/$defs/enable"
+                },
+                "zeroCrossDetection": {
+                    "$ref": "#/$defs/zeroCrossDetection"
                 }
+            }
+        },
+        "enable": {
+            "description": "Analog enable / programmable line-UVLO pin as printed (Alf approved 2026-12-13): the design's divider on pin decides when the part runs. Not a supply lockout: that is electrical.uvlo, which watches a rail.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [ "pin", "startThreshold" ],
+            "properties": {
+                "pin": { "description": "Enable pin, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 },
+                "startThreshold": { "description": "Pin voltage above which the part switches, in V (LM5122 SNVS954H p7: 1.17 / 1.2 / 1.23 V rising).", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" },
+                "standbyThreshold": { "description": "Pin voltage below which the part is shut down; between it and startThreshold the internal supply runs but nothing switches, in V (LM5122 p7: 0.3 / 0.4 / 0.5 V rising). Absent = not printed.", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" },
+                "hysteresisCurrent": { "description": "Current the part sources out of pin while it is above startThreshold, in A; with the design's divider it sets the hysteresis (LM5122 p7: 7 / 10 / 13 uA). Absent = not printed.", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" }
+            }
+        },
+        "zeroCrossDetection": {
+            "description": "Printed diode-emulation comparator of a controller with external switches (Alf approved 2026-12-12): the synchronous switch is turned off when V(positivePin) - V(negativePin) falls to threshold. The limit of an integrated switch, in A, is a currentLimits row of kind zeroCross instead.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [ "positivePin", "negativePin", "threshold" ],
+            "properties": {
+                "positivePin": { "description": "As in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 },
+                "negativePin": { "description": "As in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 },
+                "threshold": { "description": "Turn-off threshold, in V, signed (LM5122 p9, CSP to CSN falling: 0.5 / 6 / 12 mV; LM5117 SW: -5 mV).", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" }
             }
         },
         "controlInput": {
