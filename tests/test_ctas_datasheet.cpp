@@ -14,6 +14,7 @@
 
 #include <cmath>
 #include <fstream>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -1319,4 +1320,253 @@ TEST_CASE("clockPhaseDelay starts every clock source of the leaf that much later
     qr.clockPhaseDelay = 90.0;
     CHECK(typed_error([&] { CTAS::ctas_to_cias(lm3478_part_form("quasiResonant"), ds_fid(), "U1", qr); }).reason() ==
           CtasConversionReason::Unsupported);
+}
+
+// ── one home per fact: values stated in the wrong place are refused ───────────────────────────────────────────────
+namespace {
+json example(const std::string& file) {
+    std::ifstream f(std::string(CTAS_TEST_FIXTURES) + "/../../examples/" + file);
+    REQUIRE(f.good());
+    return json::parse(f);
+}
+json lm5175() { return example("lm5175-four-switch-buck-boost.json"); }
+json lm5017() { return example("lm5017-cot-integrated-switches.json"); }
+const std::string kElPath = "manufacturerInfo.datasheetInfo.electrical.";
+using Paths = std::vector<std::string>;
+
+// LM5175's circuit values. TEST INPUTS: C_SLOPE 100 pF, R_MODE 93.1 kohm (1.86 V at 20 uA: CCM, hiccup), dither pin tied off.
+CTAS::CtasContext lm5175_circuit() {
+    CTAS::CtasContext c = solver();
+    c.timingResistance = 84.5e3;
+    c.slopeCapacitance = 100e-12;
+    c.modeStrapResistance = 93.1e3;
+    c.ditherDisabled = true;
+    c.internalErrorAmplifier = true;
+    return c;
+}
+// LM5017's circuit values. TEST INPUTS: R_ON 200 kohm, an off-state resistance of 1 Mohm for both switches (not printed).
+CTAS::CtasContext lm5017_circuit() {
+    CTAS::CtasContext c = solver();
+    c.junctionTemperature = 25.0;
+    c.lawProgrammingResistance = 200e3;
+    for (const char* i : {"0", "1"})
+        c.vendorModelValues[std::string("electrical.integratedPowerStage.switches[") + i + "]#offStateResistance"] = 1e6;
+    return c;
+}
+
+const json& component(const json& leaf, const std::string& name) {
+    for (const auto& c : leaf.at("components"))
+        if (c.at("name") == name) return c;
+    FAIL("the leaf has no component " + name);
+    throw std::logic_error("unreachable");
+}
+std::set<std::string> ports(const json& leaf) {
+    std::set<std::string> out;
+    for (const auto& p : leaf.at("ports")) out.insert(p.at("name").get<std::string>());
+    return out;
+}
+// The components that differ between two leaves of the same structure.
+std::set<std::string> changed(const json& a, const json& b) {
+    REQUIRE(a.at("components").size() == b.at("components").size());
+    CHECK(a.at("connections") == b.at("connections"));
+    std::set<std::string> out;
+    for (const auto& c : a.at("components"))
+        if (component(b, c.at("name")) != c) out.insert(c.at("name").get<std::string>());
+    return out;
+}
+}  // namespace
+
+TEST_CASE("an ideal behavioral block on a catalogue part is DesignValueOnPart, next to a printed law or alone",
+          "[ctas][lawhome]") {
+    const json ideal = {{"controlScheme", "peakCurrentMode"}, {"switchingFrequency", 300e3}, {"currentSenseGain", 0.1},
+                        {"driveHigh", 5.0}, {"driveLow", 0.0}};
+    const auto ctx = circuit(40e3, 0.05);
+    json d = lm3478_part_form();
+    CHECK_NOTHROW(CTAS::ctas_to_cias(d, ds_fid(), "U1", ctx));
+    for (const bool lawToo : {true, false}) {
+        if (!lawToo) d["controller"]["manufacturerInfo"]["datasheetInfo"].erase("controlLaw");
+        d["controller"]["behavioral"] = ideal;
+        for (const auto& e : {typed_error([&] { CTAS::ctas_to_cias(d, ds_fid(), "U1", ctx); }),
+                              typed_error([&] { CTAS::lowered_clock(d, ctx); }),
+                              typed_error([&] { CTAS::uses_part_form(d); })}) {
+            CHECK(e.reason() == CtasConversionReason::DesignValueOnPart);
+            CHECK(e.missing() == Paths{"behavioral"});
+        }
+    }
+}
+
+TEST_CASE("drive rails inside a part's controlLaw are DesignValueOnPart", "[ctas][lawhome]") {
+    for (const char* k : {"driveHigh", "driveLow"}) {
+        // a part that prints no gate levels (the rails come from the context), one that prints them, the four-switch part
+        json plain = lm3478_part_form(), levels = tps40200_levels(), four = lm5175();
+        for (json* d : {&plain, &levels, &four}) control_law(*d)[k] = 5.0;
+        for (const auto& e : {typed_error([&] { CTAS::ctas_to_cias(plain, ds_fid(), "U1", circuit(40e3, 0.05)); }),
+                              typed_error([&] { CTAS::ctas_to_cias(levels, ds_fid(), "U1", rc(68.1e3, 470e-12)); }),
+                              typed_error([&] { CTAS::ctas_to_cias(four, ds_fid(), "U1", lm5175_circuit()); })}) {
+            CHECK(e.reason() == CtasConversionReason::DesignValueOnPart);
+            CHECK(e.missing() == Paths{kLawPath + "." + k});
+        }
+    }
+}
+
+TEST_CASE("context drive rails are refused where they have no use", "[ctas][lawhome]") {
+    auto refusal = [](const json& d, CTAS::CtasContext c, std::optional<double> high, std::optional<double> low) {
+        c.driveHigh = high;
+        c.driveLow = low;
+        return typed_error([&] { CTAS::ctas_to_cias(d, ds_fid(), "U1", c); });
+    };
+    const Paths both{"context.driveHigh", "context.driveLow"};
+    // Next to the printed gate levels: the single-gate part and the four-switch part.
+    auto e = refusal(tps40200_levels(), rc(68.1e3, 470e-12), 10.0, 0.0);
+    CHECK(e.reason() == CtasConversionReason::DesignValueOnPart);
+    CHECK(e.missing() == both);
+    e = refusal(lm5175(), lm5175_circuit(), 10.0, 0.0);
+    CHECK(e.reason() == CtasConversionReason::DesignValueOnPart);
+    CHECK(e.missing() == both);
+    // On an ideal block, which states its own.
+    const json ideal = example("ideal-voltage-mode-pwm-behavioral.json");
+    CHECK_NOTHROW(CTAS::ctas_to_cias(ideal, ds_fid(), "U1", {}));
+    e = refusal(ideal, {}, 10.0, 0.0);
+    CHECK(e.reason() == CtasConversionReason::Unsupported);
+    CHECK(e.missing() == both);
+    // Without a law: the shunt regulator is lowered from its record, with no gate to drive.
+    CHECK_NOTHROW(CTAS::ctas_to_cias(fixture("tl431.json"), ds_fid(), "U1", {}));
+    e = refusal(fixture("tl431.json"), {}, std::nullopt, 0.0);
+    CHECK(e.reason() == CtasConversionReason::Unsupported);
+    CHECK(e.missing() == Paths{"context.driveLow"});
+    // With integrated switches: no gate output.
+    for (const bool high : {true, false}) {
+        e = refusal(lm5017(), lm5017_circuit(), high ? std::optional<double>(5.0) : std::nullopt,
+                    high ? std::nullopt : std::optional<double>(0.0));
+        CHECK(e.reason() == CtasConversionReason::Unsupported);
+        CHECK(e.missing() == Paths{high ? "context.driveHigh" : "context.driveLow"});
+    }
+}
+
+TEST_CASE("the slope ramp of an external-shunt part: slope adds its rate, none adds nothing, the rest is refused",
+          "[ctas][lawhome]") {
+    const std::string ramp = kElPath + "slopeCompensation.ramp";
+    const auto ctx = circuit(40e3, 0.05);   // 300 kHz
+    auto with_ramp = [](const json& r) {
+        json d = lm3478_part_form();
+        electrical(d)["slopeCompensation"] = {{"ramp", r}};
+        return d;
+    };
+    json bare = lm3478_part_form();
+    electrical(bare).erase("slopeCompensation");
+    const std::string without = emit(CTAS::ctas_to_cias(bare, ds_fid(), "U1", ctx));
+    CHECK(emit(CTAS::ctas_to_cias(with_ramp({{"kind", "none"}}), ds_fid(), "U1", ctx)) == without);
+    CHECK(emit(CTAS::ctas_to_cias(with_ramp({{"kind", "slope"}, {"rate", 1e5}}), ds_fid(), "U1", ctx)) != without);
+
+    struct Case { json ramp; CtasConversionReason reason; std::string path; };
+    for (const Case& c : {Case{{{"kind", "perCycle"}, {"amplitude", 0.2}}, CtasConversionReason::Unsupported, ramp + ".kind"},
+                          Case{{{"kind", "programmedByResistor"}, {"k", 6e9}, {"programmingPin", "SLOPE"}},
+                               CtasConversionReason::Unsupported, ramp + ".kind"},
+                          Case{{{"kind", "notPrinted"}}, CtasConversionReason::MissingDatasheetField, ramp},
+                          Case{{{"rate", 1e5}}, CtasConversionReason::MissingBehavioralField, ramp + ".kind"}}) {
+        INFO(c.ramp.dump());
+        const auto e = typed_error([&] { CTAS::ctas_to_cias(with_ramp(c.ramp), ds_fid(), "U1", ctx); });
+        CHECK(e.reason() == c.reason);
+        CHECK(e.missing() == Paths{c.path});
+    }
+}
+
+TEST_CASE("a logic mode pin where the part straps it is MissingDatasheetField", "[ctas][lawhome]") {
+    json d = lm5175();
+    electrical(d)["modePin"] = {{"pin", "MODE"},
+                                {"levels", {{{"logicLevel", "low"}, {"lightLoad", "forcedPwm"}},
+                                            {{"logicLevel", "high"}, {"lightLoad", "autoLightLoad"}}}}};
+    const auto ctx = lm5175_circuit();
+    for (const auto& e : {typed_error([&] { CTAS::ctas_to_cias(d, ds_fid(), "U1", ctx); }),
+                          typed_error([&] { CTAS::four_switch_buck_boost_pins(d); }),
+                          typed_error([&] { CTAS::mode_strap_selection(d, ctx); })}) {
+        CHECK(e.reason() == CtasConversionReason::MissingDatasheetField);
+        CHECK(e.missing() == Paths{kElPath + "modePin.sourceCurrent"});
+    }
+}
+
+TEST_CASE("the four-switch part needs exactly one floating uvlo entry, with its values", "[ctas][lawhome]") {
+    auto refusal = [](const json& uvlo) {
+        json d = lm5175();
+        electrical(d)["uvlo"] = uvlo;
+        return typed_error([&] { CTAS::ctas_to_cias(d, ds_fid(), "U1", lm5175_circuit()); });
+    };
+    json d = lm5175();
+    json input, floating;
+    for (const auto& u : electrical(d)["uvlo"]) (u.at("side") == "floating" ? floating : input) = u;
+    auto e = refusal(json::array({input}));
+    CHECK(e.reason() == CtasConversionReason::MissingDatasheetField);
+    CHECK(e.missing() == Paths{kElPath + "uvlo[side=floating]"});
+    e = refusal(json::array({input, floating, floating}));
+    CHECK(e.reason() == CtasConversionReason::InvalidDatasheetValue);
+    CHECK(e.missing() == Paths{kElPath + "uvlo"});
+    for (const char* k : {"stopThreshold", "hysteresisVoltage"}) {
+        json f = floating;
+        f.erase(k);
+        e = refusal(json::array({input, f}));
+        CHECK(e.reason() == CtasConversionReason::MissingDatasheetField);
+        CHECK(e.missing() == Paths{kElPath + "uvlo[side=floating]." + k});
+    }
+}
+
+// ── the two converter paths, by property ──────────────────────────────────────────────────────────────────────────
+
+TEST_CASE("four-switch part (LM5175): the bootstrap lockout, the slope ramp and the strap reach the circuit from their homes",
+          "[ctas][lawhome][fourswitch]") {
+    const json d = lm5175();
+    const auto ctx = lm5175_circuit();
+    const json leaf = CTAS::ctas_to_cias(d, ds_fid(), "U1", ctx);
+    CHECK_FALSE(emit(leaf).empty());   // CIAS structure + netlist
+    const std::set<std::string> have = ports(leaf);
+    for (const auto& [pin, port] : CTAS::four_switch_buck_boost_pins(d).pinPorts) {
+        INFO(pin << " -> " << port);
+        CHECK(have.count(port) == 1);
+    }
+    for (const char* p : {"gBuckH", "gBuckL", "gBoostH", "gBoostL", "boot1", "sw1", "boot2", "sw2"}) CHECK(have.count(p) == 1);
+
+    // Both BOOT-SW lockouts: off below 2.73 V, on again 0.28 V higher (the reset senses V(sw, boot)).
+    for (const char* n : {"Bt1", "Bt2"}) {
+        const json& b = component(leaf, n).at("data").at("timeBase").at("latch").at("behavioral");
+        CHECK_THAT(b.at("resetThreshold").get<double>(), WithinRel(-2.73, 1e-9));
+        CHECK_THAT(b.at("setThreshold").get<double>(), WithinRel(2.73 + 0.28, 1e-9));
+    }
+    json x = d;
+    for (auto& u : electrical(x)["uvlo"])
+        if (u.at("side") == "floating") u["stopThreshold"] = 3.0;
+    CHECK(changed(leaf, CTAS::ctas_to_cias(x, ds_fid(), "U1", ctx)) == std::set<std::string>{"Bt1", "Bt2"});
+    x = d;
+    electrical(x)["slopeCompensation"]["ramp"]["transconductance"] = 3e-6;
+    CHECK(changed(leaf, CTAS::ctas_to_cias(x, ds_fid(), "U1", ctx)) == std::set<std::string>{"SlopeV"});
+    // The strap selects the light-load mode: MODE to ground is diode emulation, another circuit than CCM.
+    auto tied = ctx;
+    tied.modeStrapResistance.reset();
+    tied.modeStrapTie = CTAS::CtasContext::StrapTie::AnalogGround;
+    CHECK(CTAS::mode_strap_selection(d, ctx).lightLoad == CTAS::ModeStrapSelection::LightLoad::Ccm);
+    CHECK(CTAS::mode_strap_selection(d, tied).lightLoad == CTAS::ModeStrapSelection::LightLoad::DiodeEmulation);
+    CHECK(CTAS::ctas_to_cias(d, ds_fid(), "U1", tied) != leaf);
+}
+
+TEST_CASE("integrated-switch part (LM5017): the law in controlLaw times the main switch, and no gate is brought out",
+          "[ctas][lawhome][integrated]") {
+    const json d = lm5017();
+    const auto ctx = lm5017_circuit();
+    const json leaf = CTAS::ctas_to_cias(d, ds_fid(), "U1", ctx);
+    CHECK_FALSE(emit(leaf).empty());
+    const std::set<std::string> have = ports(leaf);
+    CHECK(have.count("gate") == 0);
+    for (const auto& [pin, port] : CTAS::integrated_pin_ports(d)) {
+        INFO(pin << " -> " << port);
+        CHECK(have.count(port) == 1);
+    }
+    CHECK(CTAS::integrated_switches(d, ctx).size() == 2);
+    // t_ON = k R_ON / V_IN, so f = V_OUT / (k R_ON) = 10 V / (1e-10 x 200 kohm) = 500 kHz, whatever the input voltage.
+    for (const double vin : {24.0, 48.0})
+        CHECK_THAT(*CTAS::steady_state_switching_frequency(d, ctx, vin, 10.0), WithinRel(500e3, 1e-9));
+    // The printed minimum off-time, 144 ns, is the blanking one-shot's width.
+    CHECK_THAT(component(leaf, "Blank").at("data").at("timeBase").at("timer").at("behavioral").at("onTime").get<double>(),
+               WithinRel(1.44e-7, 1e-9));
+    // The law's constant sets the on-time integrator and nothing else.
+    json x = d;
+    control_law(x)["onTimeLaw"]["k"] = 2e-10;
+    CHECK(changed(leaf, CTAS::ctas_to_cias(x, ds_fid(), "U1", ctx)) == std::set<std::string>{"Ton"});
 }
