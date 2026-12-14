@@ -414,6 +414,42 @@ TEST_CASE("forced diode emulation: read as printed, in the leaf only with the so
     check_refusal(typed_error([&] { lower(x, c); }), CtasConversionReason::Unsupported, {field});
 }
 
+// LM25122-Q1 SNVSAF0B / LM5122 SNVS954H 7.4.4: in slave mode "10-uA soft-start charging current [is] disabled".
+TEST_CASE("soft-start pin of a part whose amplifier is switched off: no charging current, only the forced diode emulation",
+          "[ctas][abt2730][slavesoftstart]") {
+    const json d = lm5122_forced_emulation(lm5122_enabled(lm5122_supplied())), plain = lm5122_zero_cross(lm5122_supplied());
+    auto has_component = [](const json& leaf, const std::string& name) {
+        for (const auto& k : leaf.at("components")) if (k.at("name") == name) return true;
+        return false;
+    };
+    auto c = lm5122_circuit();
+    const json unwired = lower(plain, c);
+    c.errorAmplifierDisabled = true;
+    CHECK(lower(plain, c) == unwired);   // read with the soft-start pin only
+    c.softStart = true;
+    for (const bool supplied : {false, true}) {
+        CAPTURE(supplied);
+        c.internalSupply = c.enableInput = supplied;
+        const json leaf = lower(d, c);
+        for (const char* p : {"ss", "errP", "errM", "zcP", "zcN"}) { INFO(p); CHECK(has_port(leaf, p)); }
+        CHECK(has_component(leaf, "SsEmulation"));
+        CHECK_FALSE(has_component(leaf, "Iss"));
+        emit(leaf);
+    }
+    c.internalSupply = c.enableInput = false;
+    CHECK(lower(plain, c) == unwired);   // the record prints no forced diode emulation: nothing in the leaf reads the pin
+
+    json x = d;
+    lm5122_electrical(x).at("errorAmplifier").erase("disable");
+    check_refusal(typed_error([&] { lower(x, c); }), CtasConversionReason::MissingDatasheetField, {kEl + "errorAmplifier.disable"});
+    x = d;
+    lm5122_electrical(x).erase("softStart");
+    check_refusal(typed_error([&] { lower(x, c); }), CtasConversionReason::MissingDatasheetField, {kEl + "softStart"});
+    c.internalErrorAmplifier = true;
+    check_refusal(typed_error([&] { lower(d, c); }), CtasConversionReason::InvalidCircuitValue,
+                  {"context.internalErrorAmplifier", "context.errorAmplifierDisabled"});
+}
+
 TEST_CASE("unsimulated pins: RES and OPT of the LM5122 family carry their label, other parts none", "[ctas][abt2730][unsimulated]") {
     using F = CTAS::UnsimulatedFunction;
     using Pins = std::vector<std::pair<std::string, F>>;

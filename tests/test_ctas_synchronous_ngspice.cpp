@@ -430,6 +430,33 @@ TEST_CASE("forced diode emulation in-process: below the soft-start level the rec
     for (size_t i = 0; i < 5; ++i) CHECK_THAT(rise[i] - kPhase - double(i + 5) * kPeriod, WithinAbs(2.04e-6, 15e-9));
 }
 
+// 10 uA from outside (the master's) into 1 nF at 0.995 V: 10 mV/us, 1.2 V at 20.5 us, between two on-times of the rectifier. A
+// charging current of the leaf's own would get there at 10 us.
+TEST_CASE("soft-start pin of a slave in-process: it adds no current to the shared capacitor, and forces diode emulation until "
+          "the capacitor passes the level", "[ctas][abt2730][slavesoftstart][ngspice]") {
+    auto c = delayed_clock();
+    c.errorAmplifierDisabled = c.softStart = true;
+    auto nodes = kGrounded;
+    nodes["zcN"] = "0";
+    const Sim s = run_leaf(lm5122_forced_emulation(lm5122_supplied()), c, nodes,
+                           "Verr errP 0 DC 1.6\n" + kRamp + kRails + "Iss 0 ss DC 10e-6\nCss ss 0 1e-9 IC=0.995\n"
+                           "Vzc zcP 0 PULSE(0.1 0 1e-6 3e-6 0.02e-6 0.01e-6 4e-6)\n", "1e-08 41e-6 0 5e-9 uic");
+    for (size_t i = 0; i < s.t.size(); ++i)
+        if (std::abs(s.v.at("ss")[i] - 0.995 - 1e4 * s.t[i]) > 1e-3) { CAPTURE(s.t[i]); CHECK_THAT(s.v.at("ss")[i], WithinAbs(0.995 + 1e4 * s.t[i], 1e-3)); break; }
+    auto rise = s.high(true), fall = s.high(false);
+    REQUIRE(rise.size() == 11);
+    CHECK(rise.front() < kPhase);      // the rectifier is commanded on until the first clock edge, and its current is there
+    rise.erase(rise.begin());
+    CHECK(s.low(true).size() == 10);   // the soft start does not hold the modulator back: its error comes from outside
+    for (size_t i = 0; i < 9; ++i) {
+        INFO("period " << i);
+        const double edge = kPhase + double(i) * kPeriod;
+        const auto off = std::find_if(fall.begin(), fall.end(), [&](double t) { return t > rise[i]; });
+        REQUIRE(off != fall.end());
+        CHECK_THAT(*off - edge, WithinAbs(i < 5 ? 2.82e-6 : kPeriod, 20e-9));
+    }
+}
+
 // The circuit of "internal supply in-process", on the record with the field: FB on COMP, the sense pins at 0 V. Until SS
 // reaches the 1.1 V offset of the COMP law the main switch is off, and its complement would hold the rectifier on.
 TEST_CASE("forced diode emulation in-process: a part starting from its own supply keeps the rectifier off while nothing flows",

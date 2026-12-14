@@ -2666,15 +2666,20 @@ void add_run_permission(json& leaf, const std::optional<InternalSupply>& supply,
 // leaf. With an internal supply or an enable pin the current flows only once they allow the part to run (LM5122 SNVS954H p.19).
 // add_error_amplifier then regulates to min(V_ref, V(ss) + referenceOffset). With diodeEmulationBelow the component
 // SsEmulation drives the net forcedEmulation that add_synchronous_output reads: 1 while V(ss) is below that level.
-void add_soft_start(json& leaf, const SoftStartModel& m, bool afterSupply, const CtasContext& context) {
-    std::string i = soft_start_current(m);
-    if (afterSupply) i = "v(u,ref)*(" + i + ")";
-    leaf["components"].push_back(comp("Iss", controlled_i_atom("a", "s", i)));
+// charges false: a part whose amplifier is switched off (CtasContext::errorAmplifierDisabled) has no charging current; the pin
+// draws nothing, another part sharing it charges the capacitor, and only SsEmulation reads it. m then has that level.
+void add_soft_start(json& leaf, const SoftStartModel& m, bool charges, bool afterSupply, const CtasContext& context) {
+    afterSupply = afterSupply && charges;
+    if (charges) {
+        std::string i = soft_start_current(m);
+        if (afterSupply) i = "v(u,ref)*(" + i + ")";
+        leaf["components"].push_back(comp("Iss", controlled_i_atom("a", "s", i)));
+    }
     bool grounded = false;
     for (auto& c : leaf.at("connections")) {
         auto& eps = c.at("endpoints");
         if (std::find(eps.begin(), eps.end(), P("errM")) != eps.end()) {
-            eps.push_back(C("Iss", "a"));
+            if (charges) eps.push_back(C("Iss", "a"));
             if (m.diodeEmulationBelow) eps.push_back(C("SsEmulation", "a"));
             grounded = true;
         }
@@ -2684,7 +2689,7 @@ void add_soft_start(json& leaf, const SoftStartModel& m, bool afterSupply, const
     if (!grounded)
         fail(CtasConversionReason::Unsupported, {"context.softStart"}, "the lowered leaf has no error input for the soft start to limit");
     leaf["ports"].push_back(port("ss"));
-    leaf["connections"].push_back(cn("ss", {P("ss"), C("Iss", "s")}));
+    leaf["connections"].push_back(cn("ss", charges ? std::vector<json>{P("ss"), C("Iss", "s")} : std::vector<json>{P("ss")}));
     if (afterSupply) ground_net(leaf)["endpoints"].push_back(C("Iss", "ref"));
     if (m.diodeEmulationBelow) {
         leaf["components"].push_back(comp("SsEmulation", controlled_v_atom(
@@ -4451,23 +4456,36 @@ static json lower_leaf(const json& peas, const std::string& name, const CtasCont
     if (supply || enable) add_run_permission(leaf, supply, enable, context);
     if (levels) apply_drive_levels(leaf, *levels, context);
     if (sync) rebuild_gate_port(leaf, sync->synchronous, context, "gateSync", "gateSync");
+    if (context.internalErrorAmplifier && context.errorAmplifierDisabled)
+        fail(CtasConversionReason::InvalidCircuitValue, {"context.internalErrorAmplifier", "context.errorAmplifierDisabled"},
+             "the circuit cannot both use the part's error amplifier and switch it off");
+    auto wired_soft_start = [&]() -> SoftStartModel {
+        const std::optional<SoftStartModel> ss = soft_start(peas);
+        if (!ss)
+            fail(CtasConversionReason::MissingDatasheetField, {kDs + "electrical.softStart"},
+                 "the circuit wires the controller's soft-start pin, and the record states no softStart");
+        if (ss->diodeEmulationBelow && !sync)
+            fail(CtasConversionReason::Unsupported, {kDs + "electrical.softStart.diodeEmulationBelow"},
+                 "the part forces diode emulation of its synchronous rectifier during soft start, and the lowered leaf "
+                 "drives no synchronous rectifier");
+        return *ss;
+    };
     if (context.internalErrorAmplifier) {
         if (!law || !law->part)
             fail(CtasConversionReason::Unsupported, {"context.internalErrorAmplifier"},
                  "an internal error amplifier is modelled for a catalogue controller with a control law only");
         std::optional<SoftStartModel> ss;
         if (context.softStart) {
-            ss = soft_start(peas);
-            if (!ss)
-                fail(CtasConversionReason::MissingDatasheetField, {kDs + "electrical.softStart"},
-                     "the circuit wires the controller's soft-start pin, and the record states no softStart");
-            if (ss->diodeEmulationBelow && !sync)
-                fail(CtasConversionReason::Unsupported, {kDs + "electrical.softStart.diodeEmulationBelow"},
-                     "the part forces diode emulation of its synchronous rectifier during soft start, and the lowered leaf "
-                     "drives no synchronous rectifier");
-            add_soft_start(leaf, *ss, supply || enable, context);
+            ss = wired_soft_start();
+            add_soft_start(leaf, *ss, true, supply || enable, context);
         }
         add_error_amplifier(leaf, error_amplifier(peas), context, ss ? std::optional<double>(ss->referenceOffset) : std::nullopt);
+    } else if (context.softStart && context.errorAmplifierDisabled) {
+        if (!error_amplifier_disable(peas))
+            fail(CtasConversionReason::MissingDatasheetField, {kDs + "electrical.errorAmplifier.disable"},
+                 "the circuit switches the controller's error amplifier off, and the record does not state how that is done");
+        const SoftStartModel ss = wired_soft_start();
+        if (ss.diodeEmulationBelow) add_soft_start(leaf, ss, false, false, context);
     } else if (context.softStart) {
         fail(CtasConversionReason::Unsupported, {"context.softStart"},
              "the soft start limits the internal error amplifier's reference, and the circuit does not use that amplifier");

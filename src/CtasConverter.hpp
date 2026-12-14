@@ -198,9 +198,15 @@ struct CtasContext {
     // and the lockout that holds the gates off (ports vin / vcc / pgnd, bias with an auxiliary input). The four-switch
     // leaf always models its own and does not read it.
     bool internalSupply = false;
-    // True when the circuit wires the part's soft-start pin (soft_start): port ss. Needs internalErrorAmplifier. The
-    // four-switch leaf always models its own and does not read it.
+    // True when the circuit wires the part's soft-start pin (soft_start): port ss. Needs internalErrorAmplifier, or
+    // errorAmplifierDisabled. The four-switch leaf always models its own and does not read it.
     bool softStart = false;
+    // True when the circuit switches the part's error amplifier off (error_amplifier_disable: a multiphase slave) and drives
+    // errP / errM from outside. Read with softStart only: such a part does not charge its soft-start pin (LM25122-Q1
+    // SNVSAF0B, LM5122 SNVS954H 7.4.4: in slave mode the "10-uA soft-start charging current" is disabled), so the pin only
+    // forces diode emulation (SoftStartModel::diodeEmulationBelow). A record without that level gives no port ss.
+    // MissingDatasheetField when the record states no errorAmplifier.disable.
+    bool errorAmplifierDisabled = false;
     // True when the circuit wires the part's enable pin (enable_input): ports en / enRef. The gates pass only while the
     // pin is above its threshold, and an internal supply runs only above standbyThreshold.
     bool enableInput = false;
