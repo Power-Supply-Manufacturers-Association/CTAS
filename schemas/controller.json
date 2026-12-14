@@ -2127,7 +2127,8 @@
                 "chargeCurrent": { "description": "In A.", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" },
                 "clampVoltage": { "description": "Voltage the soft-start pin is clamped to, in V. Absent = not printed.", "type": "number", "exclusiveMinimum": 0 },
                 "referenceOffset": { "description": "V(feedback) - V(soft-start pin) while soft start is in control, in V. Absent = not printed.", "type": "number" },
-                "reference": { "const": "lowerOfSoftStartAndReference" }
+                "reference": { "const": "lowerOfSoftStartAndReference" },
+                "diodeEmulationBelow": { "description": "While the soft-start pin is below this voltage the part forces diode emulation of the synchronous rectifier, whatever its mode pin selects, in V (LM5122: 1.2 V, SNVS954H p23). Absent = not printed.", "type": "number", "exclusiveMinimum": 0 }
             }
         },
         "averageCurrentLimit": {

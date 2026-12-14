@@ -1702,6 +1702,14 @@ TEST_CASE("COMP law: a part that senses its own switch is referred to its contro
     CHECK(e.missing() == Paths{kElPath + "controlInput"});
 }
 
+TEST_CASE("four-switch part: diode emulation forced by the soft start is refused, not ignored", "[ctas][abt2730][forcedemulation]") {
+    json d = lm5175();   // TEST INPUT: the LM5175 sheet prints no such level
+    d["controller"]["manufacturerInfo"]["datasheetInfo"]["electrical"]["softStart"]["diodeEmulationBelow"] = 0.5;
+    const CTAS::CtasConversionError e = typed_error([&] { CTAS::ctas_to_cias(d, ds_fid(), "U1", lm5175_circuit()); });
+    CHECK(e.reason() == CTAS::CtasConversionReason::Unsupported);
+    CHECK(e.missing() == std::vector<std::string>{"manufacturerInfo.datasheetInfo.electrical.softStart.diodeEmulationBelow"});
+}
+
 TEST_CASE("four-switch part: a wired enable pin is refused, not ignored", "[ctas][abt2730][enable]") {
     auto ctx = lm5175_circuit();
     ctx.enableInput = true;

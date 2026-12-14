@@ -1036,6 +1036,12 @@ def main():
     # Alf 2026-12-12 / 13: enable pin, zero-cross comparator, resistor-programmed slope ramp.
     en = {"pin": "UVLO", "startThreshold": {"nominal": 1.2}}
     zc = {"positivePin": "CSP", "negativePin": "CSN", "threshold": {"nominal": 0.006}}
+    # Alf 2026-12-14: diode emulation forced below a soft-start voltage (LM5122 1.2 V), a plain positive number.
+    sst = {"pin": "SS", "chargeCurrent": {"nominal": 1e-5}, "reference": "lowerOfSoftStartAndReference"}
+    cases += [("softStart", ok, i) for ok, i in (
+        (True, sst), (True, {**sst, "diodeEmulationBelow": 1.2}), (False, {**sst, "diodeEmulationBelow": 0}),
+        (False, {**sst, "diodeEmulationBelow": -1.2}), (False, {**sst, "diodeEmulationBelow": {"nominal": 1.2}}),
+        (False, {**sst, "diodeEmulationBelow": None}))]
     pr = {"kind": "programmedByResistor", "k": 6e9, "programmingPin": "SLOPE"}
     without = lambda o, k: {a: b for a, b in o.items() if a != k}
     cases += [("pinThreshold", ok, i) for ok, i in (

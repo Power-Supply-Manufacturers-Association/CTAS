@@ -374,6 +374,106 @@ TEST_CASE("zero-cross detection in-process: the rectifier turns off at the print
     }
 }
 
+// ── diode emulation forced below 1.2 V on the soft-start pin (LM5122 SNVS954H p.23), mode pin at forced PWM ──────────────
+namespace {
+CTAS::CtasContext forced_emulation_circuit() {
+    auto c = delayed_clock();
+    c.internalErrorAmplifier = c.softStart = true;
+    return c;
+}
+std::map<std::string, std::string> forced_emulation_nodes() {
+    auto nodes = kGrounded;
+    for (const char* p : {"ampRef", "eaLowRef", "zcN"}) nodes[p] = "0";
+    return nodes;
+}
+// The amplifier follows FB - min(1.2 V, V(SS)) + `volts`, so COMP sits at `volts` and the soft start acts on the rectifier only.
+std::string comp_at(const std::string& volts) { return "Bfb fb 0 V=V(comp)-(" + volts + ")+min(1.2,V(ss))\n"; }
+// The soft-start pin below the level for the first five periods, above it from the sixth one's on-time.
+const std::string kSoftStart = "Vss ss 0 PWL(0 1.0 21.5e-6 1.0 21.51e-6 1.4)\n";
+}  // namespace
+
+TEST_CASE("forced diode emulation in-process: the rectifier turns off at the printed threshold below the soft-start level, and "
+          "runs to the next clock edge above it", "[ctas][abt2730][forcedemulation][ngspice]") {
+    const bool forcedPwm = GENERATE(true, false);
+    CAPTURE(forcedPwm);
+    auto c = forced_emulation_circuit();
+    if (!forcedPwm) c.lightLoadMode = CTAS::CtasContext::LightLoadMode::AutoLightLoad;
+    // As in the zero-cross test: main switch on to 1.98 us, rectifier from 2.04 us, the pins through 6 mV at 2.82 us.
+    const Sim s = run_leaf(lm5122_forced_emulation(lm5122_supplied()), c, forced_emulation_nodes(),
+                           comp_at("1.6") + kRamp + kRails + kSoftStart +
+                           "Vzc zcP 0 PULSE(0.1 0 1e-6 3e-6 0.02e-6 0.01e-6 4e-6)\n", "1e-08 41e-6 0 5e-9");
+    const auto rise = s.high(true), fall = s.high(false);
+    REQUIRE(rise.size() == 10);
+    CHECK(s.low(true).size() == 10);
+    for (size_t i = 0; i < 10; ++i) {
+        INFO("period " << i);
+        const double edge = kPhase + double(i) * kPeriod;
+        CHECK_THAT(rise[i] - edge, WithinAbs(2.04e-6, 15e-9));
+        const auto off = std::find_if(fall.begin(), fall.end(), [&](double t) { return t > rise[i]; });
+        if (i == 9 && forcedPwm) { CHECK(off == fall.end()); continue; }   // on when the run ends, at the next edge
+        REQUIRE(off != fall.end());
+        CHECK_THAT(*off - edge, WithinAbs(i < 5 || !forcedPwm ? 2.82e-6 : kPeriod, 20e-9));
+    }
+}
+
+TEST_CASE("forced diode emulation in-process: below the soft-start level the rectifier does not turn on at all unless the "
+          "threshold was reached in the main switch's on-time", "[ctas][abt2730][forcedemulation][ngspice]") {
+    // 3 mV throughout (no current to speak of), or 100 mV that comes only after the main switch has turned off.
+    const std::string sense = GENERATE("Vzc zcP 0 DC 3e-3\n", "Vzc zcP 0 PULSE(0 0.1 3.01e-6 0.01e-6 0.01e-6 1.9e-6 4e-6)\n");
+    CAPTURE(sense);
+    const Sim s = run_leaf(lm5122_forced_emulation(lm5122_supplied()), forced_emulation_circuit(), forced_emulation_nodes(),
+                           comp_at("1.6") + kRamp + kRails + kSoftStart + sense, "1e-08 41e-6 0 5e-9");
+    CHECK(s.low(true).size() == 10);
+    CHECK(s.largest("gatesync", "gatesyncdrvlow", 1.1e-6, 21.5e-6) < 1e-3);
+    const auto rise = s.high(true);
+    REQUIRE(rise.size() == 5);
+    for (size_t i = 0; i < 5; ++i) CHECK_THAT(rise[i] - kPhase - double(i + 5) * kPeriod, WithinAbs(2.04e-6, 15e-9));
+}
+
+// The circuit of "internal supply in-process", on the record with the field: FB on COMP, the sense pins at 0 V. Until SS
+// reaches the 1.1 V offset of the COMP law the main switch is off, and its complement would hold the rectifier on.
+TEST_CASE("forced diode emulation in-process: a part starting from its own supply keeps the rectifier off while nothing flows",
+          "[ctas][abt2730][forcedemulation][supply][ngspice]") {
+    auto c = lm5122_circuit();
+    c.internalSupply = c.internalErrorAmplifier = c.softStart = true;
+    auto nodes = kGrounded;
+    for (const char* p : {"ampRef", "eaLowRef", "pgnd", "isenseP", "zcP", "zcN", "gateSyncDrvLow"}) nodes[p] = "0";
+    for (const char* p : {"drvHigh", "gateSyncDrvHigh"}) nodes[p] = "vcc";
+    nodes["fb"] = "comp";
+    const Sim s = run_leaf(lm5122_forced_emulation(lm5122_supplied()), c, nodes,
+                           "Vin vin 0 DC 12\nCvcc vcc 0 1e-7\nCss ss 0 1e-9\nVgl gateSyncDrvLow 0 DC 0\nRcomp comp 0 1e6\n",
+                           "1e-08 300e-6 0 5e-8 uic");
+    CHECK(s.largest("gatesync", "0", 0.0, 300e-6) < 1e-3);
+    CHECK(s.largest("gate", "0", 0.0, 300e-6) > 7.0);
+    CHECK(s.v.at("ss").back() > 2.0);
+}
+
+// A boost stage with its output already at 24 V from 12 V: 10 uH, 5 mohm, body diodes. COMP at 1.2 V asks for a 2 A peak, so
+// the current is back at zero 0.6 us before each clock edge. Forced PWM then pulls it negative at 1.2 A/us.
+TEST_CASE("forced diode emulation in-process: a pre-biased output drives no reverse current below the soft-start level",
+          "[ctas][abt2730][forcedemulation][ngspice]") {
+    auto nodes = forced_emulation_nodes();
+    nodes["zcP"] = nodes["isenseP"] = "csp";
+    nodes["zcN"] = nodes["isenseM"] = "csn";
+    nodes["gateSyncDrvLow"] = "0";
+    const Sim s = run_leaf(lm5122_forced_emulation(lm5122_supplied()), forced_emulation_circuit(), nodes,
+                           comp_at("1.2") + "Vgl gateSyncDrvLow 0 DC 0\nVvcc drvHigh 0 DC 7.6\nVbst gateSyncDrvHigh 0 DC 7.6\n" + kSoftStart +
+                           "Vin csp 0 DC 12\nRs csp csn 5m\nL1 csn sw 10u IC=0\nVout out 0 DC 24\nRsw sw 0 10k\n"
+                           "Slo sw 0 gate 0 SWM\nShi out sw gateSync 0 SWM\n.model SWM SW(Vt=3 Vh=0.5 Ron=5m Roff=1e6)\n"
+                           "Dlo 0 sw DB\nDhi sw out DB\n.model DB D(IS=1e-12 N=1 RS=1m)\n", "1e-08 41e-6 0 5e-9 uic");
+    double before = 0.0, after = 0.0, peak = 0.0;   // A
+    for (size_t i = 0; i < s.t.size(); ++i) {
+        const double a = (s.v.at("csp")[i] - s.v.at("csn")[i]) / 5e-3;
+        double& lowest = s.t[i] < 21.5e-6 ? before : after;
+        lowest = std::min(lowest, a);
+        peak = std::max(peak, a);
+    }
+    CHECK_THAT(peak, WithinAbs(2.0, 0.1));
+    CHECK(before > -0.02);
+    CHECK(after < -0.5);
+    CHECK(s.high(true).size() == 10);   // it does conduct while the current is above the threshold
+}
+
 // ── the band over which a charging current falls to zero at its printed level (kChargeBand) ─────────────────────────────
 // PMP21274's parts around the LM5122's VCC, its VIN pin and its bootstrap: 3.3 ohm and 0.47 uF (13 mohm) on VIN, 1 uF (45
 // mohm) on VCC, a diode and 0.1 uF (40 ohm) to a switch node that the low-side gate pulls to ground from 300 us on.

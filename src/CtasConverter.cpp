@@ -2047,6 +2047,12 @@ SoftStartModel parse_soft_start(const json& ds) {
         fail(CtasConversionReason::Unsupported, {p + "reference"}, "softStart reference is not lowered");
     if (!(m.chargeCurrent > 0.0))
         fail(CtasConversionReason::InvalidDatasheetValue, {p + "chargeCurrent"}, "softStart chargeCurrent must be > 0");
+    if (ss.contains("diodeEmulationBelow")) {
+        m.diodeEmulationBelow = printed_number(ss, p, "diodeEmulationBelow");
+        if (!(*m.diodeEmulationBelow > 0.0 && *m.diodeEmulationBelow < m.clampVoltage))
+            fail(CtasConversionReason::InvalidDatasheetValue, {p + "diodeEmulationBelow", p + "clampVoltage"},
+                 "softStart diodeEmulationBelow must lie between 0 and the voltage the soft-start pin is clamped to");
+    }
     return m;
 }
 
@@ -2658,15 +2664,21 @@ void add_run_permission(json& leaf, const std::optional<InternalSupply>& supply,
 
 // The soft-start pin (CtasContext::softStart): port ss, charged from the controller's ground (errM) as in the four-switch
 // leaf. With an internal supply or an enable pin the current flows only once they allow the part to run (LM5122 SNVS954H p.19).
-// add_error_amplifier then regulates to min(V_ref, V(ss) + referenceOffset).
-void add_soft_start(json& leaf, const SoftStartModel& m, bool afterSupply) {
+// add_error_amplifier then regulates to min(V_ref, V(ss) + referenceOffset). With diodeEmulationBelow the component
+// SsEmulation drives the net forcedEmulation that add_synchronous_output reads: 1 while V(ss) is below that level.
+void add_soft_start(json& leaf, const SoftStartModel& m, bool afterSupply, const CtasContext& context) {
     std::string i = soft_start_current(m);
     if (afterSupply) i = "v(u,ref)*(" + i + ")";
     leaf["components"].push_back(comp("Iss", controlled_i_atom("a", "s", i)));
     bool grounded = false;
     for (auto& c : leaf.at("connections")) {
         auto& eps = c.at("endpoints");
-        if (std::find(eps.begin(), eps.end(), P("errM")) != eps.end()) { eps.push_back(C("Iss", "a")); grounded = true; }
+        if (std::find(eps.begin(), eps.end(), P("errM")) != eps.end()) {
+            eps.push_back(C("Iss", "a"));
+            if (m.diodeEmulationBelow) eps.push_back(C("SsEmulation", "a"));
+            grounded = true;
+        }
+        if (m.diodeEmulationBelow && c.at("name") == "forcedEmulation") eps.push_back(C("SsEmulation", "out"));
         if (afterSupply && c.at("name") == "supplyOk") eps.push_back(C("Iss", "u"));
     }
     if (!grounded)
@@ -2674,6 +2686,12 @@ void add_soft_start(json& leaf, const SoftStartModel& m, bool afterSupply) {
     leaf["ports"].push_back(port("ss"));
     leaf["connections"].push_back(cn("ss", {P("ss"), C("Iss", "s")}));
     if (afterSupply) ground_net(leaf)["endpoints"].push_back(C("Iss", "ref"));
+    if (m.diodeEmulationBelow) {
+        leaf["components"].push_back(comp("SsEmulation", controlled_v_atom(
+            smooth_step("((" + num(*m.diodeEmulationBelow) + ")-v(s,a))", solver_voltage_tolerance(context)))));
+        leaf["connections"].back()["endpoints"].push_back(C("SsEmulation", "s"));
+        ground_net(leaf)["endpoints"].push_back(C("SsEmulation", "ref"));
+    }
 }
 
 // The gate output of a leaf lowered on 0 / 1 logic is rebuilt on the part's pin voltages (gate_drive_levels): the
@@ -2720,9 +2738,9 @@ bool is_logic_mode_pin(const json& modePin) {
     return false;
 }
 
-// How the circuit runs the synchronous rectifier: complementary gates (nullopt), or diode emulation, which turns it off at
-// the printed threshold (electrical.zeroCrossDetection). Anything else is refused.
-std::optional<ZeroCrossDetection> rectifier_mode(const json& peas, const CtasContext& context) {
+// The light-load mode the part's mode pin (or its record) gives the synchronous rectifier: complementary gates (nullopt), or
+// diode emulation, which turns it off at the printed threshold (electrical.zeroCrossDetection). Anything else is refused.
+std::optional<ZeroCrossDetection> selected_emulation(const json& peas, const CtasContext& context) {
     const json& el = datasheet_of(controller_of(peas))->at("electrical");
     const std::string ep = kDs + "electrical.";
     if (el.contains("modePin")) {
@@ -2749,6 +2767,29 @@ std::optional<ZeroCrossDetection> rectifier_mode(const json& peas, const CtasCon
     return std::nullopt;
 }
 
+// How the leaf runs the synchronous rectifier: complementary to the main switch, in diode emulation because the mode pin
+// selects it, in diode emulation while the soft start forces it, or both.
+struct RectifierMode {
+    std::optional<ZeroCrossDetection> zeroCross;   // the turn-off comparator; absent: complementary gates throughout
+    bool selected = false;                         // the mode pin selects diode emulation
+    bool forcedInSoftStart = false;                // softStart.diodeEmulationBelow, in a leaf that models the soft-start pin
+};
+RectifierMode rectifier_mode(const json& peas, const CtasContext& context) {
+    RectifierMode m;
+    m.zeroCross = selected_emulation(peas, context);
+    m.selected = m.zeroCross.has_value();
+    if (!context.softStart) return m;   // no soft-start phase in this leaf
+    const std::optional<SoftStartModel> ss = soft_start(peas);
+    if (!ss || !ss->diodeEmulationBelow) return m;
+    m.forcedInSoftStart = true;
+    if (!m.zeroCross) m.zeroCross = zero_cross_detection(peas);
+    if (!m.zeroCross)
+        fail(CtasConversionReason::MissingDatasheetField, {kDs + "electrical.zeroCrossDetection"},
+             "the part forces diode emulation during soft start, and the record states no threshold that turns the "
+             "synchronous rectifier off");
+    return m;
+}
+
 // A scheme's one 0 / 1 gate command q becomes two complementary commands with dead time: port gate (the main switch) and
 // port gateSync (the synchronous rectifier), each still 0 / 1 logic for rebuild_gate_port. Per output, with
 // c = smooth_step(q - 0.5) for the main switch and 1 - that for the rectifier, and t its printed turn-on delay (the dead
@@ -2767,10 +2808,19 @@ std::optional<ZeroCrossDetection> rectifier_mode(const json& peas, const CtasCon
 // In diode emulation (zc) the rectifier's output also passes through the latch Zero, so it stays off for the rest of the
 // cycle: set when V(zcP, zcN) <= threshold while the rectifier is on (ZeroSet: not in the dead time, when a switch-node
 // sense still reads the main switch), reset while the main switch is commanded on.
-// Not modelled: the diode emulation these parts force during soft start, and the skip-cycle comparator on COMP some of them
-// pair with it (LM5122 MODE), for which the record has no fields.
-void add_synchronous_output(json& leaf, const SynchronousGateDrive& s, const std::optional<ZeroCrossDetection>& zc,
-                            const CtasContext& context) {
+// While the soft start forces diode emulation (net forcedEmulation = 1, driven by add_soft_start) the same latch also holds
+// the printed turn-on condition (LM5122 SNVS954H p.22: the rectifier turns on only if the threshold was reached during the
+// main switch's on-time), so a rectifier without current never turns on:
+//   set    also by V(zcP, zcN) <= threshold at any time, not only while the rectifier is on;
+//   reset  (ZeroReset) only while the main switch is commanded on AND V(zcP, zcN) is above the threshold.
+// The pins must then read the inductor's current in the main switch's on-time too, as CSP / CSN do. The record has one
+// threshold, so the 1 mV between the sheet's rising 7 mV and falling 6 mV is not modelled. Once the soft-start pin passes its
+// level nothing sets the latch any more (forced PWM), and the next main-switch command resets it, so a rectifier that is
+// off stays off until that pulse, the one the sheet ends the forced mode with.
+// Not modelled, the record having no fields for them: the one-shot main-switch pulse at the end of a soft start without
+// pulses (LM5122, 350 ns), and the skip-cycle comparator on COMP some parts pair with diode emulation (LM5122 MODE).
+void add_synchronous_output(json& leaf, const SynchronousGateDrive& s, const RectifierMode& mode, const CtasContext& context) {
+    const std::optional<ZeroCrossDetection>& zc = mode.zeroCross;
     const double w = solver_voltage_tolerance(context);
     if (!(w < 2.0))
         fail(CtasConversionReason::InvalidSimulationSetting, {"context.solverVoltageTolerance"},
@@ -2811,20 +2861,34 @@ void add_synchronous_output(json& leaf, const SynchronousGateDrive& s, const std
             nets.push_back(cn(o.port.c_str(), {C(latch.c_str(), "outPlus"), P(o.port.c_str())}));
             continue;
         }
-        leaf["components"].push_back(comp("ZeroSet", controlled_v_atom("v(on,ref)*" +
+        // When reading the threshold sets the latch: while the rectifier is on (selected), while forced, or either.
+        const std::string reads = !mode.forcedInSoftStart ? "v(on,ref)" : mode.selected ? "max(v(on,ref),v(f,ref))" : "v(f,ref)";
+        leaf["components"].push_back(comp("ZeroSet", controlled_v_atom(reads + "*" +
             smooth_step("((" + num(zc->threshold) + ")-v(zp,zn))", w))));
         leaf["components"].push_back(comp("Zero", latch_atom(0.5, 0.5, 1.0, 0.0, "reset")));
         leaf["components"].push_back(comp("ZeroOff", controlled_v_atom("v(on,ref)*(1-v(z,ref))")));
-        taps.push_back(C("Zero", "resetPlus"));
+        std::vector<json> onNet{C(latch.c_str(), "outPlus"), C("ZeroOff", "on")};
+        if (!mode.forcedInSoftStart || mode.selected) onNet.insert(onNet.begin() + 1, C("ZeroSet", "on"));
+        if (mode.forcedInSoftStart) {
+            leaf["components"].push_back(comp("ZeroReset", controlled_v_atom("v(q,ref)*max(1-v(f,ref)," +
+                smooth_step("(v(zp,zn)-(" + num(zc->threshold) + "))", w) + ")")));
+            taps.push_back(C("ZeroReset", "q"));
+            gnd.push_back(C("ZeroReset", "ref"));
+            nets.push_back(cn("zeroReset", {C("ZeroReset", "out"), C("Zero", "resetPlus")}));
+            nets.push_back(cn("forcedEmulation", {C("ZeroSet", "f"), C("ZeroReset", "f")}));
+        } else {
+            taps.push_back(C("Zero", "resetPlus"));
+        }
         for (const json& e : {C("ZeroSet", "ref"), C("Zero", "setMinus"), C("Zero", "resetMinus"), C("Zero", "outMinus"), C("ZeroOff", "ref")})
             gnd.push_back(e);
-        nets.push_back(cn("gateSyncOn", {C(latch.c_str(), "outPlus"), C("ZeroSet", "on"), C("ZeroOff", "on")}));
+        nets.push_back(cn("gateSyncOn", onNet));
         nets.push_back(cn("zeroSet", {C("ZeroSet", "out"), C("Zero", "setPlus")}));
         nets.push_back(cn("zeroCrossed", {C("Zero", "outPlus"), C("ZeroOff", "z")}));
         nets.push_back(cn(o.port.c_str(), {C("ZeroOff", "out"), P(o.port.c_str())}));
         for (const auto& [k, pin] : std::vector<std::pair<const char*, const char*>>{{"zcP", "zp"}, {"zcN", "zn"}}) {
             leaf["ports"].push_back(port(k));
             nets.push_back(cn(k, {P(k), C("ZeroSet", pin)}));
+            if (mode.forcedInSoftStart) nets.back()["endpoints"].push_back(C("ZeroReset", pin));
         }
     }
     for (const auto& t : taps) (*command)["endpoints"].push_back(t);   // before connections grows: command points into it
@@ -3154,6 +3218,9 @@ FsbbModel parse_fsbb(const json& peas) {
     m.bootHyst = num_at(bs, kEl + "uvlo[side=floating].", "hysteresisVoltage", MD);
     m.uvlo = parse_supply_uvlo(ds);
     m.ss = parse_soft_start(ds);
+    if (m.ss.diodeEmulationBelow)
+        fail(CtasConversionReason::Unsupported, {kEl + "softStart.diodeEmulationBelow"},
+             "the four-switch buck-boost leaf does not model diode emulation forced by the soft start");
     // Average current limit (optional block).
     if (el.contains("averageCurrentLimit")) {
         const json& a = el.at("averageCurrentLimit");
@@ -4358,9 +4425,9 @@ static json lower_leaf(const json& peas, const std::string& name, const CtasCont
         law ? gate_drive_levels(peas) : std::nullopt;
     // Two outputs (high side + low side): the scheme drives the main switch, the other is its synchronous rectifier.
     const std::optional<SynchronousGateDrive> sync = levels ? synchronous_gate_drive(peas) : std::nullopt;
-    const std::optional<ZeroCrossDetection> zeroCross = sync ? rectifier_mode(peas, context) : std::nullopt;
+    const RectifierMode rectifier = sync ? rectifier_mode(peas, context) : RectifierMode{};
     json leaf = lower_scheme(peas, name, context, levels.has_value());
-    if (sync) add_synchronous_output(leaf, *sync, zeroCross, context);
+    if (sync) add_synchronous_output(leaf, *sync, rectifier, context);
     std::optional<InternalSupply> supply;
     std::optional<EnableInput> enable;
     if (context.internalSupply) {
@@ -4394,7 +4461,11 @@ static json lower_leaf(const json& peas, const std::string& name, const CtasCont
             if (!ss)
                 fail(CtasConversionReason::MissingDatasheetField, {kDs + "electrical.softStart"},
                      "the circuit wires the controller's soft-start pin, and the record states no softStart");
-            add_soft_start(leaf, *ss, supply || enable);
+            if (ss->diodeEmulationBelow && !sync)
+                fail(CtasConversionReason::Unsupported, {kDs + "electrical.softStart.diodeEmulationBelow"},
+                     "the part forces diode emulation of its synchronous rectifier during soft start, and the lowered leaf "
+                     "drives no synchronous rectifier");
+            add_soft_start(leaf, *ss, supply || enable, context);
         }
         add_error_amplifier(leaf, error_amplifier(peas), context, ss ? std::optional<double>(ss->referenceOffset) : std::nullopt);
     } else if (context.softStart) {

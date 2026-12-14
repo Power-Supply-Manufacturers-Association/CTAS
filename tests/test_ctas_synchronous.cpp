@@ -372,6 +372,48 @@ TEST_CASE("zero-cross detection: read as printed, and its pins are ports only in
     check_refusal(typed_error([&] { lower(x, c); }), CtasConversionReason::InvalidDatasheetValue, {zp + "negativePin"});
 }
 
+TEST_CASE("forced diode emulation: read as printed, in the leaf only with the soft-start pin, refused without its comparator",
+          "[ctas][abt2730][forcedemulation]") {
+    const std::string field = kEl + "softStart.diodeEmulationBelow";
+    const json plain = lm5122_zero_cross(lm5122_supplied()), d = lm5122_forced_emulation(lm5122_supplied());
+    CHECK_FALSE(CTAS::soft_start(plain)->diodeEmulationBelow);
+    REQUIRE(CTAS::soft_start(d)->diodeEmulationBelow);
+    CHECK_THAT(*CTAS::soft_start(d)->diodeEmulationBelow, WithinRel(1.2, 1e-12));
+
+    using Mode = CTAS::CtasContext::LightLoadMode;
+    for (const Mode mode : {Mode::ForcedPwm, Mode::AutoLightLoad}) {
+        CAPTURE(mode == Mode::ForcedPwm);
+        auto c = lm5122_circuit();
+        c.lightLoadMode = mode;
+        CHECK(lower(d, c) == lower(plain, c));   // the circuit does not wire the soft-start pin: the mode pin alone decides
+        c.softStart = c.internalErrorAmplifier = true;
+        const json leaf = lower(d, c);
+        for (const char* p : {"ss", "zcP", "zcN"}) { INFO(p); CHECK(has_port(leaf, p)); }
+        emit(leaf);
+        CHECK(has_port(lower(plain, c), "zcP") == (mode == Mode::AutoLightLoad));
+        c.internalSupply = true;
+        emit(lower(d, c));
+    }
+
+    auto c = lm5122_circuit();
+    c.softStart = c.internalErrorAmplifier = true;
+    json x = d;
+    lm5122_electrical(x).erase("zeroCrossDetection");
+    check_refusal(typed_error([&] { lower(x, c); }), CtasConversionReason::MissingDatasheetField, {kEl + "zeroCrossDetection"});
+    for (const double v : {0.0, -1.2, 5.0}) {   // 5 V: SS never rises past its clamp
+        CAPTURE(v);
+        x = d;
+        lm5122_electrical(x)["softStart"]["diodeEmulationBelow"] = v;
+        check_refusal(typed_error([&] { lower(x, c); }), CtasConversionReason::InvalidDatasheetValue,
+                      {field, kEl + "softStart.clampVoltage"});
+    }
+    x = d;   // a single-gate part (test input) has no rectifier to force
+    for (auto& p : lm5122_datasheet(x)["pins"])
+        if (p.at("name") == "LO") p["function"] = "gate";
+    lm5122_electrical(x)["gateDrive"]["outputLevels"].erase(0);
+    check_refusal(typed_error([&] { lower(x, c); }), CtasConversionReason::Unsupported, {field});
+}
+
 TEST_CASE("unsimulated pins: RES and OPT of the LM5122 family carry their label, other parts none", "[ctas][abt2730][unsimulated]") {
     using F = CTAS::UnsimulatedFunction;
     using Pins = std::vector<std::pair<std::string, F>>;

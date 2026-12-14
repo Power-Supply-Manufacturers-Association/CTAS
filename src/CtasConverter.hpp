@@ -388,9 +388,17 @@ struct InternalSupply {
 std::optional<InternalSupply> internal_supply(const nlohmann::json& peas);
 
 // The printed soft start (electrical.softStart): chargeCurrent into the pin's capacitor up to clampVoltage; the error
-// amplifier regulates to the lower of the reference and V(pin) + referenceOffset.
-struct SoftStartModel { std::string pin; double chargeCurrent = 0.0, clampVoltage = 0.0, referenceOffset = 0.0; };
-// nullopt when the record states no softStart. Throws MissingDatasheetField for a value it does not print.
+// amplifier regulates to the lower of the reference and V(pin) + referenceOffset. While V(pin) is below diodeEmulationBelow
+// the part runs its synchronous rectifier in diode emulation whatever its mode pin says (LM5122 SNVS954H p.23); a leaf with
+// CtasContext::softStart then has the ports of zero_cross_detection in either light-load mode, and needs that block. A
+// leaf without softStart has no soft-start phase: there the mode pin alone decides, and the field is not read.
+struct SoftStartModel {
+    std::string pin;
+    double chargeCurrent = 0.0, clampVoltage = 0.0, referenceOffset = 0.0;
+    std::optional<double> diodeEmulationBelow;   // V; absent: the record prints no forced diode emulation
+};
+// nullopt when the record states no softStart. Throws MissingDatasheetField for a value it does not print,
+// InvalidDatasheetValue for a diodeEmulationBelow that is not between 0 and clampVoltage.
 std::optional<SoftStartModel> soft_start(const nlohmann::json& peas);
 
 // The printed enable / line-UVLO pin (electrical.enable). The gates are held off until V(pin) exceeds startThreshold and
@@ -407,7 +415,8 @@ struct EnableInput {
 std::optional<EnableInput> enable_input(const nlohmann::json& peas);
 
 // The printed diode-emulation comparator (electrical.zeroCrossDetection): the synchronous switch turns off, for the rest of
-// the cycle, when V(positivePin) - V(negativePin) falls to threshold. Read in LightLoadMode::AutoLightLoad only.
+// the cycle, when V(positivePin) - V(negativePin) falls to threshold. Read in LightLoadMode::AutoLightLoad, and in either
+// mode when the soft start forces diode emulation (SoftStartModel::diodeEmulationBelow with CtasContext::softStart).
 struct ZeroCrossDetection {
     std::string positivePin, negativePin;
     double threshold = 0.0;   // V, signed
@@ -463,7 +472,8 @@ std::optional<GateDriveLevels> gate_drive_levels(const nlohmann::json& peas);
 // buckConverter = high side; boostConverter / flybackConverter / sepicConverter = low side), the other output is the
 // synchronous rectifier, complementary to it with the printed dead times (gateDrive.deadTimes). The circuit
 // must settle its light-load mode: CtasContext::lightLoadMode (electrical.modePin) ForcedPwm, or AutoLightLoad with
-// electrical.zeroCrossDetection in the record; or electrical.lightLoadMode 'none'.
+// electrical.zeroCrossDetection in the record; or electrical.lightLoadMode 'none'. A printed soft start may force diode
+// emulation on top of it (SoftStartModel::diodeEmulationBelow).
 struct SynchronousGateDrive {
     enum class MainSwitch { HighSide, LowSide } mainSwitch;
     GateDriveLevels synchronous;      // pinPorts: the output pin -> gateSync (split: gateSync / gateSyncSink), its rails ->

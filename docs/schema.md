@@ -239,8 +239,11 @@ pin's `function` is a gate-drive role (`gate`, `pwmOutput`, `gateHighSide`, `gat
   refresh 4.45 V; LM5176 prints no refresh threshold).
 - `electrical.currentMode.valleyLimitVoltage` (V, signed, measured as V(currentSense.pin) − V(currentSense.returnPin); LM5175
   −0.076 V). `maxThresholdVoltage` keeps the peak limit in the same convention (LM5175 +0.170 V).
-- `electrical.softStart` `{pin*, chargeCurrent*, clampVoltage, referenceOffset, reference*: lowerOfSoftStartAndReference}`:
-  the amplifier regulates to min(referenceVoltage, V(SS) + referenceOffset) (LM5175 5.65 µA, 1.27 V, −15 mV, p6).
+- `electrical.softStart` `{pin*, chargeCurrent*, clampVoltage, referenceOffset, reference*: lowerOfSoftStartAndReference,
+  diodeEmulationBelow}`: the amplifier regulates to min(referenceVoltage, V(SS) + referenceOffset) (LM5175 5.65 µA, 1.27 V,
+  −15 mV, p6). `diodeEmulationBelow` (number, V, > 0): while the soft-start pin is below this voltage the part forces diode
+  emulation of the synchronous rectifier, whatever its mode pin selects (LM5122 1.2 V, SNVS954H p23); the turn-off threshold is
+  `zeroCrossDetection`.
 - `electrical.enable` `{pin*, startThreshold*, stopThreshold | hysteresisVoltage, standbyThreshold, hysteresisCurrent}` (dWT; V, A;
   the shared shape `$defs/pinThreshold`, a falling level or the printed difference but not both): the enable / programmable
   line-UVLO pin the design's divider drives (LM5122 `UVLO` 1.17/1.2/1.23 V, 0.3/0.4/0.5 V, 7/10/13 µA, p7). `electrical.uvlo`

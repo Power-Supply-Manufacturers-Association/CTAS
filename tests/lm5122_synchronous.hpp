@@ -10,6 +10,7 @@
 #include <fstream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 inline nlohmann::json& lm5122_datasheet(nlohmann::json& d) { return d["controller"]["manufacturerInfo"]["datasheetInfo"]; }
 inline nlohmann::json& lm5122_electrical(nlohmann::json& d) { return lm5122_datasheet(d)["electrical"]; }
@@ -58,4 +59,10 @@ inline nlohmann::json lm5122_zero_cross(nlohmann::json d) {
     lm5122_electrical(d)["zeroCrossDetection"] = {{"positivePin", "CSP"}, {"negativePin", "CSN"},
                                                   {"threshold", {{"minimum", 0.5e-3}, {"nominal", 6e-3}, {"maximum", 12e-3}}}};
     return d;
+}
+// + the soft-start voltage below which the part forces diode emulation, 1.2 V (p.23), next to that comparator. On a record
+// with softStart (lm5122_supplied).
+inline nlohmann::json lm5122_forced_emulation(nlohmann::json d) {
+    lm5122_electrical(d).at("softStart")["diodeEmulationBelow"] = 1.2;
+    return lm5122_zero_cross(std::move(d));
 }
