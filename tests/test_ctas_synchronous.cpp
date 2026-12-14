@@ -1,0 +1,411 @@
+// A controller with a high-side and a low-side gate output: the scheme drives the main switch, the other output is its
+// synchronous rectifier (ABT #2730).
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+
+#include "CtasConverter.hpp"
+#include "CiasCircuitConverter.hpp"
+#include "lm5122_synchronous.hpp"
+
+#include <algorithm>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+using json = nlohmann::json;
+using Catch::Matchers::ContainsSubstring;
+using Catch::Matchers::WithinRel;
+using CTAS::CtasConversionError;
+using CTAS::CtasConversionReason;
+using MainSwitch = CTAS::SynchronousGateDrive::MainSwitch;
+
+namespace {
+const std::string kEl = "manufacturerInfo.datasheetInfo.electrical.";
+const std::string kTopologies = "manufacturerInfo.datasheetInfo.function.intendedTopologies";
+
+template <class F>
+CtasConversionError typed_error(F&& f) {
+    try {
+        f();
+    } catch (const CtasConversionError& e) {
+        return e;
+    }
+    FAIL("expected a CtasConversionError");
+    throw std::logic_error("unreachable");
+}
+void check_refusal(const CtasConversionError& e, CtasConversionReason reason, const std::vector<std::string>& fields) {
+    CHECK(e.reason() == reason);
+    CHECK(e.missing() == fields);
+}
+json lower(const json& d, const CTAS::CtasContext& c) {
+    return CTAS::ctas_to_cias(d, PEAS::Fidelity(PEAS::Fidelity::Origin::DATASHEET), "U1", c);
+}
+std::string emit(const json& leaf) {
+    const auto circuit = CIAS::CiasCircuit::from_json(leaf);
+    for (const auto& p : CIAS::validate_cias_structure(circuit)) FAIL("CIAS structural problem: " + p);
+    return CIAS::CiasCircuitConverter(CIAS::CircuitSimulator::Ngspice).to_subckt(circuit);
+}
+}  // namespace
+
+TEST_CASE("synchronous outputs: the intended topologies place the main switch; gate and gateSync take their own pins",
+          "[ctas][abt2730][synchronous]") {
+    using Ports = std::vector<std::pair<std::string, std::string>>;
+    const Ports lowMain{{"VCC", "drvHigh"}, {"PGND", "drvLow"}, {"LO", "gate"}};
+    const Ports highMain{{"BST", "drvHigh"}, {"SW", "drvLow"}, {"HO", "gate"}};
+    const Ports lowSync{{"VCC", "gateSyncDrvHigh"}, {"PGND", "gateSyncDrvLow"}, {"LO", "gateSync"}};
+    const Ports highSync{{"BST", "gateSyncDrvHigh"}, {"SW", "gateSyncDrvLow"}, {"HO", "gateSync"}};
+    json d = lm5122_synchronous();
+    for (const char* t : {"boostConverter", "flybackConverter", "sepicConverter", "buckConverter"}) {
+        INFO(t);
+        lm5122_datasheet(d)["function"]["intendedTopologies"] = {t};
+        const bool high = std::string(t) == "buckConverter";
+        const auto s = CTAS::synchronous_gate_drive(d);
+        REQUIRE(s);
+        CHECK(s->mainSwitch == (high ? MainSwitch::HighSide : MainSwitch::LowSide));
+        CHECK(s->synchronous.pinPorts == (high ? lowSync : highSync));
+        CHECK(CTAS::gate_drive_levels(d)->pinPorts == (high ? highMain : lowMain));
+        // The order of the two entries carries no meaning.
+        json r = d;
+        auto& ol = lm5122_electrical(r)["gateDrive"]["outputLevels"];
+        std::reverse(ol.begin(), ol.end());
+        CHECK(CTAS::synchronous_gate_drive(r)->synchronous.pinPorts == s->synchronous.pinPorts);
+        CHECK(CTAS::gate_drive_levels(r)->pinPorts == CTAS::gate_drive_levels(d)->pinPorts);
+    }
+}
+
+TEST_CASE("synchronous outputs: a part printing one gate output, or none, has no synchronous output",
+          "[ctas][abt2730][synchronous]") {
+    json d = lm5122_synchronous();
+    for (auto& p : lm5122_datasheet(d)["pins"])
+        if (p.at("name") == "LO") p["function"] = "gate";   // test input: a single-gate part
+    lm5122_electrical(d)["gateDrive"]["outputLevels"].erase(0);
+    CHECK_FALSE(CTAS::synchronous_gate_drive(d));
+    CHECK(CTAS::gate_drive_levels(d)->output.pin == "LO");
+    CHECK(emit(lower(d, lm5122_circuit())).find("gateSync") == std::string::npos);
+    lm5122_electrical(d)["gateDrive"].erase("outputLevels");
+    CHECK_FALSE(CTAS::synchronous_gate_drive(d));
+}
+
+TEST_CASE("synchronous outputs: topologies that do not place the main switch, and other pairs, refuse typed",
+          "[ctas][abt2730][synchronous]") {
+    const std::string ol = kEl + "gateDrive.outputLevels";
+    json d = lm5122_synchronous();
+    auto& topologies = lm5122_datasheet(d)["function"]["intendedTopologies"];
+    topologies = {"buckConverter", "boostConverter"};
+    check_refusal(typed_error([&] { CTAS::synchronous_gate_drive(d); }), CtasConversionReason::Unsupported, {kTopologies});
+    check_refusal(typed_error([&] { CTAS::gate_drive_levels(d); }), CtasConversionReason::Unsupported, {kTopologies});
+    topologies = {"halfBridgeConverter"};
+    check_refusal(typed_error([&] { CTAS::gate_drive_levels(d); }), CtasConversionReason::Unsupported, {kTopologies});
+    topologies = json::array();
+    check_refusal(typed_error([&] { CTAS::gate_drive_levels(d); }), CtasConversionReason::MissingDatasheetField, {kTopologies});
+    lm5122_datasheet(d)["function"].erase("intendedTopologies");
+    check_refusal(typed_error([&] { CTAS::gate_drive_levels(d); }), CtasConversionReason::MissingDatasheetField, {kTopologies});
+    // Two high-side gates, or three outputs.
+    d = lm5122_synchronous();
+    for (auto& p : lm5122_datasheet(d)["pins"])
+        if (p.at("name") == "LO") p["function"] = "gateHighSide";
+    check_refusal(typed_error([&] { CTAS::gate_drive_levels(d); }), CtasConversionReason::Unsupported, {ol});
+    d = lm5122_synchronous();
+    const json third = lm5122_electrical(d)["gateDrive"]["outputLevels"][0];
+    lm5122_electrical(d)["gateDrive"]["outputLevels"].push_back(third);
+    check_refusal(typed_error([&] { CTAS::gate_drive_levels(d); }), CtasConversionReason::Unsupported, {ol});
+    d = lm5122_synchronous();
+    lm5122_datasheet(d).erase("pins");
+    check_refusal(typed_error([&] { CTAS::gate_drive_levels(d); }), CtasConversionReason::MissingDatasheetField,
+                  {"manufacturerInfo.datasheetInfo.pins"});
+}
+
+TEST_CASE("synchronous outputs: dead times come from their named edges, resolved; a missing, repeated or zero one refuses",
+          "[ctas][abt2730][synchronous]") {
+    const std::string p = kEl + "gateDrive.deadTimes";
+    json d = lm5122_synchronous();
+    auto& dt = lm5122_electrical(d)["gateDrive"]["deadTimes"];
+    dt = {{{"edge", "lowSideOffToHighSideOn"}, {"value", {{"nominal", 60e-9}}}},   // test inputs: distinct values,
+          {{"edge", "legAB"}, {"value", {{"nominal", 1e-9}}}},                     // another edge, and bounds only
+          {{"edge", "highSideOffToLowSideOn"}, {"value", {{"minimum", 70e-9}, {"maximum", 90e-9}}}}};
+    const auto s = CTAS::synchronous_gate_drive(d);
+    CHECK_THAT(s->highOffToLowOn, WithinRel(80e-9, 1e-12));
+    CHECK_THAT(s->lowOffToHighOn, WithinRel(60e-9, 1e-12));
+    // Main switch on the low side: LO waits highOffToLowOn (80 ns), HO lowOffToHighOn (60 ns).
+    const std::string net = emit(lower(d, lm5122_circuit()));
+    INFO(net);
+    // Time constants 80 ns / ln 2 and 60 ns / ln 2: the state crosses 1 (half of 2) after the delay.
+    CHECK_THAT(net, ContainsSubstring("*(2-V(gateDelay,0))/(1.154156033e-07)"));
+    CHECK_THAT(net, ContainsSubstring("*(2-V(gateSyncDelay,0))/(8.656170245e-08)"));
+    json x = d;
+    auto& xt = lm5122_electrical(x)["gateDrive"]["deadTimes"];
+    xt.erase(0);
+    check_refusal(typed_error([&] { CTAS::synchronous_gate_drive(x); }), CtasConversionReason::MissingDatasheetField,
+                  {p + "[lowSideOffToHighSideOn]"});
+    xt = dt; xt.erase(2);
+    check_refusal(typed_error([&] { CTAS::synchronous_gate_drive(x); }), CtasConversionReason::MissingDatasheetField,
+                  {p + "[highSideOffToLowSideOn]"});
+    xt = dt; xt.push_back(dt[0]);
+    check_refusal(typed_error([&] { CTAS::synchronous_gate_drive(x); }), CtasConversionReason::InvalidDatasheetValue, {p});
+    xt = dt; xt[0]["value"] = {{"nominal", 0.0}};
+    check_refusal(typed_error([&] { CTAS::synchronous_gate_drive(x); }), CtasConversionReason::InvalidDatasheetValue, {p});
+    lm5122_electrical(x)["gateDrive"].erase("deadTimes");
+    check_refusal(typed_error([&] { CTAS::synchronous_gate_drive(x); }), CtasConversionReason::MissingDatasheetField, {p});
+}
+
+TEST_CASE("synchronous outputs: only forced PWM is lowered; the circuit's mode level or lightLoadMode 'none' says so",
+          "[ctas][abt2730][synchronous]") {
+    const json d = lm5122_synchronous();
+    auto c = lm5122_circuit();
+    c.lightLoadMode.reset();
+    check_refusal(typed_error([&] { lower(d, c); }), CtasConversionReason::MissingCircuitValue, {"context.lightLoadMode"});
+    c.lightLoadMode = CTAS::CtasContext::LightLoadMode::AutoLightLoad;
+    check_refusal(typed_error([&] { lower(d, c); }), CtasConversionReason::MissingDatasheetField,
+                  {kEl + "zeroCrossDetection"});
+    json x = d;
+    lm5122_electrical(x).erase("modePin");
+    c.lightLoadMode.reset();
+    check_refusal(typed_error([&] { lower(x, c); }), CtasConversionReason::MissingDatasheetField,
+                  {kEl + "modePin", kEl + "lightLoadMode"});
+    lm5122_electrical(x)["lightLoadMode"] = "skipCycle";
+    check_refusal(typed_error([&] { lower(x, c); }), CtasConversionReason::Unsupported, {kEl + "lightLoadMode"});
+    lm5122_electrical(x)["lightLoadMode"] = "none";
+    CHECK(emit(lower(x, c)) == emit(lower(d, lm5122_circuit())));
+}
+
+TEST_CASE("synchronous outputs: the leaf has gateSync and its own rails, driven from the complement of the same command",
+          "[ctas][abt2730][synchronous]") {
+    const json leaf = lower(lm5122_synchronous(), lm5122_circuit());
+    std::vector<std::string> ports;
+    for (const auto& p : leaf.at("ports")) ports.push_back(p.at("name").get<std::string>());
+    for (const char* p : {"gate", "drvHigh", "drvLow", "gateSync", "gateSyncDrvHigh", "gateSyncDrvLow"}) {
+        INFO(p);
+        CHECK(std::count(ports.begin(), ports.end(), p) == 1);
+    }
+    const std::string net = emit(leaf);
+    INFO(net);
+    CHECK_THAT(net, ContainsSubstring("BDrvgate gate 0 V="));
+    CHECK_THAT(net, ContainsSubstring("BDrvgateSync gateSync 0 V="));
+    CHECK_THAT(net, ContainsSubstring("V(gateSyncDrvHigh,0)"));
+    // Split synchronous output: a second port for its sink pin.
+    json d = lm5122_synchronous();
+    lm5122_datasheet(d)["pins"].push_back({{"pin", "21"}, {"name", "HOL"}, {"function", "gateHighSide"}});   // test input
+    for (auto& o : lm5122_electrical(d)["gateDrive"]["outputLevels"])
+        if (o.at("output").at("pin") == "HO") {
+            o["output"] = {{"kind", "split"}, {"sourcePin", "HO"}, {"sinkPin", "HOL"},
+                           {"pullUpResistance", {{"nominal", 2.0}}}, {"pullDownResistance", {{"nominal", 1.0}}}};
+            break;
+        }
+    const json split = lower(d, lm5122_circuit());
+    CHECK(std::count_if(split.at("ports").begin(), split.at("ports").end(),
+                        [](const json& p) { return p.at("name") == "gateSyncSink"; }) == 1);
+    emit(split);
+}
+
+TEST_CASE("internal supply: read from the record with its lockout; a value the sheet does not print refuses",
+          "[ctas][abt2730][supply]") {
+    const json d = lm5122_supplied();
+    const auto s = CTAS::internal_supply(d);
+    REQUIRE(s);
+    CHECK(s->regulator.outputPin == "VCC");
+    CHECK(s->regulator.inputPin == "VIN");
+    CHECK_THAT(s->regulator.regulationVoltage, WithinRel(7.6, 1e-12));
+    CHECK_THAT(s->regulator.currentLimit, WithinRel(0.062, 1e-12));
+    CHECK_THAT(s->regulator.dropoutResistance, WithinRel(11.2, 1e-12));
+    CHECK_FALSE(s->regulator.auxiliary);
+    CHECK_THAT(s->uvloStart, WithinRel(4.0, 1e-12));
+    CHECK_THAT(s->uvloStop, WithinRel(3.7, 1e-12));
+    using Pin = std::pair<std::string, std::string>;
+    CHECK(s->pinPorts == std::vector<Pin>{{"VIN", "vin"}, {"VCC", "vcc"}, {"PGND", "pgnd"}});
+
+    CTAS::CtasContext c = lm5122_circuit();
+    c.internalSupply = true;
+    for (const char* k : {"dropoutResistance", "currentLimit"}) {
+        json x = d;
+        lm5122_electrical(x)["biasRegulator"].erase(k);
+        check_refusal(typed_error([&] { lower(x, c); }), CtasConversionReason::MissingDatasheetField,
+                      {kEl + "biasRegulator." + k});
+    }
+    json x = d;
+    lm5122_electrical(x).erase("uvlo");
+    check_refusal(typed_error([&] { lower(x, c); }), CtasConversionReason::MissingDatasheetField, {kEl + "uvlo"});
+    x = d;
+    lm5122_electrical(x).erase("biasRegulator");
+    CHECK_FALSE(CTAS::internal_supply(x));
+    check_refusal(typed_error([&] { lower(x, c); }), CtasConversionReason::MissingDatasheetField, {kEl + "biasRegulator"});
+}
+
+TEST_CASE("internal supply and soft start: ports appear only when the circuit wires them; an auxiliary input adds bias",
+          "[ctas][abt2730][supply]") {
+    auto ports = [](const json& leaf) {
+        std::vector<std::string> out;
+        for (const auto& p : leaf.at("ports")) out.push_back(p.at("name").get<std::string>());
+        return out;
+    };
+    auto has = [&](const json& leaf, const char* p) {
+        const auto v = ports(leaf);
+        return std::count(v.begin(), v.end(), p) == 1;
+    };
+    json d = lm5122_supplied();
+    CTAS::CtasContext c = lm5122_circuit();
+    const json bare = lower(d, c);
+    for (const char* p : {"vin", "vcc", "pgnd", "bias", "ss"}) { INFO(p); CHECK_FALSE(has(bare, p)); }
+    c.internalSupply = true;
+    const json supplied = lower(d, c);
+    for (const char* p : {"vin", "vcc", "pgnd", "gate", "gateSync"}) { INFO(p); CHECK(has(supplied, p)); }
+    for (const char* p : {"bias", "ss"}) { INFO(p); CHECK_FALSE(has(supplied, p)); }
+    emit(supplied);
+
+    json aux = d;
+    lm5122_electrical(aux)["biasRegulator"]["auxiliaryInput"] = {{"pin", "OPT"}, {"switchoverVoltage", {{"nominal", 8.0}}}};   // test input
+    const json withAux = lower(aux, c);
+    CHECK(has(withAux, "bias"));
+    CHECK_THAT(emit(withAux), ContainsSubstring("BBiasReg"));
+
+    // The soft start limits the internal amplifier's reference: without that amplifier it has nothing to act on.
+    c.softStart = true;
+    check_refusal(typed_error([&] { lower(d, c); }), CtasConversionReason::Unsupported, {"context.softStart"});
+    c.internalErrorAmplifier = true;
+    const json soft = lower(d, c);
+    CHECK(has(soft, "ss"));
+    CHECK_THAT(emit(soft), ContainsSubstring("BIss"));
+    c.internalSupply = false;
+    emit(lower(d, c));   // a soft start without the modelled supply is not held back by its lockout
+    for (const char* k : {"clampVoltage", "referenceOffset"}) {
+        json x = d;
+        lm5122_electrical(x)["softStart"].erase(k);
+        check_refusal(typed_error([&] { lower(x, c); }), CtasConversionReason::MissingDatasheetField, {kEl + "softStart." + k});
+    }
+    json x = d;
+    lm5122_electrical(x).erase("softStart");
+    check_refusal(typed_error([&] { lower(x, c); }), CtasConversionReason::MissingDatasheetField, {kEl + "softStart"});
+}
+
+namespace {
+bool has_port(const json& leaf, const std::string& name) {
+    return std::count_if(leaf.at("ports").begin(), leaf.at("ports").end(), [&](const json& p) { return p.at("name") == name; }) == 1;
+}
+}  // namespace
+
+TEST_CASE("enable pin: its thresholds and hysteresis are read as printed; without any hysteresis it refuses",
+          "[ctas][abt2730][enable]") {
+    const std::string en = kEl + "enable.";
+    const json d = lm5122_enabled(lm5122_synchronous());
+    CHECK_FALSE(CTAS::enable_input(lm5122_synchronous()));
+    auto e = CTAS::enable_input(d);
+    REQUIRE(e);
+    CHECK(e->pin == "UVLO");
+    CHECK_THAT(e->startThreshold, WithinRel(1.2, 1e-12));
+    CHECK_THAT(e->stopThreshold, WithinRel(1.2, 1e-12));   // its whole hysteresis is the pin current
+    REQUIRE(e->hysteresisCurrent);
+    CHECK_THAT(*e->hysteresisCurrent, WithinRel(10e-6, 1e-12));
+    REQUIRE(e->standbyThreshold);
+    CHECK_THAT(*e->standbyThreshold, WithinRel(0.4, 1e-12));
+    // The two other ways a sheet prints it (TEST INPUTS).
+    json x = d;
+    json& xe = lm5122_electrical(x)["enable"];
+    xe.erase("hysteresisCurrent");
+    xe["stopThreshold"] = {{"nominal", 1.05}};
+    e = CTAS::enable_input(x);
+    CHECK_THAT(e->stopThreshold, WithinRel(1.05, 1e-12));
+    CHECK_FALSE(e->hysteresisCurrent);
+    xe.erase("stopThreshold");
+    xe["hysteresisVoltage"] = {{"nominal", 0.1}};
+    CHECK_THAT(CTAS::enable_input(x)->stopThreshold, WithinRel(1.1, 1e-12));
+
+    xe.erase("hysteresisVoltage");
+    check_refusal(typed_error([&] { CTAS::enable_input(x); }), CtasConversionReason::MissingDatasheetField,
+                  {en + "stopThreshold", en + "hysteresisVoltage", en + "hysteresisCurrent"});
+    auto bad = [&](const char* key, const json& value, const std::vector<std::string>& fields) {
+        INFO(key << " " << value.dump());
+        json b = d;
+        lm5122_electrical(b)["enable"][key] = value;
+        check_refusal(typed_error([&] { CTAS::enable_input(b); }), CtasConversionReason::InvalidDatasheetValue, fields);
+    };
+    bad("stopThreshold", {{"nominal", 1.3}}, {en + "stopThreshold"});
+    bad("hysteresisVoltage", {{"nominal", -0.1}}, {en + "hysteresisVoltage"});
+    bad("hysteresisCurrent", {{"nominal", 0.0}}, {en + "hysteresisCurrent"});
+    bad("standbyThreshold", {{"nominal", 1.2}}, {en + "standbyThreshold"});
+    bad("pin", "EN", {en + "pin"});
+}
+
+TEST_CASE("enable pin: en and enRef appear only when the circuit wires it; with the internal supply it needs the shutdown level",
+          "[ctas][abt2730][enable]") {
+    const json d = lm5122_enabled(lm5122_supplied());
+    auto c = lm5122_circuit();
+    const json bare = lower(d, c);
+    c.enableInput = true;
+    const json wired = lower(d, c);
+    for (const char* p : {"en", "enRef"}) { INFO(p); CHECK_FALSE(has_port(bare, p)); CHECK(has_port(wired, p)); }
+    emit(wired);
+    check_refusal(typed_error([&] { lower(lm5122_supplied(), c); }), CtasConversionReason::MissingDatasheetField, {kEl + "enable"});
+    json x = d;
+    lm5122_electrical(x)["enable"].erase("standbyThreshold");
+    emit(lower(x, c));   // the gates need only the operating threshold
+    c.internalSupply = true;
+    emit(lower(d, c));
+    check_refusal(typed_error([&] { lower(x, c); }), CtasConversionReason::MissingDatasheetField,
+                  {kEl + "enable.standbyThreshold"});
+}
+
+TEST_CASE("zero-cross detection: read as printed, and its pins are ports only in diode emulation", "[ctas][abt2730][zerocross]") {
+    const std::string zp = kEl + "zeroCrossDetection.";
+    const json d = lm5122_zero_cross(lm5122_synchronous());
+    CHECK_FALSE(CTAS::zero_cross_detection(lm5122_synchronous()));
+    const auto z = CTAS::zero_cross_detection(d);
+    REQUIRE(z);
+    CHECK(z->positivePin == "CSP");
+    CHECK(z->negativePin == "CSN");
+    CHECK_THAT(z->threshold, WithinRel(6e-3, 1e-12));
+    using Pin = std::pair<std::string, std::string>;
+    CHECK(z->pinPorts == std::vector<Pin>{{"CSP", "zcP"}, {"CSN", "zcN"}});
+    auto c = lm5122_circuit();
+    const json forced = lower(d, c);
+    CHECK(forced == lower(lm5122_synchronous(), c));   // forced PWM does not read it
+    c.lightLoadMode = CTAS::CtasContext::LightLoadMode::AutoLightLoad;
+    const json emulation = lower(d, c);
+    for (const char* p : {"zcP", "zcN"}) { INFO(p); CHECK_FALSE(has_port(forced, p)); CHECK(has_port(emulation, p)); }
+    emit(emulation);
+    json x = d;
+    lm5122_electrical(x)["zeroCrossDetection"].erase("threshold");
+    check_refusal(typed_error([&] { lower(x, c); }), CtasConversionReason::MissingDatasheetField, {zp + "threshold"});
+    x = d;
+    lm5122_electrical(x)["zeroCrossDetection"]["negativePin"] = "CSP";
+    check_refusal(typed_error([&] { lower(x, c); }), CtasConversionReason::InvalidDatasheetValue, {zp + "positivePin", zp + "negativePin"});
+    lm5122_electrical(x)["zeroCrossDetection"]["negativePin"] = "SENSE";
+    check_refusal(typed_error([&] { lower(x, c); }), CtasConversionReason::InvalidDatasheetValue, {zp + "negativePin"});
+}
+
+TEST_CASE("unsimulated pins: RES and OPT of the LM5122 family carry their label, other parts none", "[ctas][abt2730][unsimulated]") {
+    using F = CTAS::UnsimulatedFunction;
+    using Pins = std::vector<std::pair<std::string, F>>;
+    const Pins both{{"RES", F::OverloadRestart}, {"OPT", F::SyncOutput}}, restart{{"RES", F::OverloadRestart}};
+    json d = lm5122_synchronous();
+    CHECK(CTAS::unsimulated_pins(d) == both);   // as catalogued
+    const std::vector<std::pair<std::string, Pins>> table{
+        {"LM5122", both}, {"LM5122-Q1", both}, {"LM5122ZA", both}, {"LM25122-Q1", both},
+        {"LM5121", restart}, {"LM5121-Q1", restart}, {"LM5117", {}}, {"LM5175", {}}};
+    for (const auto& [part, pins] : table) {
+        INFO(part);
+        lm5122_datasheet(d)["part"]["partNumber"] = part;
+        CHECK(CTAS::unsimulated_pins(d) == pins);
+    }
+}
+
+TEST_CASE("COMP law: a peak-current part without the printed offset and gain is refused, naming what is missing",
+          "[ctas][abt3624][controlinput]") {
+    const std::string ci = kEl + "controlInput";
+    const auto c = lm5122_circuit();
+    json d = lm5122_synchronous();
+    json& in = lm5122_electrical(d)["controlInput"];
+    const json printed = in;
+    CHECK_NOTHROW(lower(d, c));
+    in.erase("gain");
+    check_refusal(typed_error([&] { lower(d, c); }), CtasConversionReason::MissingDatasheetField, {ci + ".gain"});
+    in = printed;
+    in.erase("offset");
+    check_refusal(typed_error([&] { lower(d, c); }), CtasConversionReason::MissingDatasheetField, {ci + ".offset"});
+    in = {{"pin", "COMP"}};   // as the catalogue states LM3478 and LM3481
+    check_refusal(typed_error([&] { lower(d, c); }), CtasConversionReason::MissingDatasheetField, {ci + ".offset", ci + ".gain"});
+    in = printed;
+    in["gain"] = {{"nominal", 0.0}};
+    check_refusal(typed_error([&] { lower(d, c); }), CtasConversionReason::InvalidDatasheetValue, {ci + ".gain"});
+    lm5122_electrical(d).erase("controlInput");   // TPS54360, LM5001-Q1
+    check_refusal(typed_error([&] { lower(d, c); }), CtasConversionReason::MissingDatasheetField, {ci});
+}

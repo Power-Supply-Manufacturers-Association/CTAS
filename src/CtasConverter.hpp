@@ -194,6 +194,16 @@ struct CtasContext {
     // True when the circuit wires the part's feedback pin: the leaf models the part's internal error amplifier
     // (ports fb / comp / ampRef in place of errP / errM). Found by the caller from the record's pins[].
     bool internalErrorAmplifier = false;
+    // True when the circuit wires the pins of the part's internal supply (internal_supply): the leaf models the regulator
+    // and the lockout that holds the gates off (ports vin / vcc / pgnd, bias with an auxiliary input). The four-switch
+    // leaf always models its own and does not read it.
+    bool internalSupply = false;
+    // True when the circuit wires the part's soft-start pin (soft_start): port ss. Needs internalErrorAmplifier. The
+    // four-switch leaf always models its own and does not read it.
+    bool softStart = false;
+    // True when the circuit wires the part's enable pin (enable_input): ports en / enRef. The gates pass only while the
+    // pin is above its threshold, and an internal supply runs only above standbyThreshold.
+    bool enableInput = false;
     // V: the absolute voltage tolerance of the solver that runs the leaf (ngspice .options vntol), from the caller
     // that writes the deck. It is the width of the transitions that would otherwise be discontinuous: the current-
     // sense reset comparator (peakCurrentMode / quasiResonant) goes from 0 to 1 over this width of its input,
@@ -312,8 +322,9 @@ struct ErrorAmplifierModel {
     double gainBandwidth = 0.0;     // Voltage: Hz
     double dominantPole = 0.0;      // Voltage: Hz, gainBandwidth / openLoopGain (single pole)
     double transconductance = 0.0;  // Transconductance: S
-    double sourceCurrent = 0.0;     // A, outputSourceCurrent (Transconductance: the output current clamp)
-    double sinkCurrent = 0.0;       // A, outputSinkCurrent
+    // A, outputSourceCurrent / outputSinkCurrent: the output current clamp. Always set for Transconductance; for Voltage
+    // (whose lowering does not use them) only when the record states them.
+    std::optional<double> sourceCurrent, sinkCurrent;
     double referenceVoltage = 0.0;  // V, electrical.referenceVoltage resolved (nominal -> (min+max)/2 -> ...)
     // Printed COMP output levels (errorAmplifier.outputLevels): V(comp) limited to v(referencePin) + level, level
     // resolved nominal first. An absent side is not printed (never 0 V, never a rail).
@@ -325,7 +336,7 @@ struct ErrorAmplifierModel {
 
 // Reads the model from the record. Throws CtasConversionError: MissingDatasheetField naming the absent field
 // (electrical.errorAmplifier, .type, .openLoopGain + .gainBandwidth (voltage) / .transconductance (transconductance),
-// .outputSourceCurrent, .outputSinkCurrent, electrical.referenceVoltage; datasheetInfo.pins or a side's level when
+// .outputSourceCurrent, .outputSinkCurrent (transconductance), electrical.referenceVoltage; datasheetInfo.pins or a side's level when
 // outputLevels is stated), Unsupported for an unknown type, InvalidDatasheetValue for a value that cannot be realised
 // (gain <= 0 dB, a non-positive bandwidth, gm or current; an outputLevels referencePin not in pins[]; high <= low
 // against the same pin).
@@ -356,6 +367,63 @@ struct BiasRegulatorLevels {
 // nullopt when the record states no biasRegulator. Throws as error_amplifier_disable.
 std::optional<BiasRegulatorLevels> bias_regulator_levels(const nlohmann::json& peas);
 
+// The bias regulator as a leaf models it: a current into outputPin, min(currentLimit, the dropout from its source over
+// dropoutResistance), that stops at regulationVoltage; the source is inputPin, or the auxiliary pin above its
+// switchover voltage. All values printed, resolved.
+struct BiasRegulatorModel {
+    std::string outputPin, inputPin;
+    double regulationVoltage = 0.0, currentLimit = 0.0, dropoutResistance = 0.0;
+    struct Auxiliary { std::string pin; double switchoverVoltage = 0.0; };
+    std::optional<Auxiliary> auxiliary;
+    std::vector<std::string> returnPins;   // pins[] with function pgnd
+};
+// The regulator and the printed lockout on its output (electrical.uvlo, side input) that holds the gates off.
+struct InternalSupply {
+    BiasRegulatorModel regulator;
+    double uvloStart = 0.0, uvloStop = 0.0;   // V, V(outputPin, pgnd) rising / falling
+    std::vector<std::pair<std::string, std::string>> pinPorts;   // (datasheet pin, leaf port)
+};
+// nullopt when the record states no biasRegulator. Throws MissingDatasheetField for a value it does not print
+// (currentLimit, dropoutResistance, the uvlo thresholds, a pgnd pin), InvalidDatasheetValue for a pin not in pins[].
+std::optional<InternalSupply> internal_supply(const nlohmann::json& peas);
+
+// The printed soft start (electrical.softStart): chargeCurrent into the pin's capacitor up to clampVoltage; the error
+// amplifier regulates to the lower of the reference and V(pin) + referenceOffset.
+struct SoftStartModel { std::string pin; double chargeCurrent = 0.0, clampVoltage = 0.0, referenceOffset = 0.0; };
+// nullopt when the record states no softStart. Throws MissingDatasheetField for a value it does not print.
+std::optional<SoftStartModel> soft_start(const nlohmann::json& peas);
+
+// The printed enable / line-UVLO pin (electrical.enable). The gates are held off until V(pin) exceeds startThreshold and
+// again below stopThreshold: the printed level, startThreshold - hysteresisVoltage, or startThreshold itself on a sheet
+// whose whole hysteresis is hysteresisCurrent, which the part sources out of the pin while it is on (LM5122 SNVS954H 7.3.1).
+struct EnableInput {
+    std::string pin;
+    double startThreshold = 0.0, stopThreshold = 0.0;   // V
+    std::optional<double> hysteresisCurrent;            // A
+    std::optional<double> standbyThreshold;             // V, the internal supply runs above it
+};
+// nullopt when the record states no enable. Throws MissingDatasheetField when it prints no hysteresis of either kind,
+// InvalidDatasheetValue for a pin not in pins[] or thresholds out of order.
+std::optional<EnableInput> enable_input(const nlohmann::json& peas);
+
+// The printed diode-emulation comparator (electrical.zeroCrossDetection): the synchronous switch turns off, for the rest of
+// the cycle, when V(positivePin) - V(negativePin) falls to threshold. Read in LightLoadMode::AutoLightLoad only.
+struct ZeroCrossDetection {
+    std::string positivePin, negativePin;
+    double threshold = 0.0;   // V, signed
+    std::vector<std::pair<std::string, std::string>> pinPorts;   // (datasheet pin, leaf port zcP / zcN)
+};
+// nullopt when the record states none. Throws as enable_input.
+std::optional<ZeroCrossDetection> zero_cross_detection(const nlohmann::json& peas);
+
+// Pins whose function matters only outside normal running, which no lowering simulates (Alf 2026-12-13): the caller may
+// wire them and reports the label. The records give them pins[].function 'other', so they are named here per part.
+enum class UnsimulatedFunction {
+    OverloadRestart,   // the hiccup counter's timing pin (LM5122 RES): an overload does not shut the converter down
+    SyncOutput,        // selects the sync output's frequency and phase (LM5122 OPT): no SYNCOUT is simulated
+};
+std::vector<std::pair<std::string, UnsimulatedFunction>> unsimulated_pins(const nlohmann::json& peas);
+
 // The printed relation of the gate output's levels to the part's pins (electrical.gateDrive.outputLevels).
 struct GateDriveLevels {
     enum class Kind { RailToRail, BelowSupply, Regulated, RegulatedCappedBySupply } kind;
@@ -381,14 +449,30 @@ struct GateDriveLevels {
     std::vector<std::pair<std::string, std::string>> pinPorts;
 };
 
-// nullopt when the record states no gateDrive.outputLevels. The array form (CTAS fd30421): a controller's scheme
-// drives one gate output, so exactly one entry is lowered (more: Unsupported naming ...outputLevels). Throws
+// nullopt when the record states no gateDrive.outputLevels. The array form (CTAS fd30421): one entry, or a
+// high-side / low-side pair (any other list: Unsupported naming ...outputLevels). Throws
 // CtasConversionError: MissingDatasheetField (datasheetInfo.pins absent, or a field of the entry absent),
 // InvalidDatasheetValue (a named pin is not in pins[], a non-positive swing / level / resistance, onLevel not high /
 // low, an inputPin on a part that is not a gateDriver), Unsupported (unknown kind, more than one entry, a single
 // output printing only one of its two resistances), DesignValueOnPart (the controlLaw also states driveHigh /
 // driveLow). Fields are addressed as ...gateDrive.outputLevels[i].<key>.
+// Two entries, one on a gateHighSide and one on a gateLowSide pin: the MAIN switch's entry (synchronous_gate_drive).
 std::optional<GateDriveLevels> gate_drive_levels(const nlohmann::json& peas);
+
+// A part with a high-side and a low-side gate output: the scheme drives the main switch (function.intendedTopologies:
+// buckConverter = high side; boostConverter / flybackConverter / sepicConverter = low side), the other output is the
+// synchronous rectifier, complementary to it with the printed dead times (gateDrive.deadTimes). The circuit
+// must settle its light-load mode: CtasContext::lightLoadMode (electrical.modePin) ForcedPwm, or AutoLightLoad with
+// electrical.zeroCrossDetection in the record; or electrical.lightLoadMode 'none'.
+struct SynchronousGateDrive {
+    enum class MainSwitch { HighSide, LowSide } mainSwitch;
+    GateDriveLevels synchronous;      // pinPorts: the output pin -> gateSync (split: gateSync / gateSyncSink), its rails ->
+                                      // gateSyncDrvHigh / gateSyncDrvLow / gateSyncDrvSupply / gateSyncDrvRef
+    double highOffToLowOn = 0.0, lowOffToHighOn = 0.0;   // s, resolved
+};
+// nullopt for a part with no outputLevels or one entry. Throws as gate_drive_levels, and MissingDatasheetField for an
+// absent dead time or topology list, Unsupported for topologies that do not agree on the main switch's side.
+std::optional<SynchronousGateDrive> synchronous_gate_drive(const nlohmann::json& peas);
 
 // How the lowered leaf's PWM ramp is set (voltageModePWM): the behavioural block's rampAmplitude, or the part
 // form's printed ramp (CTAS c9bf2fb): a fixed amplitude, or a fraction of the voltage on an input pin, which the

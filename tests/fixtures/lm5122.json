@@ -1,0 +1,689 @@
+{
+  "controller": {
+    "manufacturerInfo": {
+      "name": "Texas Instruments",
+      "reference": "LM5122",
+      "status": "production",
+      "datasheetUrl": "https://www.ti.com/lit/gpn/LM5122",
+      "datasheetInfo": {
+        "function": {
+          "category": "pwmController",
+          "intendedTopologies": [
+            "boostConverter",
+            "flybackConverter",
+            "sepicConverter"
+          ],
+          "modulation": "peakCurrentMode"
+        },
+        "part": {
+          "deviceType": "controller",
+          "partNumber": "LM5122",
+          "case": "HTSSOP"
+        },
+        "electrical": {
+          "supplyVoltage": {
+            "minimum": 3.0,
+            "maximum": 65.0
+          },
+          "maxDutyCycle": 1.0,
+          "referenceVoltage": {
+            "minimum": 1.188,
+            "nominal": 1.2,
+            "maximum": 1.212
+          },
+          "errorAmplifier": {
+            "type": "voltage",
+            "openLoopGain": 80.0,
+            "gainBandwidth": 3000000.0,
+            "outputLevels": {
+              "low": {
+                "referencePin": "AGND",
+                "level": {
+                  "maximum": 0.25
+                }
+              }
+            },
+            "disable": {
+              "pin": "FB",
+              "aboveVoltage": {
+                "nominal": 2.7,
+                "maximum": 3.4
+              }
+            }
+          },
+          "uvlo": [
+            {
+              "startThreshold": 4.0,
+              "stopThreshold": 3.7,
+              "side": "input"
+            }
+          ],
+          "currentMode": {
+            "maxThresholdVoltage": 0.075
+          },
+          "switchingFrequencyMax": 1000000.0,
+          "oscillator": {
+            "programming": "resistor",
+            "programmingPin": "SYNCIN/RT",
+            "frequencyEquation": {
+              "form": "inverseR",
+              "k": 9000000000.0,
+              "validRange": {
+                "maximum": 1000000.0
+              }
+            },
+            "frequencyAccuracy": {
+              "frequency": {
+                "minimum": 400000.0,
+                "nominal": 450000.0,
+                "maximum": 500000.0
+              },
+              "conditions": {
+                "timingResistance": 20000.0
+              }
+            }
+          },
+          "gateDrive": {
+            "deadTimeMode": "adaptive",
+            "outputLevels": [
+              {
+                "kind": "railToRail",
+                "highPin": "BST",
+                "lowPin": "SW",
+                "onLevel": "high",
+                "output": {
+                  "kind": "single",
+                  "pin": "HO"
+                }
+              },
+              {
+                "kind": "railToRail",
+                "highPin": "VCC",
+                "lowPin": "PGND",
+                "onLevel": "high",
+                "output": {
+                  "kind": "single",
+                  "pin": "LO"
+                }
+              }
+            ],
+            "deadTimes": [
+              {
+                "edge": "highSideOffToLowSideOn",
+                "value": {
+                  "minimum": 6e-08,
+                  "nominal": 8e-08,
+                  "maximum": 1.05e-07
+                }
+              },
+              {
+                "edge": "lowSideOffToHighSideOn",
+                "value": {
+                  "minimum": 5e-08,
+                  "nominal": 8e-08,
+                  "maximum": 1.15e-07
+                }
+              }
+            ]
+          },
+          "controlInput": {
+            "pin": "COMP",
+            "offset": {
+              "minimum": 1.0,
+              "nominal": 1.1,
+              "maximum": 1.2
+            },
+            "gain": {
+              "nominal": 1
+            }
+          },
+          "biasRegulator": {
+            "outputPin": "VCC",
+            "inputPin": "VIN",
+            "regulationVoltage": {
+              "minimum": 6.9,
+              "nominal": 7.6,
+              "maximum": 8.3
+            },
+            "currentLimit": 0.062
+          },
+          "slopeCompensation": {
+            "source": "external"
+          },
+          "modePin": {
+            "pin": "MODE",
+            "levels": [
+              {
+                "logicLevel": "low",
+                "lightLoad": "autoLightLoad"
+              },
+              {
+                "logicLevel": "high",
+                "lightLoad": "forcedPwm"
+              }
+            ]
+          }
+        },
+        "controlLaw": {
+          "controlScheme": "peakCurrentMode",
+          "currentSense": {
+            "pin": "CSP",
+            "internalGain": 10
+          }
+        },
+        "thermal": {
+          "operatingTemperature": {
+            "minimum": -40.0,
+            "maximum": 125.0
+          }
+        },
+        "provenance": [
+          {
+            "source": "manufacturerParametric",
+            "sourceName": "Texas Instruments parametric search",
+            "sourceUrl": "https://www.ti.com/selectionmodel/api/gpn/result-list?destinationId=399852&destinationType=GPT&mode=parametric&locale=en-US",
+            "retrievedDate": "2026-10-09",
+            "fields": [
+              "datasheetInfo.electrical.maxDutyCycle",
+              "datasheetInfo.electrical.supplyVoltage",
+              "datasheetInfo.function.category",
+              "datasheetInfo.function.intendedTopologies",
+              "datasheetInfo.thermal.operatingTemperature"
+            ],
+            "verification": "valuesReadFromSource",
+            "verificationDate": "2026-11-06",
+            "verificationMethod": "Values read from the generic part entry in TI's parametric result list for its category; compared to the stored fields; no conversions other than percent to fraction."
+          },
+          {
+            "source": "manufacturerParametric",
+            "sourceName": "Texas Instruments parametric search (result list)",
+            "sourceUrl": "https://www.ti.com/selectionmodel/api/gpn/result-list?destinationId=399852&destinationType=GPT&mode=parametric&locale=en-US",
+            "retrievedDate": "2026-11-07",
+            "verification": "partNamed",
+            "verificationDate": "2026-11-07",
+            "fields": [
+              "manufacturerInfo.orderableCodes"
+            ]
+          },
+          {
+            "source": "manufacturerParametric",
+            "sourceName": "Texas Instruments parametric search (result list)",
+            "sourceUrl": "https://www.ti.com/selectionmodel/api/gpn/result-list?destinationId=399852&destinationType=GPT&mode=parametric&locale=en-US",
+            "retrievedDate": "2026-12-06",
+            "verificationMethod": "TI \"Approx. price\" column, USD per unit at 1000 units (1ku), the maker's own list price; the distributorInfo cost slot has no quantity field, so the break is stated here",
+            "fields": [
+              "distributorsInfo.cost"
+            ]
+          },
+          {
+            "source": "manufacturerDatabase",
+            "sourceName": "Texas Instruments product page (order table)",
+            "sourceUrl": "https://www.ti.com/product/LM5122",
+            "retrievedDate": "2026-12-07",
+            "verificationMethod": "tieredPriceList of each orderable code, USD per unit by quantity tier",
+            "fields": [
+              "distributorsInfo.priceBreaks"
+            ],
+            "verification": "partNamed",
+            "verificationDate": "2026-12-07"
+          },
+          {
+            "source": "manufacturerDatasheet",
+            "sourceName": "Texas Instruments datasheet SNVS954H",
+            "sourceUrl": "https://www.ti.com/lit/ds/symlink/lm5122.pdf",
+            "retrievedDate": "2026-12-10",
+            "fields": [
+              "electrical.currentMode",
+              "electrical.errorAmplifier",
+              "electrical.referenceVoltage",
+              "electrical.switchingFrequencyMax",
+              "electrical.uvlo",
+              "pins",
+              "protections"
+            ],
+            "verification": "valuesReadFromSource",
+            "verificationDate": "2026-12-10",
+            "verificationMethod": "Values read from the datasheet electrical-characteristics table, pin table and text at the pages quoted in the change log; typical column unless a MIN or MAX column is stated there."
+          },
+          {
+            "source": "manufacturerDatasheet",
+            "sourceName": "Texas Instruments datasheet SNVS954H",
+            "sourceUrl": "https://www.ti.com/lit/ds/symlink/lm5122.pdf",
+            "retrievedDate": "2026-12-10",
+            "verification": "valuesReadFromSource",
+            "verificationDate": "2026-12-12",
+            "verificationMethod": "Features: Peak-Current-Mode Control, PDF p.1; 7.3.6 PWM Comparator, PDF p.19.",
+            "fields": [
+              "function.modulation"
+            ]
+          },
+          {
+            "source": "manufacturerDatasheet",
+            "sourceName": "Texas Instruments datasheet SNVS954H",
+            "sourceUrl": "https://www.ti.com/lit/ds/symlink/lm5122.pdf",
+            "retrievedDate": "2026-12-10",
+            "verification": "valuesReadFromSource",
+            "verificationDate": "2026-12-12",
+            "verificationMethod": "7.3.4 Slope Compensation, PDF p.17: the amount of slope compensation is programmable by a single resistor between SLOPE and AGND.",
+            "fields": [
+              "electrical.slopeCompensation.source"
+            ]
+          },
+          {
+            "source": "manufacturerDatasheet",
+            "sourceName": "Texas Instruments datasheet SNVS954H",
+            "sourceUrl": "https://www.ti.com/lit/ds/symlink/lm5122.pdf",
+            "retrievedDate": "2026-12-10",
+            "verification": "valuesReadFromSource",
+            "verificationDate": "2026-12-12",
+            "verificationMethod": "7.3.3 Oscillator, Equation (4) RT = 9e9 / fSW (ohm, Hz), PDF p.17, stored as printed (k = 9e9). validRange maximum 1 MHz is printed (\"switching frequency is user programmable up to 1 MHz\", PDF pp.1, 14); no minimum is printed, so validRange has no minimum. Cross-check: Electrical Characteristics OSCILLATOR, PDF p.8: RT = 20 kOhm 450 kHz typ (equation 450 kHz), RT = 10 kOhm 875 kHz typ (equation 900 kHz, 3 % off).",
+            "fields": [
+              "electrical.oscillator"
+            ]
+          },
+          {
+            "source": "manufacturerDatasheet",
+            "sourceName": "Texas Instruments datasheet SNVS954H",
+            "sourceUrl": "https://www.ti.com/lit/ds/symlink/lm5122.pdf",
+            "retrievedDate": "2026-12-10",
+            "verification": "valuesReadFromSource",
+            "verificationDate": "2026-12-12",
+            "verificationMethod": "Electrical Characteristics PWM COMPARATOR, PDF p.8: COMP to PWM voltage drop 1.00/1.10/1.20 V at TJ = 25 C (0.95/1.10/1.25 V over TJ = -40 C to 125 C). The prose (7.3.6, PDF p.19) says \"1.2-V internal COMP to PWM voltage drop\"; the EC table row is stored. PDF p.19: the cycle ends when sensed current plus slope ramp exceeds VCOMP - 1.2 V, so gain = 1.",
+            "fields": [
+              "electrical.controlInput"
+            ]
+          },
+          {
+            "source": "manufacturerDatasheet",
+            "sourceName": "Texas Instruments datasheet SNVS954H",
+            "sourceUrl": "https://www.ti.com/lit/ds/symlink/lm5122.pdf",
+            "retrievedDate": "2026-12-10",
+            "verification": "valuesReadFromSource",
+            "verificationDate": "2026-12-12",
+            "verificationMethod": "Adaptive dead-time control: 7.1 Overview PDF p.14 and 7.3.8 HO and LO Drivers PDF p.20 (\"The LO and HO outputs are controlled with an adaptive dead-time methodology\"). The output levels already stored are unchanged.",
+            "fields": [
+              "electrical.gateDrive"
+            ]
+          },
+          {
+            "source": "manufacturerDatasheet",
+            "sourceName": "Texas Instruments datasheet SNVS954H",
+            "sourceUrl": "https://www.ti.com/lit/ds/symlink/lm5122.pdf",
+            "retrievedDate": "2026-12-10",
+            "verification": "valuesReadFromSource",
+            "verificationDate": "2026-12-12",
+            "verificationMethod": "Electrical Characteristics CURRENT SENSE, PDF p.9: current sense amplifier gain 10 V/V (CSP to CSN).",
+            "fields": [
+              "controlLaw"
+            ]
+          },
+          {
+            "source": "manufacturerDatasheet",
+            "sourceName": "Texas Instruments datasheet SNVS954H",
+            "sourceUrl": "https://www.ti.com/lit/ds/symlink/lm5122.pdf",
+            "retrievedDate": "2026-12-10",
+            "verification": "valuesReadFromSource",
+            "verificationDate": "2026-12-12",
+            "verificationMethod": "Electrical Characteristics, ERROR AMPLIFIER, row 'Slave mode threshold', FB rising, PDF p.8: 2.7 V typ, 3.4 V max, no minimum printed. Amplifier disabled with high-impedance output in slave mode: PDF p.24.",
+            "fields": [
+              "electrical.errorAmplifier.disable"
+            ]
+          },
+          {
+            "source": "manufacturerDatasheet",
+            "sourceName": "Texas Instruments datasheet SNVS954H",
+            "sourceUrl": "https://www.ti.com/lit/ds/symlink/lm5122.pdf",
+            "retrievedDate": "2026-12-10",
+            "verification": "valuesReadFromSource",
+            "verificationDate": "2026-12-12",
+            "verificationMethod": "Electrical Characteristics, VCC REGULATOR, PDF p.7: VCC regulation 6.9 / 7.6 / 8.3 V, no load; VCC sourcing current limit 50 mA min, 62 mA typ at VVCC = 0 V (typ stored). The VIN to VCC dropout is printed as a voltage (0.28 V typ, 0.5 V max at VVIN = 4.5 V, IVCC = 25 mA), not as a resistance.",
+            "fields": [
+              "electrical.biasRegulator"
+            ]
+          },
+          {
+            "source": "manufacturerDatasheet",
+            "sourceName": "Texas Instruments datasheet SNVS954H",
+            "sourceUrl": "https://www.ti.com/lit/ds/symlink/lm5122.pdf",
+            "retrievedDate": "2026-12-09",
+            "verification": "valuesReadFromSource",
+            "verificationDate": "2026-12-12",
+            "verificationMethod": "Electrical Characteristics, OSCILLATOR, row 'fSW1 Switching frequency 1', PDF p.8: 400 / 450 / 500 kHz at RT = 20 kohm. The sheet prints a second row, fSW2 775 / 875 / 975 kHz at RT = 10 kohm; the row with the smaller relative tolerance is stored.",
+            "fields": [
+              "electrical.oscillator.frequencyAccuracy"
+            ]
+          },
+          {
+            "source": "manufacturerDatasheet",
+            "sourceName": "Texas Instruments datasheet SNVS954H",
+            "sourceUrl": "https://www.ti.com/lit/ds/symlink/lm5122.pdf",
+            "retrievedDate": "2026-12-12",
+            "verification": "valuesReadFromSource",
+            "verificationDate": "2026-12-12",
+            "verificationMethod": "tDHL HO fall to LO rise delay 60/80/105 ns, tDLH LO fall to HO rise delay 50/80/115 ns (min/typ/max), no load, 50% to 50%, PDF p.10.",
+            "fields": [
+              "electrical.gateDrive.deadTimes"
+            ]
+          },
+          {
+            "source": "manufacturerDatasheet",
+            "sourceName": "Texas Instruments datasheet SNVS954H",
+            "sourceUrl": "https://www.ti.com/lit/ds/symlink/lm5122.pdf",
+            "retrievedDate": "2026-12-12",
+            "verification": "valuesReadFromSource",
+            "verificationDate": "2026-12-12",
+            "verificationMethod": "Pin table, PDF p.5: above the 1.2 V threshold forced PWM mode, below it diode emulation mode.",
+            "fields": [
+              "electrical.modePin"
+            ]
+          },
+          {
+            "source": "manufacturerDatabase",
+            "sourceName": "Texas Instruments product page (order table)",
+            "sourceUrl": "https://www.ti.com/product/LM5122",
+            "retrievedDate": "2026-12-07",
+            "verificationMethod": "orderable part number, package, lifecycle status, carrier and package quantity per row of the order table",
+            "fields": [
+              "manufacturerInfo.orderableCodes"
+            ],
+            "verification": "partNamed",
+            "verificationDate": "2026-12-07"
+          }
+        ],
+        "pins": [
+          {
+            "pin": "1",
+            "name": "SYNCOUT",
+            "function": "syncOut"
+          },
+          {
+            "pin": "2",
+            "name": "OPT",
+            "function": "other"
+          },
+          {
+            "pin": "3",
+            "name": "CSN",
+            "function": "currentSenseNegative"
+          },
+          {
+            "pin": "4",
+            "name": "CSP",
+            "function": "currentSensePositive"
+          },
+          {
+            "pin": "5",
+            "name": "VIN",
+            "function": "vin"
+          },
+          {
+            "pin": "6",
+            "name": "UVLO",
+            "function": "enable"
+          },
+          {
+            "pin": "7",
+            "name": "SS",
+            "function": "softStart"
+          },
+          {
+            "pin": "8",
+            "name": "SYNCIN/RT",
+            "function": "rt"
+          },
+          {
+            "pin": "9",
+            "name": "AGND",
+            "function": "agnd"
+          },
+          {
+            "pin": "10",
+            "name": "FB",
+            "function": "feedback"
+          },
+          {
+            "pin": "11",
+            "name": "COMP",
+            "function": "compensation"
+          },
+          {
+            "pin": "12",
+            "name": "SLOPE",
+            "function": "slopeCompensation"
+          },
+          {
+            "pin": "13",
+            "name": "MODE",
+            "function": "modeSelect"
+          },
+          {
+            "pin": "14",
+            "name": "RES",
+            "function": "other"
+          },
+          {
+            "pin": "15",
+            "name": "PGND",
+            "function": "pgnd"
+          },
+          {
+            "pin": "16",
+            "name": "LO",
+            "function": "gateLowSide"
+          },
+          {
+            "pin": "17",
+            "name": "VCC",
+            "function": "vcc"
+          },
+          {
+            "pin": "18",
+            "name": "SW",
+            "function": "switchNode"
+          },
+          {
+            "pin": "19",
+            "name": "HO",
+            "function": "gateHighSide"
+          },
+          {
+            "pin": "20",
+            "name": "BST",
+            "function": "bootstrap"
+          }
+        ],
+        "protections": [
+          {
+            "kind": "otp",
+            "threshold": 165.0,
+            "hysteresis": 25.0
+          },
+          {
+            "kind": "ocp",
+            "mode": "hiccup"
+          }
+        ]
+      },
+      "description": "3-65V Wide Vin, Current Mode Synchronous Boost Controller with Multiphase Capability",
+      "orderableCodes": [
+        {
+          "code": "LM5122MHX/NOPB",
+          "package": "HTSSOP (PWP)",
+          "status": "production",
+          "packing": "tape-and-reel",
+          "quantity": 2500
+        },
+        {
+          "code": "LM5122ZPWPT",
+          "package": "HTSSOP (PWP)",
+          "status": "production",
+          "packing": "tape-and-reel",
+          "quantity": 250
+        },
+        {
+          "code": "LM5122MHE/NOPB",
+          "package": "HTSSOP (PWP)",
+          "status": "production",
+          "packing": "tape-and-reel",
+          "quantity": 250
+        },
+        {
+          "code": "LM5122MH/NOPB",
+          "package": "HTSSOP (PWP)",
+          "status": "production",
+          "packing": "tube",
+          "quantity": 73
+        },
+        {
+          "code": "LM5122ZPWPR",
+          "package": "HTSSOP (PWP)",
+          "status": "production",
+          "packing": "tape-and-reel",
+          "quantity": 2000
+        }
+      ]
+    },
+    "distributorsInfo": [
+      {
+        "name": "Texas Instruments",
+        "link": "https://www.ti.com/product/LM5122/part-details/LM5122MHX/NOPB",
+        "reference": "LM5122MHX/NOPB",
+        "priceBreaks": [
+          {
+            "quantity": 1,
+            "unitPrice": 5.36,
+            "currency": "USD"
+          },
+          {
+            "quantity": 100,
+            "unitPrice": 4.37,
+            "currency": "USD"
+          },
+          {
+            "quantity": 250,
+            "unitPrice": 3.434,
+            "currency": "USD"
+          },
+          {
+            "quantity": 1000,
+            "unitPrice": 2.913,
+            "currency": "USD"
+          }
+        ],
+        "updatedAt": "2026-12-07"
+      },
+      {
+        "name": "Texas Instruments",
+        "link": "https://www.ti.com/product/LM5122/part-details/LM5122ZPWPT",
+        "reference": "LM5122ZPWPT",
+        "priceBreaks": [
+          {
+            "quantity": 1,
+            "unitPrice": 6.433,
+            "currency": "USD"
+          },
+          {
+            "quantity": 100,
+            "unitPrice": 5.244,
+            "currency": "USD"
+          },
+          {
+            "quantity": 250,
+            "unitPrice": 4.122,
+            "currency": "USD"
+          },
+          {
+            "quantity": 1000,
+            "unitPrice": 3.496,
+            "currency": "USD"
+          }
+        ],
+        "updatedAt": "2026-12-07"
+      },
+      {
+        "name": "Texas Instruments",
+        "link": "https://www.ti.com/product/LM5122/part-details/LM5122MHE/NOPB",
+        "reference": "LM5122MHE/NOPB",
+        "priceBreaks": [
+          {
+            "quantity": 1,
+            "unitPrice": 6.433,
+            "currency": "USD"
+          },
+          {
+            "quantity": 100,
+            "unitPrice": 5.244,
+            "currency": "USD"
+          },
+          {
+            "quantity": 250,
+            "unitPrice": 4.122,
+            "currency": "USD"
+          },
+          {
+            "quantity": 1000,
+            "unitPrice": 3.496,
+            "currency": "USD"
+          }
+        ],
+        "updatedAt": "2026-12-07"
+      },
+      {
+        "name": "Texas Instruments",
+        "link": "https://www.ti.com/product/LM5122/part-details/LM5122MH/NOPB",
+        "reference": "LM5122MH/NOPB",
+        "priceBreaks": [
+          {
+            "quantity": 1,
+            "unitPrice": 6.433,
+            "currency": "USD"
+          },
+          {
+            "quantity": 100,
+            "unitPrice": 5.244,
+            "currency": "USD"
+          },
+          {
+            "quantity": 250,
+            "unitPrice": 4.122,
+            "currency": "USD"
+          },
+          {
+            "quantity": 1000,
+            "unitPrice": 3.496,
+            "currency": "USD"
+          }
+        ],
+        "updatedAt": "2026-12-07"
+      },
+      {
+        "name": "Texas Instruments",
+        "link": "https://www.ti.com/product/LM5122/part-details/LM5122ZPWPR",
+        "reference": "LM5122ZPWPR",
+        "priceBreaks": [
+          {
+            "quantity": 1,
+            "unitPrice": 4.872,
+            "currency": "USD"
+          },
+          {
+            "quantity": 100,
+            "unitPrice": 3.972,
+            "currency": "USD"
+          },
+          {
+            "quantity": 250,
+            "unitPrice": 3.122,
+            "currency": "USD"
+          },
+          {
+            "quantity": 1000,
+            "unitPrice": 2.648,
+            "currency": "USD"
+          }
+        ],
+        "updatedAt": "2026-12-07"
+      }
+    ]
+  }
+}

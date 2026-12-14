@@ -312,12 +312,17 @@ namespace {
 // LM3478's own ramp, SNVS085Y: 92 mV typ per period (p.5), and K = 40 uA typ out of ISEN (p.14, Eq 5).
 const json kLm3478Slope = {{"source", "internal"},
                            {"ramp", {{"kind", "perCycle"}, {"amplitude", 0.092}, {"pinCurrentAmplitude", 40e-6}}}};
+// LM3478's COMP law. NOT from the sheet, which prints neither value: from TI's own unencrypted model SNVMAW9,
+// LM3478_TRANS.lib line 111, comparator = 1.08 V(COMP) - 1.48 - ramp against the sense x 1, i.e. gain 1.08 and zero current at
+// V(COMP) = 1.48 / 1.08 V.
+const json kLm3478ControlInput = {{"pin", "COMP"}, {"offset", {{"nominal", 1.48 / 1.08}}}, {"gain", {{"nominal", 1.08}}}};
 // LM3478 record + the R_T test curve above + a part-form block. TEST INPUTS: internalGain 1 (LM3478
 // compares ISEN directly with its threshold); the drive rails 5 / 0 V come from circuit().
 json lm3478_part_form(const std::string& scheme = "peakCurrentMode") {
     json d = lm3478_with_test_oscillator();
     control_law(d) = {{"controlScheme", scheme}, {"currentSense", {{"pin", "ISEN"}, {"internalGain", 1.0}}}};
     electrical(d)["slopeCompensation"] = kLm3478Slope;
+    electrical(d)["controlInput"] = kLm3478ControlInput;
     if (scheme == "quasiResonant") {
         control_law(d)["maximumFrequency"] = 130e3;
         control_law(d)["valleyDetectThreshold"] = 0.1;
@@ -342,7 +347,8 @@ TEST_CASE("part-form peakCurrentMode: clock from the oscillator at R_T, internal
     CHECK_THAT(*CTAS::current_sense_gain(d, ctx), WithinRel(0.15, 1e-12));   // 3 x 50 mohm
     const std::string net = emit(CTAS::ctas_to_cias(d, ds_fid(), "U1", ctx));
     CHECK_THAT(net, ContainsSubstring("VClk clk 0 PULSE(0 1 0 3.333333333e-09 3.333333333e-09 1.666666667e-07 3.333333333e-06)"));
-    CHECK_THAT(net, ContainsSubstring("BSense sense errM V=(3)*V(isenseP,isenseM)+V(slopeP,0)"));   // gain 3, then the printed ramp
+    // Gain 3, then the printed ramp, referred to COMP: offset 1.48 / 1.08 = 1.37037037 V (10 digits) plus the sum / 1.08.
+    CHECK_THAT(net, ContainsSubstring("BSense sense errM V=(1.37037037)+((3)*V(isenseP,isenseM)+V(slopeP,0))/(1.08)\n"));
 }
 
 TEST_CASE("part form: no shunt from the circuit is MissingCircuitValue; a 0 ohm shunt is InvalidCircuitValue",
@@ -791,8 +797,8 @@ TEST_CASE("error amplifier: TPS40200's record gives a 10,000 V/V single pole at 
     CHECK_THAT(m.openLoopGain, WithinRel(1e4, 1e-12));      // 80 dB = 10^(80/20)
     CHECK_THAT(m.gainBandwidth, WithinRel(3e6, 1e-12));
     CHECK_THAT(m.dominantPole, WithinRel(300.0, 1e-12));    // 3 MHz / 10,000
-    CHECK_THAT(m.sourceCurrent, WithinRel(250e-6, 1e-12));
-    CHECK_THAT(m.sinkCurrent, WithinRel(2.5e-3, 1e-12));
+    CHECK_THAT(m.sourceCurrent.value(), WithinRel(250e-6, 1e-12));
+    CHECK_THAT(m.sinkCurrent.value(), WithinRel(2.5e-3, 1e-12));
     CHECK_THAT(m.referenceVoltage, WithinRel(0.696, 1e-12));
     // Without the context flag the leaf keeps errP / errM (the design supplies the error).
     std::vector<std::string> ports;
@@ -824,12 +830,19 @@ TEST_CASE("error amplifier: each missing record field is MissingDatasheetField n
           "Unsupported; a part-less block cannot have one",
           "[ctas][abt2730][erroramp]") {
     const std::string ep = "manufacturerInfo.datasheetInfo.electrical.errorAmplifier";
-    for (const char* k : {"type", "openLoopGain", "gainBandwidth", "outputSourceCurrent", "outputSinkCurrent"}) {
+    for (const char* k : {"type", "openLoopGain", "gainBandwidth"}) {
         json d = fixture("tps40200.json");
         electrical(d)["errorAmplifier"].erase(k);
         const auto e = typed_error([&] { CTAS::ctas_to_cias(d, ds_fid(), "U1", with_amp(rc_rails(68.1e3, 470e-12))); });
         CHECK(e.reason() == CtasConversionReason::MissingDatasheetField);
         CHECK(e.missing() == std::vector<std::string>{ep + "." + k});
+    }
+    // The output currents clamp the transconductance type only (Alf 2026-12-12): a voltage type is lowered without them.
+    for (const char* k : {"outputSourceCurrent", "outputSinkCurrent"}) {
+        json v = fixture("tps40200.json");
+        const std::string before = emit(CTAS::ctas_to_cias(v, ds_fid(), "U1", with_amp(rc_rails(68.1e3, 470e-12))));
+        electrical(v)["errorAmplifier"].erase(k);
+        CHECK(emit(CTAS::ctas_to_cias(v, ds_fid(), "U1", with_amp(rc_rails(68.1e3, 470e-12)))) == before);
     }
     json d = fixture("tps40200.json");
     electrical(d).erase("errorAmplifier");
@@ -869,6 +882,7 @@ json lm3478_row_amp() {
     electrical(d)["referenceVoltage"] = {{"minimum", 1.2416}, {"nominal", 1.26}, {"maximum", 1.2843}};
     control_law(d) = {{"controlScheme", "peakCurrentMode"}, {"currentSense", {{"pin", "ISEN"}, {"internalGain", 1.0}}}};
     electrical(d)["slopeCompensation"] = kLm3478Slope;
+    electrical(d)["controlInput"] = kLm3478ControlInput;
     return d;
 }
 // + the row's pins[] and errorAmplifier.outputLevels (TAS 1afa4ea, SNVS085Y p.6: upper 1.8 / 2.2 / 2.4 V, lower
@@ -1550,6 +1564,8 @@ json internal_sense(const json& ramp) {
     json d = lm5017();
     control_law(d) = {{"controlScheme", "peakCurrentMode"}, {"currentSense", {{"switch", "main"}, {"transresistance", 1.0}}}};
     electrical(d)["oscillator"] = {{"programming", "fixed"}, {"fixedFrequency", {{"nominal", 100e3}}}};
+    // TEST INPUT: COMP law offset 0, gain 1 (the comparator reads the error input as it is); FB, the part's only control pin.
+    electrical(d)["controlInput"] = {{"pin", "FB"}, {"offset", {{"nominal", 0.0}}}, {"gain", {{"nominal", 1.0}}}};
     if (!ramp.is_null()) electrical(d)["slopeCompensation"] = {{"ramp", ramp}};
     return d;
 }
@@ -1576,14 +1592,16 @@ TEST_CASE("slope ramp: each printed kind reaches its hand-calculated voltage at 
         INFO(c.ramp.dump());
         const json leaf = CTAS::ctas_to_cias(with_slope({{"ramp", c.ramp}}), ds_fid(), "U1", ctx);
         CHECK_THAT(sawtooth_amplitude(leaf, "Slope"), WithinRel(c.volts, 1e-12));
-        CHECK_THAT(emit(leaf), ContainsSubstring("BSense sense errM V=(3)*V(isenseP,isenseM)+V(slopeP,0)\n"));
+        // Referred to COMP: offset 1.48 / 1.08 = 1.37037037 V (10 digits) plus (3 x sense + ramp) / 1.08.
+        CHECK_THAT(emit(leaf), ContainsSubstring("BSense sense errM V=(1.37037037)+((3)*V(isenseP,isenseM)+V(slopeP,0))/(1.08)\n"));
         CHECK(ports(leaf) == std::set<std::string>{"errP", "errM", "isenseP", "isenseM", "gate"});
     }
     // TPS4021x: V(pin) / 20 per period. The pin is a port, so the ramp follows the supply.
     const json d = with_slope({{"ramp", kFromPin}});
     const json leaf = CTAS::ctas_to_cias(d, ds_fid(), "U1", ctx);
     CHECK_THAT(sawtooth_amplitude(leaf, "Slope"), WithinRel(0.05, 1e-12));
-    CHECK_THAT(emit(leaf), ContainsSubstring("BSense sense errM V=(3)*V(isenseP,isenseM)+V(rampInP,rampInM)*V(slopeP,0)\n"));
+    CHECK_THAT(emit(leaf), ContainsSubstring("BSense sense errM V=(1.37037037)+((3)*V(isenseP,isenseM)+"
+                                             "V(rampInP,rampInM)*V(slopeP,0))/(1.08)\n"));
     CHECK(ports(leaf) == std::set<std::string>{"errP", "errM", "isenseP", "isenseM", "gate", "rampInP", "rampInM"});
     REQUIRE(CTAS::slope_ramp(d).has_value());
     CHECK(CTAS::slope_ramp(d)->kind == CTAS::SlopeRamp::Kind::PerCycleFromPin);
@@ -1618,7 +1636,8 @@ TEST_CASE("slope ramp: a part that senses its own switch takes the same kinds, a
         const json leaf = CTAS::ctas_to_cias(internal_sense(c.ramp), ds_fid(), "U1", ctx);
         CHECK_THAT(sawtooth_amplitude(leaf, "Slope"), WithinRel(c.volts, 1e-12));
         const bool fromPin = c.ramp == kFromPin;
-        CHECK_THAT(emit(leaf), ContainsSubstring(fromPin ? "+V(rampInP,rampInM)*V(slopeP,0)\n" : "+V(slopeP,0)\n"));
+        // The ramp is the last term of the sum, which is divided by the gain 1.
+        CHECK_THAT(emit(leaf), ContainsSubstring(fromPin ? "+V(rampInP,rampInM)*V(slopeP,0))/(1)\n" : "+V(slopeP,0))/(1)\n"));
         CHECK(ports(leaf).count("rampInP") == (fromPin ? 1 : 0));
         CHECK(ports(leaf).count("rampInM") == (fromPin ? 1 : 0));
     }
@@ -1661,6 +1680,34 @@ TEST_CASE("slope ramp: an unknown ramp is refused and named, never run as none",
           CtasConversionReason::InvalidCircuitValue);
     // An ideal block is no part: no ramp stated is no ramp.
     CHECK_FALSE(CTAS::slope_ramp(example("ideal-voltage-mode-pwm-behavioral.json")).has_value());
+}
+
+TEST_CASE("COMP law: a part that senses its own switch is referred to its control pin, or refused without the printed law",
+          "[ctas][abt3624][controlinput][integrated]") {
+    const auto ctx = lm5017_circuit();
+    json d = internal_sense({{"kind", "none"}});
+    electrical(d)["controlInput"] = {{"pin", "FB"}, {"offset", {{"nominal", 0.7}}}, {"gain", {{"nominal", 0.5}}}};   // TEST INPUTS
+    const json leaf = CTAS::ctas_to_cias(d, ds_fid(), "U1", ctx);
+    const std::string net = emit(leaf);
+    INFO(net);
+    CHECK_THAT(net, ContainsSubstring("BSense sense errM V=(0.7)+("));
+    CHECK_THAT(net, ContainsSubstring(")/(0.5)\n"));
+    electrical(d)["controlInput"].erase("gain");
+    auto e = typed_error([&] { CTAS::ctas_to_cias(d, ds_fid(), "U1", ctx); });
+    CHECK(e.reason() == CtasConversionReason::MissingDatasheetField);
+    CHECK(e.missing() == Paths{kElPath + "controlInput.gain"});
+    electrical(d).erase("controlInput");
+    e = typed_error([&] { CTAS::ctas_to_cias(d, ds_fid(), "U1", ctx); });
+    CHECK(e.reason() == CtasConversionReason::MissingDatasheetField);
+    CHECK(e.missing() == Paths{kElPath + "controlInput"});
+}
+
+TEST_CASE("four-switch part: a wired enable pin is refused, not ignored", "[ctas][abt2730][enable]") {
+    auto ctx = lm5175_circuit();
+    ctx.enableInput = true;
+    const auto e = typed_error([&] { CTAS::ctas_to_cias(lm5175(), ds_fid(), "U1", ctx); });
+    CHECK(e.reason() == CtasConversionReason::Unsupported);
+    CHECK(e.missing() == Paths{"context.enableInput"});
 }
 
 // ── emulated peak current mode (LM5117 SNVS698F p.15 to p.17, 2026-12-13) ────────────────────────────────────────

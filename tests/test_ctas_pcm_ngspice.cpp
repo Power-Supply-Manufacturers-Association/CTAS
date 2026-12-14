@@ -62,10 +62,13 @@ TEST_CASE("peakCurrentMode in-process: one gate pulse per clock edge when the se
 namespace {
 constexpr double kPeriod = 1e-5;       // 100 kHz
 constexpr double kSensedPerCycle = 1.0;   // V the sensed signal rises per period (TEST INPUT)
-constexpr double kError = 0.5;            // V (TEST INPUT)
+constexpr double kError = 0.5;            // V at the comparator (TEST INPUT)
+// LM3478's COMP law, from TI's own unencrypted model SNVMAW9 (LM3478_TRANS.lib line 111: comparator = 1.08 V(COMP) - 1.48 -
+// ramp, sense x 1), not from the sheet, which prints neither value.
+constexpr double kCompGain = 1.08, kCompOffset = 1.48 / 1.08;
 
 // On-time / period of the LM3478 record with a 100 kHz fixed clock (TEST INPUT) and this ramp: the sense source rises
-// 1 V per period and reaches the pin through 5 kohm, the error is 0.5 V, the ramp's pin (if any) is at 5 V. Mean over
+// 1 V per period and reaches the pin through 5 kohm, V(COMP) puts 0.5 V on the comparator, the ramp's pin (if any) is at 5 V. Mean over
 // periods 3 to 9.
 double duty(const json& ramp) {
     std::ifstream f(std::string(CTAS_TEST_FIXTURES) + "/lm3478.json");
@@ -74,6 +77,7 @@ double duty(const json& ramp) {
     json& ds = d["controller"]["manufacturerInfo"]["datasheetInfo"];
     ds["electrical"]["oscillator"] = {{"programming", "fixed"}, {"fixedFrequency", {{"nominal", 1.0 / kPeriod}}}};
     ds["electrical"]["slopeCompensation"] = {{"ramp", ramp}};
+    ds["electrical"]["controlInput"] = {{"pin", "COMP"}, {"offset", {{"nominal", kCompOffset}}}, {"gain", {{"nominal", kCompGain}}}};
     ds["controlLaw"] = {{"controlScheme", "peakCurrentMode"}, {"currentSense", {{"pin", "ISEN"}, {"internalGain", 1.0}}}};
     CTAS::CtasContext context;
     context.solverVoltageTolerance = 1e-6;
@@ -88,9 +92,11 @@ double duty(const json& ramp) {
     }
     const auto circuit = CIAS::CiasCircuit::from_json(leaf);
     for (const auto& p : CIAS::validate_cias_structure(circuit)) FAIL("CIAS structural problem: " + p);
+    char error[64];
+    std::snprintf(error, sizeof error, "Verr errP 0 DC %.12g\n", kCompOffset + kError / kCompGain);
     const std::string deck = "* CTAS slope ramp duty\n" +
                              CIAS::CiasCircuitConverter(CIAS::CircuitSimulator::Ngspice).to_subckt(circuit) +
-                             "Verr errP 0 DC 0.5\nVs sraw 0 PULSE(0 1 0 9.99e-06 1e-08 0 1e-05)\nRs sraw isenseP 5k\n"
+                             error + "Vs sraw 0 PULSE(0 1 0 9.99e-06 1e-08 0 1e-05)\nRs sraw isenseP 5k\n"
                              "Rg gate 0 10k\nVin rampInP 0 DC 5\nRin rampInP 0 10k\nXU1 " + nodes + "U1\n"
                              ".options vntol=1e-06\n.tran 2e-08 0.0001 0 2e-08\n.end\n";
     const auto r = Kirchhoff::run_ngspice_in_process(deck, 60.0);
