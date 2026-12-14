@@ -339,6 +339,39 @@ TEST_CASE("enable pin in-process: the internal supply is off below standby and r
     CHECK(s.low(true).size() >= 6);
 }
 
+// 0.1 nF from DG to ground: 25 uA is 0.25 V/us, 90 us to 12 V + 10.5 V. The enable pin is high from 10 us to 130 us; VIN drops
+// to 11 V at 115 us, and the gate's level with it.
+TEST_CASE("disconnect switch gate in-process: charged at the printed current to the printed level above the supply, held at "
+          "ground while the part is off", "[ctas][abt2730][disconnectswitch][ngspice]") {
+    auto c = delayed_clock();
+    c.enableInput = c.disconnectSwitchGate = true;
+    auto nodes = kGrounded;
+    nodes["enRef"] = "0";
+    const Sim s = run_leaf(lm5122_disconnect_switch(lm5122_enabled(lm5122_synchronous())), c, nodes,
+                           "Verr errP 0 DC 1.6\n" + kRamp + kRails + "Vin dgSupply 0 PWL(0 12 115e-6 12 116e-6 11)\nCg dg 0 1e-10 IC=0\n"
+                           "Ven en 0 PWL(0 0 10e-6 0 10.1e-6 2 130e-6 2 130.1e-6 0)\n", "1e-08 150e-6 0 5e-8 uic");
+    CHECK(s.largest("dg", "0", 0.0, 10e-6) < 1e-6);
+    const auto at5 = s.crossings("dg", "0", 5.0, true), at20 = s.crossings("dg", "0", 20.0, true);
+    REQUIRE(at5.size() == 1);
+    REQUIRE(at20.size() == 1);
+    CHECK_THAT(at5[0], WithinAbs(10.06e-6 + 20e-6, 0.2e-6));
+    CHECK_THAT(at20[0] - at5[0], WithinAbs(60e-6, 0.1e-6));
+    const auto between = [&](double from, double to) {
+        double lo = 1e9, hi = -1e9;
+        for (size_t i = 0; i < s.t.size(); ++i)
+            if (s.t[i] >= from && s.t[i] <= to) { lo = std::min(lo, s.v.at("dg")[i]); hi = std::max(hi, s.v.at("dg")[i]); }
+        return std::pair{lo, hi};
+    };
+    const auto [lo, hi] = between(105e-6, 114.9e-6);
+    CHECK_THAT(lo, WithinAbs(22.5, 1e-2));
+    CHECK_THAT(hi, WithinAbs(22.5, 1e-2));
+    const auto [lo11, hi11] = between(120e-6, 129.9e-6);
+    CHECK_THAT(lo11, WithinAbs(21.5, 1e-2));
+    CHECK_THAT(hi11, WithinAbs(21.5, 1e-2));
+    CHECK(s.largest("dg", "0", 132e-6, 150e-6) < 1e-3);
+    CHECK_FALSE(s.low(true).empty());
+}
+
 TEST_CASE("zero-cross detection in-process: the rectifier turns off at the printed threshold for the rest of the cycle, and "
           "nothing read in the dead time counts", "[ctas][abt2730][zerocross][ngspice]") {
     auto c = delayed_clock();

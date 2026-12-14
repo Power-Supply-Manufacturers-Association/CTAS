@@ -202,7 +202,7 @@ def fbb_problems(c):
         if len(set(go.values())) != len(go):
             problems.append(f"controlLaw.gateOutputs names a pin twice: {go}")
     for blk, keys in (("softStart", ("pin",)), ("averageCurrentLimit", ("positivePin", "negativePin")),
-                      ("biasRegulator", ("outputPin", "inputPin")), ("modePin", ("pin",)), ("enable", ("pin",)), ("frequencyDither", ("pin",))):
+                      ("biasRegulator", ("outputPin", "inputPin")), ("modePin", ("pin",)), ("enable", ("pin",)), ("disconnectSwitchGate", ("gatePin", "sourcePin", "supplyPin")), ("frequencyDither", ("pin",))):
         for k in keys:
             if k in el.get(blk, {}):
                 wanted.append((f"electrical.{blk}.{k}", el[blk][k]))
@@ -1053,6 +1053,13 @@ def main():
     cases += [("zeroCrossDetection", ok, i) for ok, i in (
         (True, zc), (True, {**zc, "threshold": {"nominal": -0.005}}), (False, {**zc, "extra": 1}), (False, {**zc, "threshold": 0.006}),
         *((False, without(zc, k)) for k in zc))]
+    # Alf 2026-12-14: the gate of a disconnect switch (LM5121 DG): all five facts or no block.
+    dsg = {"gatePin": "DG", "sourcePin": "DS", "supplyPin": "VIN", "chargeCurrent": {"nominal": 25e-6},
+           "levelAboveSupply": {"minimum": 9.5, "nominal": 10.5, "maximum": 11.5}}
+    cases += [("disconnectSwitchGate", ok, i) for ok, i in (
+        (True, dsg), (False, {**dsg, "extra": 1}), (False, {**dsg, "gatePin": ""}), (False, {**dsg, "chargeCurrent": 25e-6}),
+        (False, {**dsg, "levelAboveSupply": 10.5}), *((False, without(dsg, k)) for k in dsg))]
+    cases += [("electrical", True, {"disconnectSwitchGate": dsg}), ("electrical", False, {"disconnectSwitchGate": {}})]
     cases += [("slopeCompensation", ok, {"ramp": i}) for ok, i in (
         (True, pr), (False, without(pr, "k")), (False, without(pr, "programmingPin")), (False, {**pr, "k": 0}), (False, {**pr, "rate": 1}),
         (True, {"kind": "slope", "rate": 1e5}), (False, {"kind": "slope"}), (False, {"kind": "slope", "rate": 0}),
@@ -1273,6 +1280,9 @@ def main():
         # 2026-12-13: the pins the shared blocks and the other laws name
         *((ok, mkl(law_, el)) for ok, law_, el in (
             (True,  {}, {"enable": {**en, "pin": "VS"}}), (False, {}, {"enable": en}),
+            (True,  {}, {"disconnectSwitchGate": {**dsg, "gatePin": "VS", "sourcePin": "CS", "supplyPin": "CBC"}}),
+            *((False, {}, {"disconnectSwitchGate": {**dsg, "gatePin": "VS", "sourcePin": "CS", "supplyPin": "CBC", k: "VDD"}})
+              for k in ("gatePin", "sourcePin", "supplyPin")),
             (True,  {}, {"slopeCompensation": {"ramp": {**pr, "programmingPin": "VS"}}}), (False, {}, {"slopeCompensation": {"ramp": pr}}),
             (True,  {}, {"slopeCompensation": {"ramp": {**pfp, "pin": "VS"}}}), (False, {}, {"slopeCompensation": {"ramp": pfp}}),
             (True,  {}, {"batteryCharger": bc}), (False, {}, {"batteryCharger": {"cells": {"minimum": 4, "maximum": 2}}}),

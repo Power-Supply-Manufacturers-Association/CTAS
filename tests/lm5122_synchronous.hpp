@@ -66,3 +66,13 @@ inline nlohmann::json lm5122_forced_emulation(nlohmann::json d) {
     lm5122_electrical(d).at("softStart")["diodeEmulationBelow"] = 1.2;
     return lm5122_zero_cross(std::move(d));
 }
+// TEST INPUT: the gate output of the LM5121, the LM5122's twin with a disconnect switch, as its sheet prints it (SNVS963C p.3,
+// p.6, p.7: DG, 25 uA; 9.5 / 10.5 / 11.5 V above VIN), on pins the LM5122 does not have.
+inline nlohmann::json lm5122_disconnect_switch(nlohmann::json d) {
+    for (const char* name : {"DG", "DS"})
+        lm5122_datasheet(d)["pins"].push_back({{"pin", name}, {"name", name}, {"function", name == std::string("DG") ? "gate" : "source"}});
+    lm5122_electrical(d)["disconnectSwitchGate"] = {{"gatePin", "DG"}, {"sourcePin", "DS"}, {"supplyPin", "VIN"},
+                                                    {"chargeCurrent", {{"nominal", 25e-6}}},
+                                                    {"levelAboveSupply", {{"minimum", 9.5}, {"nominal", 10.5}, {"maximum", 11.5}}}};
+    return d;
+}

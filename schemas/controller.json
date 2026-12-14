@@ -1703,6 +1703,9 @@
                 },
                 "zeroCrossDetection": {
                     "$ref": "#/$defs/zeroCrossDetection"
+                },
+                "disconnectSwitchGate": {
+                    "$ref": "#/$defs/disconnectSwitchGate"
                 }
             }
         },
@@ -1730,6 +1733,19 @@
                 "positivePin": { "description": "As in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 },
                 "negativePin": { "description": "As in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 },
                 "threshold": { "description": "Turn-off threshold, in V, signed (LM5122 p9, CSP to CSN falling: 0.5 / 6 / 12 mV; LM5117 SW: -5 mV).", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" }
+            }
+        },
+        "disconnectSwitchGate": {
+            "description": "Gate output of a controller that drives an N-channel MOSFET in series with the power input (Alf approved 2026-12-14): while the part runs, a charge pump raises gatePin above supplyPin, so the switch connects the input; while it does not, the switch is off and the output is disconnected (LM5121 DG / DS). What else the part does with this pin (inrush-current limit, circuit breaker, the gate-source voltage it waits for) has no field.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [ "gatePin", "sourcePin", "supplyPin", "chargeCurrent", "levelAboveSupply" ],
+            "properties": {
+                "gatePin": { "description": "The pin that drives the switch's gate, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 },
+                "sourcePin": { "description": "The pin that senses the switch's source, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 },
+                "supplyPin": { "description": "The pin whose voltage the gate level is printed above, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 },
+                "chargeCurrent": { "description": "Current the part sources into gatePin while it charges the gate, in A (LM5121 SNVS963C p6: 25 uA typ).", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" },
+                "levelAboveSupply": { "description": "V(gatePin) - V(supplyPin) the charge pump regulates to without load, in V (LM5121 p7, VIN = 4.5 V: 9.5 / 10.5 / 11.5 V).", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" }
             }
         },
         "controlInput": {

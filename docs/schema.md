@@ -47,6 +47,7 @@ CTAS  (https://psma.com/ctas/CTAS.json)   { inputs, controller, outputs }
 │   │       │                burstMode, pfc, loadLine, synchronization, integratedPowerStage,
 │   │       │                ledDriver, chargePump, idealDiode, rails[], motorDriver, wirelessPower,
 │   │       │                poePd, poePse, usbChargePort, softStart, averageCurrentLimit, biasRegulator, enable, zeroCrossDetection,
+│   │       │                disconnectSwitchGate,
 │   │       │                modePin, frequencyDither, batteryCharger, supervisor }
 │   │       ├─ controlLaw  { controlScheme*, … }               (the printed control law, one closed form per scheme)
 │   │       ├─ protections[] { kind*, threshold, hysteresis, mode, restartDelay, responseTime, rail }
@@ -250,6 +251,14 @@ pin's `function` is a gate-drive role (`gate`, `pwmOutput`, `gateHighSide`, `gat
   stays the supply-rail lockout.
 - `electrical.zeroCrossDetection` `{positivePin*, negativePin*, threshold*}` (dWT, V, signed): diode-emulation turn-off of the
   synchronous switch by a controller with external switches (LM5122 `CSP`–`CSN` 0.5/6/12 mV falling, p9).
+- `electrical.disconnectSwitchGate` `{gatePin*, sourcePin*, supplyPin*, chargeCurrent*, levelAboveSupply*}` (dWT; A, V): the gate
+  output for an N-channel MOSFET between the power input and the converter. While the part runs, its charge pump sources
+  `chargeCurrent` into `gatePin` up to V(`supplyPin`) + `levelAboveSupply` (LM5121 `DG` / `DS` / `VIN`, 25 µA, 9.5/10.5/11.5 V at
+  V_VIN = 4.5 V, SNVS963C p6–7). The converter (`CtasContext::disconnectSwitchGate`) models that and nothing else of the pin: while
+  the enable pin or the supply lockout holds the part off, the level is 0 V and the pin is held at ground. The sheet says only
+  "disconnection switch disabled" and prints no pull-down, so the strength of that hold is the model's, not the part's: the slope
+  of the charging law, `chargeCurrent` per 10 mV. Not simulated, and reported as such: the inrush-current limit, the circuit breaker and
+  the gate-source voltage the part waits for before it starts the soft start.
 - `electrical.averageCurrentLimit` `{positivePin, negativePin, threshold, transconductance, action: dischargeSoftStart}`, all
   required (LM5175 `ISNS(+)` / `ISNS(–)`, 43/50/57 mV, 1 mS, p7).
 - `electrical.biasRegulator` `{outputPin*, inputPin*, regulationVoltage*, currentLimit, dropoutResistance, auxiliaryInput

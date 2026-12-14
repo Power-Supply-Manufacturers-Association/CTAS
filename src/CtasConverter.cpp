@@ -2098,11 +2098,13 @@ std::string bias_regulator_current(const BiasRegulatorModel& m) {
     return "min(" + num(m.currentLimit) + ",max(0,min(((" + num(m.regulationVoltage) + ")-v(out,g))*(" +
            num(m.currentLimit / kChargeBand) + "),v(src,out)/(" + num(m.dropoutResistance) + "))))";
 }
-// The soft-start pin's charging current from node a into node s: I_SS up to the clamp, back above it.
-std::string soft_start_current(const SoftStartModel& m) {
-    return "(" + num(m.chargeCurrent) + ")*min(1,max(0,((" + num(m.clampVoltage) + ")-v(s,a))/(" + num(kChargeBand) + ")))-(" +
-           num(m.chargeCurrent / kChargeBand) + ")*max(0,v(s,a)-(" + num(m.clampVoltage) + "))";
+// A charging current from node a into node s: `current` up to the voltage `level` (a SPICE expression), back above it.
+std::string charging_current(double current, const std::string& level) {
+    return "(" + num(current) + ")*min(1,max(0,((" + level + ")-v(s,a))/(" + num(kChargeBand) + ")))-(" +
+           num(current / kChargeBand) + ")*max(0,v(s,a)-(" + level + "))";
 }
+// The soft-start pin's: I_SS up to the clamp.
+std::string soft_start_current(const SoftStartModel& m) { return charging_current(m.chargeCurrent, num(m.clampVoltage)); }
 
 // One electrical.gateDrive.outputLevels entry (CTAS fd30421), index `index`, parsed against the record's pins[]. prefix
 // names the leaf ports (see portName below); highLowGateFunctions also accepts pins[] functions gateHighSide /
@@ -2373,6 +2375,30 @@ std::optional<ZeroCrossDetection> zero_cross_detection(const json& peas) {
              "zeroCrossDetection reads one pin against itself");
     out.threshold = printed_number(zc, p, "threshold");
     out.pinPorts = {{out.positivePin, "zcP"}, {out.negativePin, "zcN"}};
+    return out;
+}
+
+std::optional<DisconnectSwitchGate> disconnect_switch_gate(const json& peas) {
+    const json* ds = datasheet_of(controller_of(peas));
+    if (!ds || !ds->contains("electrical") || !ds->at("electrical").contains("disconnectSwitchGate")) return std::nullopt;
+    const json& g = electrical_block(*ds, "disconnectSwitchGate");
+    const std::string p = kDs + "electrical.disconnectSwitchGate.";
+    DisconnectSwitchGate out;
+    out.gatePin = listed_pin(*ds, g, p, "gatePin");
+    out.sourcePin = listed_pin(*ds, g, p, "sourcePin");
+    out.supplyPin = listed_pin(*ds, g, p, "supplyPin");
+    if (out.gatePin == out.sourcePin || out.gatePin == out.supplyPin || out.sourcePin == out.supplyPin)
+        fail(CtasConversionReason::InvalidDatasheetValue, {p + "gatePin", p + "sourcePin", p + "supplyPin"},
+             "disconnectSwitchGate names one pin in two roles");
+    out.chargeCurrent = printed_number(g, p, "chargeCurrent");
+    out.levelAboveSupply = printed_number(g, p, "levelAboveSupply");
+    for (const auto& [key, value] : {std::pair{"chargeCurrent", out.chargeCurrent}, std::pair{"levelAboveSupply", out.levelAboveSupply}})
+        if (!(value > 0.0))
+            fail(CtasConversionReason::InvalidDatasheetValue, {p + key}, std::string("disconnectSwitchGate ") + key + " must be > 0");
+    out.pinPorts = {{out.gatePin, "dg"}, {out.supplyPin, "dgSupply"}};
+    out.unsimulated = {{out.gatePin, UnsimulatedFunction::InrushCurrentLimit},
+                       {out.gatePin, UnsimulatedFunction::DisconnectCircuitBreaker},
+                       {out.sourcePin, UnsimulatedFunction::DisconnectSwitchOnDetection}};
     return out;
 }
 
@@ -2697,6 +2723,30 @@ void add_soft_start(json& leaf, const SoftStartModel& m, bool charges, bool afte
         leaf["connections"].back()["endpoints"].push_back(C("SsEmulation", "s"));
         ground_net(leaf)["endpoints"].push_back(C("SsEmulation", "ref"));
     }
+}
+
+// The gate of the disconnect switch (CtasContext::disconnectSwitchGate): ports dg / dgSupply, a current from the controller's
+// ground (errM) into dg with the law of the soft-start pin (charging_current), up to V(dgSupply) + levelAboveSupply. With an
+// internal supply or an enable pin that level is multiplied by supplyOk, so the pin is held at ground while the part does not
+// run. The sheets print no pull-down (LM5121 SNVS963C p.13: "disconnection switch disabled"): the hold is the slope of the law
+// above its level, chargeCurrent / kChargeBand. Runs before add_error_amplifier, which takes the errM port away.
+void add_disconnect_switch_gate(json& leaf, const DisconnectSwitchGate& g, bool afterSupply) {
+    std::string level = "v(sup,a)+(" + num(g.levelAboveSupply) + ")";
+    if (afterSupply) level = "v(u,ref)*(" + level + ")";
+    leaf["components"].push_back(comp("DgCharge", controlled_i_atom("a", "s", charging_current(g.chargeCurrent, level))));
+    bool grounded = false;
+    for (auto& c : leaf.at("connections")) {
+        auto& eps = c.at("endpoints");
+        if (std::find(eps.begin(), eps.end(), P("errM")) != eps.end()) { eps.push_back(C("DgCharge", "a")); grounded = true; }
+        if (afterSupply && c.at("name") == "supplyOk") eps.push_back(C("DgCharge", "u"));
+    }
+    if (!grounded)
+        fail(CtasConversionReason::Unsupported, {"context.disconnectSwitchGate"},
+             "the lowered leaf has no controller ground for the disconnect switch's gate to be driven against");
+    for (const char* p : {"dg", "dgSupply"}) leaf["ports"].push_back(port(p));
+    leaf["connections"].push_back(cn("dg", {P("dg"), C("DgCharge", "s")}));
+    leaf["connections"].push_back(cn("dgSupply", {P("dgSupply"), C("DgCharge", "sup")}));
+    if (afterSupply) ground_net(leaf)["endpoints"].push_back(C("DgCharge", "ref"));
 }
 
 // The gate output of a leaf lowered on 0 / 1 logic is rebuilt on the part's pin voltages (gate_drive_levels): the
@@ -4423,6 +4473,9 @@ static json lower_leaf(const json& peas, const std::string& name, const CtasCont
         if (context.enableInput)
             fail(CtasConversionReason::Unsupported, {"context.enableInput"},
                  "the four-switch buck-boost leaf has no input for the enable pin");
+        if (context.disconnectSwitchGate)
+            fail(CtasConversionReason::Unsupported, {"context.disconnectSwitchGate"},
+                 "the four-switch buck-boost leaf has no output for a disconnect switch's gate");
         return lower_four_switch_buck_boost(peas, name, context);
     }
     // gateDrive.outputLevels applies to a behavioural law (the gate driver's own record lowering follows its vdd port).
@@ -4456,6 +4509,13 @@ static json lower_leaf(const json& peas, const std::string& name, const CtasCont
     if (supply || enable) add_run_permission(leaf, supply, enable, context);
     if (levels) apply_drive_levels(leaf, *levels, context);
     if (sync) rebuild_gate_port(leaf, sync->synchronous, context, "gateSync", "gateSync");
+    if (context.disconnectSwitchGate) {
+        const std::optional<DisconnectSwitchGate> gate = disconnect_switch_gate(peas);
+        if (!gate)
+            fail(CtasConversionReason::MissingDatasheetField, {kDs + "electrical.disconnectSwitchGate"},
+                 "the circuit wires the gate output of the controller's disconnect switch, and the record does not describe it");
+        add_disconnect_switch_gate(leaf, *gate, supply || enable);
+    }
     if (context.internalErrorAmplifier && context.errorAmplifierDisabled)
         fail(CtasConversionReason::InvalidCircuitValue, {"context.internalErrorAmplifier", "context.errorAmplifierDisabled"},
              "the circuit cannot both use the part's error amplifier and switch it off");

@@ -450,6 +450,61 @@ TEST_CASE("soft-start pin of a part whose amplifier is switched off: no charging
                   {"context.internalErrorAmplifier", "context.errorAmplifierDisabled"});
 }
 
+TEST_CASE("disconnect switch gate: read as printed; dg and dgSupply appear only when the circuit wires the pin",
+          "[ctas][abt2730][disconnectswitch]") {
+    using F = CTAS::UnsimulatedFunction;
+    using Pin = std::pair<std::string, std::string>;
+    const std::string gp = kEl + "disconnectSwitchGate.";
+    CHECK_FALSE(CTAS::disconnect_switch_gate(lm5122_supplied()));
+    const json d = lm5122_disconnect_switch(lm5122_enabled(lm5122_supplied()));
+    const auto g = CTAS::disconnect_switch_gate(d);
+    REQUIRE(g);
+    CHECK(g->gatePin == "DG");
+    CHECK(g->sourcePin == "DS");
+    CHECK(g->supplyPin == "VIN");
+    CHECK_THAT(g->chargeCurrent, WithinRel(25e-6, 1e-12));
+    CHECK_THAT(g->levelAboveSupply, WithinRel(10.5, 1e-12));
+    CHECK(g->pinPorts == std::vector<Pin>{{"DG", "dg"}, {"VIN", "dgSupply"}});
+    CHECK(g->unsimulated == std::vector<std::pair<std::string, F>>{
+        {"DG", F::InrushCurrentLimit}, {"DG", F::DisconnectCircuitBreaker}, {"DS", F::DisconnectSwitchOnDetection}});
+
+    for (const bool amplifier : {false, true})
+        for (const bool supplied : {false, true}) {
+            CAPTURE(amplifier, supplied);
+            auto c = lm5122_circuit();
+            c.internalErrorAmplifier = amplifier;
+            c.internalSupply = c.enableInput = supplied;
+            const json bare = lower(d, c);
+            CHECK(bare == lower(lm5122_enabled(lm5122_supplied()), c));   // the circuit does not wire it: the block is not read
+            c.disconnectSwitchGate = true;
+            const json leaf = lower(d, c);
+            for (const char* p : {"dg", "dgSupply"}) { INFO(p); CHECK_FALSE(has_port(bare, p)); CHECK(has_port(leaf, p)); }
+            CHECK_THAT(emit(leaf), ContainsSubstring("BDgCharge"));
+        }
+
+    auto c = lm5122_circuit();
+    c.disconnectSwitchGate = true;
+    check_refusal(typed_error([&] { lower(lm5122_supplied(), c); }), CtasConversionReason::MissingDatasheetField, {kEl + "disconnectSwitchGate"});
+    for (const char* k : {"gatePin", "sourcePin", "supplyPin", "chargeCurrent", "levelAboveSupply"}) {
+        INFO(k);
+        json x = d;
+        lm5122_electrical(x)["disconnectSwitchGate"].erase(k);
+        check_refusal(typed_error([&] { lower(x, c); }), CtasConversionReason::MissingDatasheetField, {gp + k});
+    }
+    for (const char* k : {"chargeCurrent", "levelAboveSupply"}) {
+        INFO(k);
+        json x = d;
+        lm5122_electrical(x)["disconnectSwitchGate"][k] = {{"nominal", 0.0}};
+        check_refusal(typed_error([&] { lower(x, c); }), CtasConversionReason::InvalidDatasheetValue, {gp + k});
+    }
+    json x = d;
+    lm5122_electrical(x)["disconnectSwitchGate"]["sourcePin"] = "DRAIN";   // not a pin of the part
+    check_refusal(typed_error([&] { lower(x, c); }), CtasConversionReason::InvalidDatasheetValue, {gp + "sourcePin"});
+    lm5122_electrical(x)["disconnectSwitchGate"]["sourcePin"] = "DG";
+    check_refusal(typed_error([&] { lower(x, c); }), CtasConversionReason::InvalidDatasheetValue,
+                  {gp + "gatePin", gp + "sourcePin", gp + "supplyPin"});
+}
+
 TEST_CASE("unsimulated pins: RES and OPT of the LM5122 family carry their label, other parts none", "[ctas][abt2730][unsimulated]") {
     using F = CTAS::UnsimulatedFunction;
     using Pins = std::vector<std::pair<std::string, F>>;
