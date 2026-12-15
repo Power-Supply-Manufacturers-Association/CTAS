@@ -337,7 +337,19 @@ struct ErrorAmplifierModel {
     double referenceVoltage = 0.0;  // V, electrical.referenceVoltage resolved (nominal -> (min+max)/2 -> ...)
     // Printed COMP output levels (errorAmplifier.outputLevels): V(comp) limited to v(referencePin) + level, level
     // resolved nominal first. An absent side is not printed (never 0 V, never a rail).
-    struct OutputLevel { std::string referencePin; double level = 0.0; };
+    // A high level printed only as a MINIMUM is what every part reaches, not a limit (Alf 2026-12-14: TI's LM5122 board
+    // PMP9431 needs 3.9 V on COMP, the sheet guarantees 3.4 V). The amplifier is then limited by what supplies it:
+    //   - a minimum at or below its reference pin (UCC28C45: VREF - 0.2 V): that pin itself, level 0;
+    //   - a minimum above a ground pin: the part's own regulated supply, electrical.biasRegulator.regulationVoltage
+    //     (nominal first), above the same pin.
+    // guaranteed keeps the printed minimum, for callers that report a COMP above it.
+    enum class LevelBasis { Printed, OwnSupply };
+    struct OutputLevel {
+        std::string referencePin;
+        double level = 0.0;
+        LevelBasis basis = LevelBasis::Printed;
+        std::optional<double> guaranteed;   // V above referencePin, OwnSupply only
+    };
     std::optional<OutputLevel> outputHigh, outputLow;
     // (datasheet pin, leaf port) the caller wires: high.referencePin -> eaHighRef, low.referencePin -> eaLowRef.
     std::vector<std::pair<std::string, std::string>> pinPorts;
@@ -345,6 +357,7 @@ struct ErrorAmplifierModel {
 
 // Reads the model from the record. Throws CtasConversionError: MissingDatasheetField naming the absent field
 // (electrical.errorAmplifier, .type, .openLoopGain + .gainBandwidth (voltage) / .transconductance (transconductance),
+// electrical.biasRegulator.regulationVoltage when a high output level is printed only as a minimum above ground,
 // .outputSourceCurrent, .outputSinkCurrent (transconductance), electrical.referenceVoltage; datasheetInfo.pins or a side's level when
 // outputLevels is stated), Unsupported for an unknown type, InvalidDatasheetValue for a value that cannot be realised
 // (gain <= 0 dB, a non-positive bandwidth, gm or current; an outputLevels referencePin not in pins[]; high <= low

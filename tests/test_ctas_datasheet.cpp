@@ -1067,6 +1067,46 @@ TEST_CASE("bias regulator levels: only printed bounds are returned; a pin pins[]
     CHECK(e.missing() == std::vector<std::string>{bp + "inputPin"});
 }
 
+TEST_CASE("error amplifier outputLevels: a high level printed only as a minimum is not a limit; the part's own supply is",
+          "[ctas][erroramp][eaclamp][ownsupply]") {
+    // Alf 2026-12-14 (TI's LM5122 board PMP9431 needs 3.9 V on COMP; the sheet prints V_OH >= 3.4 V and no maximum).
+    // TEST INPUTS on the LM3478 row: the high level as a minimum only, then the bias regulator that supplies the part.
+    using LB = CTAS::ErrorAmplifierModel::LevelBasis;
+    const std::string el = "manufacturerInfo.datasheetInfo.electrical.";
+    json d = lm3478_row_amp_levels();
+    electrical(d)["errorAmplifier"]["outputLevels"]["high"]["level"] = {{"minimum", 1.8}};
+    auto e = typed_error([&] { CTAS::error_amplifier(d); });
+    CHECK(e.reason() == CtasConversionReason::MissingDatasheetField);
+    CHECK(e.missing() == std::vector<std::string>{el + "biasRegulator.regulationVoltage"});
+    electrical(d)["biasRegulator"] = {{"regulationVoltage", {{"minimum", 6.9}, {"nominal", 7.6}, {"maximum", 8.3}}}};
+    CTAS::ErrorAmplifierModel m = CTAS::error_amplifier(d);
+    REQUIRE(m.outputHigh);
+    CHECK(m.outputHigh->basis == LB::OwnSupply);
+    CHECK(m.outputHigh->level == 7.6);
+    CHECK(m.outputHigh->guaranteed == std::optional<double>(1.8));
+    CHECK(m.outputHigh->referencePin == "AGND");
+    CHECK(m.outputLow->basis == LB::Printed);                       // the low side is untouched
+    // a supply below the guaranteed level cannot be
+    electrical(d)["biasRegulator"]["regulationVoltage"] = {{"nominal", 1.5}};
+    e = typed_error([&] { CTAS::error_amplifier(d); });
+    CHECK(e.reason() == CtasConversionReason::InvalidDatasheetValue);
+    // at or below its reference pin (UCC28C45: VREF - 0.2 V min): the pin itself
+    json below = d;                                                  // (no low level on the same pin, as on UCC28C45)
+    electrical(below)["errorAmplifier"]["outputLevels"].erase("low");
+    electrical(below)["errorAmplifier"]["outputLevels"]["high"]["level"] = {{"minimum", -0.2}};
+    m = CTAS::error_amplifier(below);
+    CHECK(m.outputHigh->basis == LB::OwnSupply);
+    CHECK(m.outputHigh->level == 0.0);
+    CHECK(m.outputHigh->guaranteed == std::optional<double>(-0.2));
+    // a nominal or a maximum is a printed limit, as before
+    for (const json& lv : {json{{"minimum", 1.8}, {"maximum", 2.4}}, json{{"nominal", 2.2}}}) {
+        electrical(d)["errorAmplifier"]["outputLevels"]["high"]["level"] = lv;
+        m = CTAS::error_amplifier(d);
+        CHECK(m.outputHigh->basis == LB::Printed);
+        CHECK_FALSE(m.outputHigh->guaranteed);
+    }
+}
+
 TEST_CASE("error amplifier outputLevels: a voltage amplifier's levels take their width from the solver's tolerance; without "
           "one it is MissingSimulationSetting",
           "[ctas][erroramp][eaclamp][abt3560]") {

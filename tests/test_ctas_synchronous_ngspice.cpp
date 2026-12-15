@@ -134,7 +134,9 @@ TEST_CASE("synchronous outputs in-process: both gates switch every period, apart
 TEST_CASE("internal supply in-process: VCC rises at the printed current limit, no gate moves below the lockout, the soft "
           "start leads the reference", "[ctas][abt2730][supply][ngspice]") {
     REQUIRE(Kirchhoff::ngspice_in_process_available());
-    json d = lm5122_supplied();
+    // Alf 2026-12-14: the record states what the real LM5122 does in soft start (zeroCrossDetection, diodeEmulationBelow), and
+    // its zero-cross pins (CSP / CSN) are wired: at 0 V here, below the threshold, so the rectifier stays off.
+    json d = lm5122_forced_emulation(lm5122_supplied());
     lm5122_electrical(d)["errorAmplifier"]["outputLevels"]["high"] = {{"referencePin", "AGND"}, {"level", {{"minimum", 3.4}}}};
     CTAS::CtasContext c = lm5122_circuit();
     c.internalSupply = c.internalErrorAmplifier = c.softStart = true;
@@ -146,7 +148,7 @@ TEST_CASE("internal supply in-process: VCC rises at the printed current limit, n
     for (const auto& p : leaf.at("ports")) {
         const std::string n = p.at("name").get<std::string>();
         if (n == "ampRef" || n == "isenseP" || n == "isenseM" || n == "drvLow" || n == "pgnd" || n == "eaHighRef"
-            || n == "eaLowRef" || n == "gateSyncDrvLow") instance += " 0";
+            || n == "eaLowRef" || n == "gateSyncDrvLow" || n == "zcP" || n == "zcN") instance += " 0";
         else if (n == "fb") instance += " comp";
         else if (n == "drvHigh" || n == "gateSyncDrvHigh") instance += " vcc";
         else instance += " " + n;
@@ -175,18 +177,29 @@ TEST_CASE("internal supply in-process: VCC rises at the printed current limit, n
     while (up < vcc.size() && vcc[up] < 4.0) ++up;
     REQUIRE(up < vcc.size());
     CHECK_THAT(r.time[up], WithinAbs(1e-7 * 4.0 / 0.062, 1e-7));
-    // Where the first gate moves: at the lockout's 4.0 V, to one 50 ns step of VCC's 0.62 V/us.
+    // Where the first gate moves (Alf 2026-12-14; until then: at the lockout's 4.0 V, which was the rectifier wrongly on in soft
+    // start): no gate below the lockout; the main switch first, once SS passes the 1.1 V COMP to PWM drop (SNVS954H p.8), within
+    // one clock period.
     size_t moved = 0;
     while (moved < gate.size() && std::abs(gate[moved]) < 1e-3 && std::abs(sync[moved]) < 1e-3) ++moved;
     REQUIRE(moved < gate.size());
-    CHECK_THAT(vcc[moved], WithinAbs(4.0, 0.035));
-    double after = 0.0, syncAfter = 0.0, ssBefore = 0.0;
-    for (size_t i = 0; i < moved; ++i) ssBefore = std::max(ssBefore, ss[i]);
+    CHECK(moved > up);
+    size_t over = up;
+    while (over < ss.size() && ss[over] < 1.1) ++over;
+    REQUIRE(over < ss.size());
+    CHECK(r.time[moved] >= r.time[over]);
+    CHECK(r.time[moved] - r.time[over] <= kPeriod + 5e-8);   // RT 36 kOhm: 4 us
+    double after = 0.0, syncAfter = 0.0;
     for (size_t i = moved; i < vcc.size(); ++i) { after = std::max(after, gate[i]); syncAfter = std::max(syncAfter, sync[i]); }
-    CHECK(ssBefore < 1e-3);
     // The regulator cannot sink, and nothing loads VCC here: it keeps what the last charging step (31 mV) overshot.
     CHECK_THAT(vcc.back(), WithinAbs(7.6, 0.035));
-    CHECK_THAT(after, WithinAbs(7.6, 0.035));
+    // The gate's settled on-level is VCC's; a short peak above it is the solver's overshoot on the edge (7.69 / 7.68 / 7.66 V at
+    // 50 / 5 / 1 ns steps), allowed up to 0.1 V (Alf 2026-12-14).
+    double settledOn = 0.0;
+    for (size_t i = moved; i + 1 < gate.size(); ++i)
+        if (gate[i] > 6.0 && std::abs(gate[i + 1] - gate[i]) < 1e-4) settledOn = gate[i];
+    CHECK_THAT(settledOn, WithinAbs(7.6, 0.035));
+    CHECK(after <= settledOn + 0.1);
     CHECK(syncAfter < 1e-3);   // nothing trips the main switch off, so its rectifier is never commanded on
     // 10 uA into 1 nF: 10 V/ms from the lockout's release; the amplifier's output (on FB) is the lower of SS and 1.2 V.
     bool seen = false;

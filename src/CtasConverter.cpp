@@ -1927,6 +1927,29 @@ ErrorAmplifierModel error_amplifier(const json& peas) {
             return lv;
         };
         m.outputHigh = side("high", "eaHighRef");
+        const auto stated = [](const json& o, const char* k) { return o.contains(k) && !o.at(k).is_null(); };
+        if (m.outputHigh) {
+            const json& level = ol.at("high").at("level");
+            if (level.is_object() && stated(level, "minimum") && !stated(level, "nominal") && !stated(level, "maximum")) {
+                ErrorAmplifierModel::OutputLevel& hi = *m.outputHigh;
+                hi.guaranteed = hi.level;
+                hi.basis = ErrorAmplifierModel::LevelBasis::OwnSupply;
+                if (hi.level <= 0.0) {
+                    hi.level = 0.0;
+                } else {
+                    if (!e.contains("biasRegulator") || !e.at("biasRegulator").contains("regulationVoltage"))
+                        fail(CtasConversionReason::MissingDatasheetField, {el + "biasRegulator.regulationVoltage"},
+                             "errorAmplifier.outputLevels.high is printed only as a minimum, which is no limit, and the "
+                             "record does not state the supply that limits the amplifier");
+                    hi.level = PEAS::resolve_dimensional_values(e.at("biasRegulator").at("regulationVoltage"));
+                    if (hi.level < *hi.guaranteed)
+                        fail(CtasConversionReason::InvalidDatasheetValue,
+                             {el + "biasRegulator.regulationVoltage", op + "high.level"},
+                             "the amplifier's guaranteed output level " + num(*hi.guaranteed) +
+                                 " V is above the part's own supply " + num(hi.level) + " V");
+                }
+            }
+        }
         m.outputLow = side("low", "eaLowRef");
         if (m.outputHigh && m.outputLow && m.outputHigh->referencePin == m.outputLow->referencePin
             && !(m.outputHigh->level > m.outputLow->level))
