@@ -542,3 +542,119 @@ TEST_CASE("COMP law: a peak-current part without the printed offset and gain is 
     lm5122_electrical(d).erase("controlInput");   // TPS54360, LM5001-Q1
     check_refusal(typed_error([&] { lower(d, c); }), CtasConversionReason::MissingDatasheetField, {ci});
 }
+
+TEST_CASE("bootstrap charge pump: read as printed; bcpBoot and bcpSw appear only when the circuit asks for it; refused, typed, "
+          "where a field is missing or wrong or a condition it names is not modelled", "[ctas][bst175][bootstrappump]") {
+    using Pin = std::pair<std::string, std::string>;
+    using Cond = CTAS::BootstrapChargePump::Condition;
+    const std::string bp = kEl + "bootstrapChargePump.";
+    CHECK_FALSE(CTAS::bootstrap_charge_pump(lm5122_supplied()));
+    const json d = lm5122_bootstrap_pump(lm5122_enabled(lm5122_supplied()));
+    const auto p = CTAS::bootstrap_charge_pump(d);
+    REQUIRE(p);
+    CHECK(p->bootPin == "BST");
+    CHECK(p->switchNodePin == "SW");
+    CHECK_THAT(p->chargeCurrent, WithinRel(200e-6, 1e-12));
+    REQUIRE(p->regulation.size() == 2);
+    CHECK(p->regulation[0] == std::pair{9.0, 6.2});
+    CHECK(p->regulation[1] == std::pair{12.0, 8.5});
+    CHECK(p->enabledBy == std::vector<Cond>{Cond::Enable, Cond::InputUvlo});
+    CHECK(p->pinPorts == std::vector<Pin>{{"BST", "bcpBoot"}, {"SW", "bcpSw"}});
+
+    auto c = lm5122_circuit();
+    c.internalSupply = c.enableInput = true;
+    const json bare = lower(d, c);
+    CHECK(bare == lower(lm5122_enabled(lm5122_supplied()), c));   // not asked for: the block is not read
+    c.bootstrapChargePump = true;
+    const json leaf = lower(d, c);
+    for (const char* q : {"bcpBoot", "bcpSw"}) { INFO(q); CHECK_FALSE(has_port(bare, q)); CHECK(has_port(leaf, q)); }
+    CHECK_THAT(emit(leaf), ContainsSubstring("BBcpCharge"));
+
+    // A condition the leaf does not model is refused, never dropped.
+    for (const bool supplied : {false, true}) {
+        CAPTURE(supplied);
+        auto c1 = lm5122_circuit();
+        c1.bootstrapChargePump = true;
+        c1.internalSupply = supplied;
+        c1.enableInput = !supplied;
+        check_refusal(typed_error([&] { lower(d, c1); }), CtasConversionReason::Unsupported,
+                      {supplied ? "context.enableInput" : "context.internalSupply", bp + "enabledBy"});
+    }
+    check_refusal(typed_error([&] { lower(lm5122_enabled(lm5122_supplied()), c); }), CtasConversionReason::MissingDatasheetField,
+                  {kEl + "bootstrapChargePump"});
+    for (const char* k : {"bootPin", "switchNodePin", "chargeCurrent", "regulation", "enabledBy"}) {
+        INFO(k);
+        json x = d;
+        lm5122_electrical(x)["bootstrapChargePump"].erase(k);
+        check_refusal(typed_error([&] { lower(x, c); }), CtasConversionReason::MissingDatasheetField, {bp + k});
+    }
+    json x = d;
+    lm5122_electrical(x)["bootstrapChargePump"]["chargeCurrent"]["current"] = {{"nominal", 0.0}};
+    check_refusal(typed_error([&] { lower(x, c); }), CtasConversionReason::InvalidDatasheetValue, {bp + "chargeCurrent.current"});
+    x = d;
+    lm5122_electrical(x)["bootstrapChargePump"]["switchNodePin"] = "BST";
+    check_refusal(typed_error([&] { lower(x, c); }), CtasConversionReason::InvalidDatasheetValue, {bp + "bootPin", bp + "switchNodePin"});
+    x = d;
+    lm5122_electrical(x)["bootstrapChargePump"]["bootPin"] = "BOOT";   // not a pin of the part
+    check_refusal(typed_error([&] { lower(x, c); }), CtasConversionReason::InvalidDatasheetValue, {bp + "bootPin"});
+    x = d;
+    auto& reg = lm5122_electrical(x)["bootstrapChargePump"]["regulation"];
+    std::swap(reg[0], reg[1]);
+    check_refusal(typed_error([&] { lower(x, c); }), CtasConversionReason::InvalidDatasheetValue, {bp + "regulation[1].switchNodeVoltage"});
+    for (const json& e : {json{"enable", "enable"}, json{"VCC above UV"}}) {
+        INFO(e.dump());
+        x = d;
+        lm5122_electrical(x)["bootstrapChargePump"]["enabledBy"] = e;
+        check_refusal(typed_error([&] { lower(x, c); }), CtasConversionReason::InvalidDatasheetValue, {bp + "enabledBy"});
+    }
+    x = lm5122_bootstrap_pump(lm5122_supplied());   // enabledBy names electrical.enable, which this record lacks
+    auto c2 = lm5122_circuit();
+    c2.internalSupply = c2.bootstrapChargePump = true;
+    check_refusal(typed_error([&] { lower(x, c2); }), CtasConversionReason::MissingDatasheetField, {kEl + "enable"});
+}
+
+TEST_CASE("bootstrap charge pump, LM5121's third condition: the disconnect switch's gate-source detection is read from "
+          "disconnectSwitchGate, gets its own latch on ports bcpDg / bcpDs, and is refused, typed, where the record lacks it",
+          "[ctas][bst175][bst180][bootstrappump]") {
+    using Pin = std::pair<std::string, std::string>;
+    using Cond = CTAS::BootstrapChargePump::Condition;
+    const std::string gs = kEl + "disconnectSwitchGate.gateSourceDetection";
+    const json base = lm5122_bootstrap_pump(lm5122_disconnect_switch(lm5122_enabled(lm5122_supplied())));
+    const json d = lm5121_gate_source_pump(base);
+    const auto g = CTAS::disconnect_switch_gate(d);
+    REQUIRE(g);
+    REQUIRE(g->gateSourceDetection);
+    CHECK(g->gateSourceDetection->threshold == 5.4);
+    CHECK(g->gateSourceDetection->hysteresis == std::optional<double>{0.2});
+    CHECK_FALSE(CTAS::disconnect_switch_gate(base)->gateSourceDetection);
+    const auto p = CTAS::bootstrap_charge_pump(d);
+    REQUIRE(p);
+    CHECK(p->enabledBy == std::vector<Cond>{Cond::Enable, Cond::InputUvlo, Cond::GateSourceDetection});
+    CHECK(p->pinPorts == std::vector<Pin>{{"BST", "bcpBoot"}, {"SW", "bcpSw"}, {"DG", "bcpDg"}, {"DS", "bcpDs"}});
+    CHECK(CTAS::bootstrap_charge_pump(base)->pinPorts == std::vector<Pin>{{"BST", "bcpBoot"}, {"SW", "bcpSw"}});
+
+    auto c = lm5122_circuit();
+    c.internalSupply = c.enableInput = c.bootstrapChargePump = true;
+    const json two = lower(base, c), three = lower(d, c);
+    for (const char* q : {"bcpDg", "bcpDs"}) { INFO(q); CHECK_FALSE(has_port(two, q)); CHECK(has_port(three, q)); }
+    CHECK_THAT(emit(three), ContainsSubstring("BcpVgs"));
+    CHECK_THAT(emit(two), !ContainsSubstring("BcpVgs"));
+
+    // The block it names must be there; the latch needs the printed hysteresis.
+    json x = d;
+    lm5122_electrical(x)["disconnectSwitchGate"].erase("gateSourceDetection");
+    check_refusal(typed_error([&] { lower(x, c); }), CtasConversionReason::MissingDatasheetField, {gs});
+    x = d;
+    lm5122_electrical(x).erase("disconnectSwitchGate");
+    check_refusal(typed_error([&] { lower(x, c); }), CtasConversionReason::MissingDatasheetField, {kEl + "disconnectSwitchGate"});
+    x = d;
+    lm5122_electrical(x)["disconnectSwitchGate"]["gateSourceDetection"].erase("hysteresis");
+    CHECK(CTAS::bootstrap_charge_pump(x));   // read: the hysteresis is optional in the record
+    check_refusal(typed_error([&] { lower(x, c); }), CtasConversionReason::MissingDatasheetField, {gs + ".hysteresis"});
+    x = d;
+    lm5122_electrical(x)["disconnectSwitchGate"]["gateSourceDetection"]["hysteresis"] = {{"nominal", 6.0}};
+    check_refusal(typed_error([&] { lower(x, c); }), CtasConversionReason::InvalidDatasheetValue, {gs + ".hysteresis"});
+    x = d;
+    lm5122_electrical(x)["disconnectSwitchGate"]["gateSourceDetection"].erase("threshold");
+    check_refusal(typed_error([&] { lower(x, c); }), CtasConversionReason::MissingDatasheetField, {gs + ".threshold"});
+}

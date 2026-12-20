@@ -2418,10 +2418,94 @@ std::optional<DisconnectSwitchGate> disconnect_switch_gate(const json& peas) {
     for (const auto& [key, value] : {std::pair{"chargeCurrent", out.chargeCurrent}, std::pair{"levelAboveSupply", out.levelAboveSupply}})
         if (!(value > 0.0))
             fail(CtasConversionReason::InvalidDatasheetValue, {p + key}, std::string("disconnectSwitchGate ") + key + " must be > 0");
+    if (g.contains("gateSourceDetection")) {
+        const json& d = g.at("gateSourceDetection");
+        const std::string q = p + "gateSourceDetection.";
+        if (!d.is_object()) fail(CtasConversionReason::InvalidDatasheetValue, {p + "gateSourceDetection"}, "gateSourceDetection must be an object");
+        DisconnectSwitchGate::GateSourceDetection det;
+        det.threshold = printed_number(d, q, "threshold");
+        if (!(det.threshold > 0.0))
+            fail(CtasConversionReason::InvalidDatasheetValue, {q + "threshold"}, "gateSourceDetection threshold must be > 0");
+        if (d.contains("hysteresis")) {
+            det.hysteresis = printed_number(d, q, "hysteresis");
+            if (!(*det.hysteresis >= 0.0 && *det.hysteresis < det.threshold))
+                fail(CtasConversionReason::InvalidDatasheetValue, {q + "hysteresis"},
+                     "gateSourceDetection hysteresis must be >= 0 and below the threshold");
+        }
+        out.gateSourceDetection = det;
+    }
     out.pinPorts = {{out.gatePin, "dg"}, {out.supplyPin, "dgSupply"}};
     out.unsimulated = {{out.gatePin, UnsimulatedFunction::InrushCurrentLimit},
                        {out.gatePin, UnsimulatedFunction::DisconnectCircuitBreaker},
                        {out.sourcePin, UnsimulatedFunction::DisconnectSwitchOnDetection}};
+    return out;
+}
+
+std::optional<BootstrapChargePump> bootstrap_charge_pump(const json& peas) {
+    const json* ds = datasheet_of(controller_of(peas));
+    if (!ds || !ds->contains("electrical") || !ds->at("electrical").contains("bootstrapChargePump")) return std::nullopt;
+    const json& b = electrical_block(*ds, "bootstrapChargePump");
+    const std::string p = kDs + "electrical.bootstrapChargePump.";
+    BootstrapChargePump out;
+    out.bootPin = listed_pin(*ds, b, p, "bootPin");
+    out.switchNodePin = listed_pin(*ds, b, p, "switchNodePin");
+    if (out.bootPin == out.switchNodePin)
+        fail(CtasConversionReason::InvalidDatasheetValue, {p + "bootPin", p + "switchNodePin"},
+             "bootstrapChargePump names one pin as bootPin and switchNodePin");
+    if (!b.contains("chargeCurrent") || !b.at("chargeCurrent").is_object())
+        fail(CtasConversionReason::MissingDatasheetField, {p + "chargeCurrent"}, "the record states no " + p + "chargeCurrent");
+    out.chargeCurrent = printed_number(b.at("chargeCurrent"), p + "chargeCurrent.", "current");
+    if (!(out.chargeCurrent > 0.0))
+        fail(CtasConversionReason::InvalidDatasheetValue, {p + "chargeCurrent.current"}, "bootstrapChargePump current must be > 0");
+    if (!b.contains("regulation") || !b.at("regulation").is_array() || b.at("regulation").empty())
+        fail(CtasConversionReason::MissingDatasheetField, {p + "regulation"}, "the record states no " + p + "regulation");
+    for (size_t i = 0; i < b.at("regulation").size(); ++i) {
+        const json& pt = b.at("regulation").at(i);
+        const std::string pp = p + "regulation[" + std::to_string(i) + "].";
+        if (!pt.contains("switchNodeVoltage") || !pt.at("switchNodeVoltage").is_number())
+            fail(CtasConversionReason::MissingDatasheetField, {pp + "switchNodeVoltage"}, "the record states no " + pp + "switchNodeVoltage");
+        const double x = pt.at("switchNodeVoltage").get<double>();
+        const double y = printed_number(pt, pp, "level");
+        if (!(y > 0.0)) fail(CtasConversionReason::InvalidDatasheetValue, {pp + "level"}, "bootstrapChargePump level must be > 0");
+        if (!out.regulation.empty() && !(x > out.regulation.back().first))
+            fail(CtasConversionReason::InvalidDatasheetValue, {pp + "switchNodeVoltage"},
+                 "bootstrapChargePump regulation points must ascend strictly by switchNodeVoltage");
+        out.regulation.push_back({x, y});
+    }
+    if (!b.contains("enabledBy") || !b.at("enabledBy").is_array() || b.at("enabledBy").empty())
+        fail(CtasConversionReason::MissingDatasheetField, {p + "enabledBy"}, "the record states no " + p + "enabledBy");
+    for (const auto& e : b.at("enabledBy")) {
+        BootstrapChargePump::Condition c;
+        if (e == "enable") {
+            c = BootstrapChargePump::Condition::Enable;
+            electrical_block(*ds, "enable");        // the block it names must be there
+        } else if (e == "inputUvlo") {
+            c = BootstrapChargePump::Condition::InputUvlo;
+            parse_supply_uvlo(*ds);
+        } else if (e == "gateSourceDetection") {
+            c = BootstrapChargePump::Condition::GateSourceDetection;
+            const std::optional<DisconnectSwitchGate> g = disconnect_switch_gate(peas);
+            if (!g) fail(CtasConversionReason::MissingDatasheetField, {kDs + "electrical.disconnectSwitchGate"},
+                         "bootstrapChargePump.enabledBy names gateSourceDetection, and the record states no electrical.disconnectSwitchGate");
+            if (!g->gateSourceDetection)
+                fail(CtasConversionReason::MissingDatasheetField, {kDs + "electrical.disconnectSwitchGate.gateSourceDetection"},
+                     "bootstrapChargePump.enabledBy names gateSourceDetection, and the record states no "
+                     "electrical.disconnectSwitchGate.gateSourceDetection");
+            out.disconnectGatePin = g->gatePin;
+            out.disconnectSourcePin = g->sourcePin;
+            out.gateSourceDetection = g->gateSourceDetection;
+        } else {
+            fail(CtasConversionReason::InvalidDatasheetValue, {p + "enabledBy"}, "bootstrapChargePump.enabledBy has an unknown entry");
+        }
+        if (std::find(out.enabledBy.begin(), out.enabledBy.end(), c) != out.enabledBy.end())
+            fail(CtasConversionReason::InvalidDatasheetValue, {p + "enabledBy"}, "bootstrapChargePump.enabledBy names a block twice");
+        out.enabledBy.push_back(c);
+    }
+    out.pinPorts = {{out.bootPin, "bcpBoot"}, {out.switchNodePin, "bcpSw"}};
+    if (out.gateSourceDetection) {
+        out.pinPorts.push_back({out.disconnectGatePin, "bcpDg"});
+        out.pinPorts.push_back({out.disconnectSourcePin, "bcpDs"});
+    }
     return out;
 }
 
@@ -2770,6 +2854,74 @@ void add_disconnect_switch_gate(json& leaf, const DisconnectSwitchGate& g, bool 
     leaf["connections"].push_back(cn("dg", {P("dg"), C("DgCharge", "s")}));
     leaf["connections"].push_back(cn("dgSupply", {P("dgSupply"), C("DgCharge", "sup")}));
     if (afterSupply) ground_net(leaf)["endpoints"].push_back(C("DgCharge", "ref"));
+}
+
+// The bootstrap charge pump (CtasContext::bootstrapChargePump, ruling 175 draft): ports bcpBoot / bcpSw, a current from the
+// leaf's ground into bcpBoot
+//   I = chargeCurrent * G * min(1, max(0, (L(V(bcpSw)) - V(bcpBoot, bcpSw)) / kChargeBand))
+// L: the printed level, linear between the regulation points and flat outside them (a continuous expression of V(bcpSw));
+// G: the product of the run-permission latches enabledBy names (add_run_permission's nets: vccOk / enableOk when the leaf
+// models both, else supplyOk, which is then the one modelled). The current falls continuously to 0 over the last 10 mV below the
+// level and is 0 above it: the pump never sinks. A condition whose latch the leaf does not model is refused, never dropped.
+// gateSourceDetection (ruling 180 draft) has its own latch BcpVgs on ports bcpDg / bcpDs (the disconnect switch's gate and
+// source pins): set while V(bcpDg, bcpDs) rises above the printed threshold, reset below threshold - hysteresis; net bcpVgsOk.
+// A record without the printed hysteresis is refused (MissingDatasheetField): the latch needs the falling level.
+// Runs after add_run_permission.
+void add_bootstrap_charge_pump(json& leaf, const BootstrapChargePump& pump, bool hasSupply, bool hasEnable) {
+    std::vector<std::string> gateNets;
+    for (const auto c : pump.enabledBy) {
+        if (c == BootstrapChargePump::Condition::GateSourceDetection) {
+            const auto& det = *pump.gateSourceDetection;
+            if (!det.hysteresis)
+                fail(CtasConversionReason::MissingDatasheetField, {kDs + "electrical.disconnectSwitchGate.gateSourceDetection.hysteresis"},
+                     "the bootstrap charge pump waits for the disconnect switch's gate-source detection, and the record states "
+                     "no hysteresis for the level at which that detection clears");
+            const double fall = det.threshold - *det.hysteresis;
+            leaf["components"].push_back(comp("BcpVgs", latch_atom(det.threshold, -fall, 1.0, 0.0, "reset")));
+            for (const char* q : {"bcpDg", "bcpDs"}) leaf["ports"].push_back(port(q));
+            leaf["connections"].push_back(cn("bcpDg", {P("bcpDg"), C("BcpVgs", "setPlus"), C("BcpVgs", "resetMinus")}));
+            leaf["connections"].push_back(cn("bcpDs", {P("bcpDs"), C("BcpVgs", "setMinus"), C("BcpVgs", "resetPlus")}));
+            leaf["connections"].push_back(cn("bcpVgsOk", {C("BcpVgs", "outPlus")}));
+            ground_net(leaf)["endpoints"].push_back(C("BcpVgs", "outMinus"));
+            gateNets.push_back("bcpVgsOk");
+            continue;
+        }
+        const bool uvlo = c == BootstrapChargePump::Condition::InputUvlo;
+        if (uvlo && !hasSupply)
+            fail(CtasConversionReason::Unsupported, {"context.internalSupply", kDs + "electrical.bootstrapChargePump.enabledBy"},
+                 "the bootstrap charge pump runs only above the supply lockout, which the leaf does not model");
+        if (!uvlo && !hasEnable)
+            fail(CtasConversionReason::Unsupported, {"context.enableInput", kDs + "electrical.bootstrapChargePump.enabledBy"},
+                 "the bootstrap charge pump runs only while the enable pin allows it, which the leaf does not model");
+        gateNets.push_back(hasSupply && hasEnable ? (uvlo ? "vccOk" : "enableOk") : "supplyOk");
+    }
+    const std::string x = "v(sw,ref)";
+    std::string level = "(" + num(pump.regulation.front().second) + ")";
+    for (size_t i = 0; i + 1 < pump.regulation.size(); ++i) {
+        const auto [x0, y0] = pump.regulation[i];
+        const auto [x1, y1] = pump.regulation[i + 1];
+        level += "+(" + num((y1 - y0) / (x1 - x0)) + ")*(min(max(" + x + ",(" + num(x0) + ")),(" + num(x1) + "))-(" + num(x0) + "))";
+    }
+    std::string gate;
+    for (size_t i = 0; i < gateNets.size(); ++i) gate += (i ? "*v(u" : "v(u") + std::to_string(i) + ",ref)";
+    const std::string law = "(" + num(pump.chargeCurrent) + ")*" + gate + "*min(1,max(0,((" + level + ")-v(b,sw))/(" +
+                            num(kChargeBand) + ")))";
+    leaf["components"].push_back(comp("BcpCharge", controlled_i_atom("ref", "b", law)));
+    std::vector<bool> found(gateNets.size(), false);
+    for (auto& c : leaf.at("connections"))
+        for (size_t i = 0; i < gateNets.size(); ++i)
+            if (c.at("name") == gateNets[i]) {
+                c.at("endpoints").push_back(C("BcpCharge", ("u" + std::to_string(i)).c_str()));
+                found[i] = true;
+            }
+    for (size_t i = 0; i < gateNets.size(); ++i)
+        if (!found[i])
+            fail(CtasConversionReason::Unsupported, {"context.bootstrapChargePump"},
+                 "the lowered leaf has no net " + gateNets[i] + " for the bootstrap charge pump to follow");
+    for (const char* p : {"bcpBoot", "bcpSw"}) leaf["ports"].push_back(port(p));
+    leaf["connections"].push_back(cn("bcpBoot", {P("bcpBoot"), C("BcpCharge", "b")}));
+    leaf["connections"].push_back(cn("bcpSw", {P("bcpSw"), C("BcpCharge", "sw")}));
+    ground_net(leaf)["endpoints"].push_back(C("BcpCharge", "ref"));
 }
 
 // The gate output of a leaf lowered on 0 / 1 logic is rebuilt on the part's pin voltages (gate_drive_levels): the
@@ -4499,6 +4651,9 @@ static json lower_leaf(const json& peas, const std::string& name, const CtasCont
         if (context.disconnectSwitchGate)
             fail(CtasConversionReason::Unsupported, {"context.disconnectSwitchGate"},
                  "the four-switch buck-boost leaf has no output for a disconnect switch's gate");
+        if (context.bootstrapChargePump)
+            fail(CtasConversionReason::Unsupported, {"context.bootstrapChargePump"},
+                 "the four-switch buck-boost leaf has no bootstrap charge pump");
         return lower_four_switch_buck_boost(peas, name, context);
     }
     // gateDrive.outputLevels applies to a behavioural law (the gate driver's own record lowering follows its vdd port).
@@ -4538,6 +4693,13 @@ static json lower_leaf(const json& peas, const std::string& name, const CtasCont
             fail(CtasConversionReason::MissingDatasheetField, {kDs + "electrical.disconnectSwitchGate"},
                  "the circuit wires the gate output of the controller's disconnect switch, and the record does not describe it");
         add_disconnect_switch_gate(leaf, *gate, supply || enable);
+    }
+    if (context.bootstrapChargePump) {
+        const std::optional<BootstrapChargePump> pump = bootstrap_charge_pump(peas);
+        if (!pump)
+            fail(CtasConversionReason::MissingDatasheetField, {kDs + "electrical.bootstrapChargePump"},
+                 "the circuit asks for the controller's bootstrap charge pump, and the record does not describe it");
+        add_bootstrap_charge_pump(leaf, *pump, supply.has_value(), enable.has_value());
     }
     if (context.internalErrorAmplifier && context.errorAmplifierDisabled)
         fail(CtasConversionReason::InvalidCircuitValue, {"context.internalErrorAmplifier", "context.errorAmplifierDisabled"},

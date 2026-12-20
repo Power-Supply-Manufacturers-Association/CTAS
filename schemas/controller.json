@@ -1706,6 +1706,9 @@
                 },
                 "disconnectSwitchGate": {
                     "$ref": "#/$defs/disconnectSwitchGate"
+                },
+                "bootstrapChargePump": {
+                    "$ref": "#/$defs/bootstrapChargePump"
                 }
             }
         },
@@ -1736,7 +1739,7 @@
             }
         },
         "disconnectSwitchGate": {
-            "description": "Gate output of a controller that drives an N-channel MOSFET in series with the power input (Alf approved 2026-12-14): while the part runs, a charge pump raises gatePin above supplyPin, so the switch connects the input; while it does not, the switch is off and the output is disconnected (LM5121 DG / DS). What else the part does with this pin (inrush-current limit, circuit breaker, the gate-source voltage it waits for) has no field.",
+            "description": "Gate output of a controller that drives an N-channel MOSFET in series with the power input (Alf approved 2026-12-14): while the part runs, a charge pump raises gatePin above supplyPin, so the switch connects the input; while it does not, the switch is off and the output is disconnected (LM5121 DG / DS). The gate-source voltage the part waits for is gateSourceDetection (ruling 180 draft); what else the part does with this pin (inrush-current limit, circuit breaker) has no field.",
             "type": "object",
             "additionalProperties": false,
             "required": [ "gatePin", "sourcePin", "supplyPin", "chargeCurrent", "levelAboveSupply" ],
@@ -1745,7 +1748,65 @@
                 "sourcePin": { "description": "The pin that senses the switch's source, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 },
                 "supplyPin": { "description": "The pin whose voltage the gate level is printed above, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 },
                 "chargeCurrent": { "description": "Current the part sources into gatePin while it charges the gate, in A (LM5121 SNVS963C p6: 25 uA typ).", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" },
-                "levelAboveSupply": { "description": "V(gatePin) - V(supplyPin) the charge pump regulates to without load, in V (LM5121 p7, VIN = 4.5 V: 9.5 / 10.5 / 11.5 V).", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" }
+                "levelAboveSupply": { "description": "V(gatePin) - V(supplyPin) the charge pump regulates to without load, in V (LM5121 p7, VIN = 4.5 V: 9.5 / 10.5 / 11.5 V).", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" },
+                "gateSourceDetection": { "$ref": "#/$defs/disconnectSwitchGateSourceDetection" }
+            }
+        },
+        "disconnectSwitchGateSourceDetection": {
+            "description": "The part's printed detection of the disconnect switch being on (ruling 180 draft, 2026-12-20; LM5121 SNVS963C p7 VGS-DET): the detection is set while V(gatePin) - V(sourcePin) rises above threshold and cleared when it falls below threshold - hysteresis. What the part does once it is set (LM5121: starts the 10 uA soft-start current, p17 / p18; enables the BST charge pump, p19 section 7.3.10) is stated where that function is described (bootstrapChargePump.enabledBy gateSourceDetection).",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [ "threshold" ],
+            "properties": {
+                "threshold": { "description": "Rising V(gatePin) - V(sourcePin), in V (LM5121 p7, DG to DS rising, VVIN = 12 V: 4.0 / 5.4 / 6.5 V).", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" },
+                "hysteresis": { "description": "threshold minus the falling level, in V (LM5121 p7: 0.2 V typ). Absent = not printed.", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" },
+                "supplyVoltage": { "description": "V(supplyPin) the threshold is printed at, in V (LM5121: VVIN = 12 V). Absent = not printed.", "type": "number" }
+            }
+        },
+        "bootstrapChargePump": {
+            "description": "Internal charge pump that keeps a high-side driver's bootstrap capacitor charged while the power stage does not switch (ruling 175 draft, 2026-12-19; LM25122-Q1 SNVSAF0B p3 BST pin, p8, p18 section 7.3.9): while every condition in enabledBy holds, the pump sources chargeCurrent into bootPin until V(bootPin) - V(switchNodePin) reaches the level printed in regulation at the present switch-node voltage. It never sinks current. What else bootPin draws (the BST DC bias current, the boot diode's leakage) and the floating-rail lockout (uvlo side floating) have their own fields or none.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [ "bootPin", "switchNodePin", "chargeCurrent", "regulation", "enabledBy" ],
+            "properties": {
+                "bootPin": { "description": "The bootstrap pin the pump sources into, as in datasheetInfo.pins[].name (LM25122 BST).", "type": "string", "minLength": 1 },
+                "switchNodePin": { "description": "The pin the bootstrap voltage is printed above, as in datasheetInfo.pins[].name (LM25122 SW).", "type": "string", "minLength": 1 },
+                "chargeCurrent": { "$ref": "#/$defs/bootstrapChargePumpCurrent" },
+                "regulation": {
+                    "description": "Printed V(bootPin) - V(switchNodePin) the pump regulates to, one entry per printed switch-node voltage, strictly ascending by switchNodeVoltage (checked outside the schema). LM25122-Q1 p8: 5.3 / 6.2 / 6.75 V at V_SW = 9 V and 7 / 8.5 / 9 V at V_SW = 12 V, both with 70 uA drawn out of BST; p10 Figure 11 draws the same level against V_SW.",
+                    "type": "array",
+                    "minItems": 1,
+                    "items": { "$ref": "#/$defs/bootstrapChargePumpLevel" }
+                },
+                "enabledBy": {
+                    "description": "The part's own thresholds that switch the pump on, each a reference to a block of this record (all must hold): enable = electrical.enable (V(pin) above its startThreshold until it falls below its stopThreshold); inputUvlo = the electrical.uvlo[] entry with side 'input' (the supply above startThreshold until it falls below stopThreshold); gateSourceDetection = electrical.disconnectSwitchGate.gateSourceDetection (V(gatePin) - V(sourcePin) of the disconnect switch above its threshold until it falls below threshold - hysteresis). The record must carry each block it names (checked outside the schema). LM25122-Q1 p18: 'enabled when the UVLO pin voltage is greater than 1.2 V and the VCC voltage exceeds the VCC UV threshold' = [ enable, inputUvlo ]; LM5121 SNVS963C p19 section 7.3.10 adds 'and DG to DS voltage is greater than the VGS detection threshold' = [ enable, inputUvlo, gateSourceDetection ].",
+                    "type": "array",
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": { "type": "string", "enum": [ "enable", "inputUvlo", "gateSourceDetection" ] }
+                }
+            }
+        },
+        "bootstrapChargePumpCurrent": {
+            "description": "The pump's printed sourcing current and the conditions it is printed at.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [ "current" ],
+            "properties": {
+                "current": { "description": "Current into bootPin, in A (LM25122-Q1 p8 I_BST: 100 uA min, 200 uA typ).", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" },
+                "switchNodeVoltage": { "description": "V(switchNodePin) to the part's ground it is printed at, in V (LM25122-Q1: V_VIN = V_SW = 9 V). Absent = not printed.", "type": "number" },
+                "levelAboveSwitchNode": { "description": "V(bootPin) - V(switchNodePin) it is printed at, in V (LM25122-Q1: 5 V). Absent = not printed.", "type": "number", "exclusiveMinimum": 0 }
+            }
+        },
+        "bootstrapChargePumpLevel": {
+            "description": "One printed regulation point of a bootstrap charge pump.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [ "switchNodeVoltage", "level" ],
+            "properties": {
+                "switchNodeVoltage": { "description": "V(switchNodePin) to the part's ground the level is printed at, in V (LM25122-Q1: V_VIN = V_SW = 12 V).", "type": "number" },
+                "level": { "description": "V(bootPin) - V(switchNodePin), in V (LM25122-Q1 at 12 V: 7 / 8.5 / 9 V).", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" },
+                "loadCurrent": { "description": "Current drawn out of bootPin while the level is measured, in A, >= 0 (LM25122-Q1: I_BST = -70 uA, so 70e-6). Absent = not printed.", "type": "number", "minimum": 0 }
             }
         },
         "controlInput": {

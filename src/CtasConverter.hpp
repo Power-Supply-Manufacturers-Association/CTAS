@@ -213,6 +213,10 @@ struct CtasContext {
     // True when the circuit wires the gate output of the part's disconnect switch (disconnect_switch_gate): ports dg /
     // dgSupply. With internalSupply or enableInput the gate is raised only while they allow the part to run.
     bool disconnectSwitchGate = false;
+    // True when the circuit wires the bootstrap pin of a part whose record states electrical.bootstrapChargePump
+    // (bootstrap_charge_pump): ports bcpBoot / bcpSw. The pump runs only while the part's own thresholds it names allow it,
+    // so those must be modelled too (internalSupply for inputUvlo, enableInput for enable).
+    bool bootstrapChargePump = false;
     // V: the absolute voltage tolerance of the solver that runs the leaf (ngspice .options vntol), from the caller
     // that writes the deck. It is the width of the transitions that would otherwise be discontinuous: the current-
     // sense reset comparator (peakCurrentMode / quasiResonant) goes from 0 to 1 over this width of its input,
@@ -466,13 +470,42 @@ struct DisconnectSwitchGate {
     std::string gatePin, sourcePin, supplyPin;
     double chargeCurrent = 0.0;      // A
     double levelAboveSupply = 0.0;   // V
+    // electrical.disconnectSwitchGate.gateSourceDetection (ruling 180 draft): set while V(gatePin) - V(sourcePin) rises above
+    // threshold, cleared below threshold - hysteresis. nullopt when the record states none; hysteresis nullopt when not printed.
+    struct GateSourceDetection {
+        double threshold = 0.0;              // V, resolved
+        std::optional<double> hysteresis;    // V, resolved
+    };
+    std::optional<GateSourceDetection> gateSourceDetection;
     std::vector<std::pair<std::string, std::string>> pinPorts;   // (datasheet pin, leaf port dg / dgSupply)
     // What these pins do besides and no lowering simulates, for the caller's report. sourcePin is read by the last one only.
     std::vector<std::pair<std::string, UnsimulatedFunction>> unsimulated;
 };
 // nullopt when the record states none. Throws MissingDatasheetField for an absent field, InvalidDatasheetValue for a pin not
-// in pins[], one pin in two roles or a value that is not > 0.
+// in pins[], one pin in two roles or a value that is not > 0 (a hysteresis: < 0, or not below the threshold).
 std::optional<DisconnectSwitchGate> disconnect_switch_gate(const nlohmann::json& peas);
+
+// The printed bootstrap charge pump of a high-side driver (electrical.bootstrapChargePump, ruling 175 draft): while every
+// condition of enabledBy holds, chargeCurrent into bootPin until V(bootPin) - V(switchNodePin) reaches the level printed at
+// the present V(switchNodePin) (linear between printed points, the end points' level outside them). It never sinks.
+struct BootstrapChargePump {
+    // electrical.enable; electrical.uvlo[] side input; electrical.disconnectSwitchGate.gateSourceDetection (ruling 180 draft)
+    enum class Condition { Enable, InputUvlo, GateSourceDetection };
+    std::string bootPin, switchNodePin;
+    double chargeCurrent = 0.0;                                  // A, resolved
+    std::vector<std::pair<double, double>> regulation;           // (V(switchNodePin) to ground, level resolved), V, ascending
+    std::vector<Condition> enabledBy;
+    // GateSourceDetection only: the disconnect switch's pins and the detection it names (the pump reads them on its own ports
+    // bcpDg / bcpDs, beside the disconnect switch's dg port on the same pin).
+    std::string disconnectGatePin, disconnectSourcePin;
+    std::optional<DisconnectSwitchGate::GateSourceDetection> gateSourceDetection;
+    std::vector<std::pair<std::string, std::string>> pinPorts;   // (datasheet pin, leaf port bcpBoot / bcpSw [/ bcpDg / bcpDs])
+};
+// nullopt when the record states none. Throws MissingDatasheetField for an absent field or a block enabledBy names that the
+// record lacks (gateSourceDetection: electrical.disconnectSwitchGate.gateSourceDetection), InvalidDatasheetValue for a pin not in
+// pins[], one pin in two roles, a current or level that is not > 0, regulation points not strictly ascending, an unknown or
+// repeated enabledBy entry.
+std::optional<BootstrapChargePump> bootstrap_charge_pump(const nlohmann::json& peas);
 
 // The printed relation of the gate output's levels to the part's pins (electrical.gateDrive.outputLevels).
 struct GateDriveLevels {

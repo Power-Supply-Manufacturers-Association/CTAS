@@ -47,7 +47,7 @@ CTAS  (https://psma.com/ctas/CTAS.json)   { inputs, controller, outputs }
 │   │       │                burstMode, pfc, loadLine, synchronization, integratedPowerStage,
 │   │       │                ledDriver, chargePump, idealDiode, rails[], motorDriver, wirelessPower,
 │   │       │                poePd, poePse, usbChargePort, softStart, averageCurrentLimit, biasRegulator, enable, zeroCrossDetection,
-│   │       │                disconnectSwitchGate,
+│   │       │                disconnectSwitchGate, bootstrapChargePump,
 │   │       │                modePin, frequencyDither, batteryCharger, supervisor }
 │   │       ├─ controlLaw  { controlScheme*, … }               (the printed control law, one closed form per scheme)
 │   │       ├─ protections[] { kind*, threshold, hysteresis, mode, restartDelay, responseTime, rail }
@@ -251,14 +251,32 @@ pin's `function` is a gate-drive role (`gate`, `pwmOutput`, `gateHighSide`, `gat
   stays the supply-rail lockout.
 - `electrical.zeroCrossDetection` `{positivePin*, negativePin*, threshold*}` (dWT, V, signed): diode-emulation turn-off of the
   synchronous switch by a controller with external switches (LM5122 `CSP`–`CSN` 0.5/6/12 mV falling, p9).
-- `electrical.disconnectSwitchGate` `{gatePin*, sourcePin*, supplyPin*, chargeCurrent*, levelAboveSupply*}` (dWT; A, V): the gate
+- `electrical.disconnectSwitchGate` `{gatePin*, sourcePin*, supplyPin*, chargeCurrent*, levelAboveSupply*, gateSourceDetection
+  {threshold*, hysteresis, supplyVoltage}}` (dWT; A, V): the gate
   output for an N-channel MOSFET between the power input and the converter. While the part runs, its charge pump sources
   `chargeCurrent` into `gatePin` up to V(`supplyPin`) + `levelAboveSupply` (LM5121 `DG` / `DS` / `VIN`, 25 µA, 9.5/10.5/11.5 V at
   V_VIN = 4.5 V, SNVS963C p6–7). The converter (`CtasContext::disconnectSwitchGate`) models that and nothing else of the pin: while
   the enable pin or the supply lockout holds the part off, the level is 0 V and the pin is held at ground. The sheet says only
   "disconnection switch disabled" and prints no pull-down, so the strength of that hold is the model's, not the part's: the slope
   of the charging law, `chargeCurrent` per 10 mV. Not simulated, and reported as such: the inrush-current limit, the circuit breaker and
-  the gate-source voltage the part waits for before it starts the soft start.
+  the gate-source voltage the part waits for before it starts the soft start. `gateSourceDetection` (ruling 180 draft) stores that
+  detection: set while V(`gatePin`) − V(`sourcePin`) rises above `threshold`, cleared below `threshold` − `hysteresis`, printed at
+  V(`supplyPin`) = `supplyVoltage` (LM5121 VGS-DET, DG to DS rising, V_VIN = 12 V: 4.0 / 5.4 / 6.5 V, hysteresis 0.2 V, SNVS963C p7).
+  The functions it releases name it (`bootstrapChargePump.enabledBy` `gateSourceDetection`); the soft start's wait is still not simulated.
+- `electrical.bootstrapChargePump` `{bootPin*, switchNodePin*, chargeCurrent* {current*, switchNodeVoltage, levelAboveSwitchNode},
+  regulation*[] {switchNodeVoltage*, level*, loadCurrent}, enabledBy*[]}` (dWT; A, V): an internal charge pump that keeps the
+  high-side driver's bootstrap capacitor charged while the power stage does not switch (100 % duty cycle, bypass). While every
+  condition in `enabledBy` holds, the pump sources `chargeCurrent.current` into `bootPin` until V(`bootPin`) − V(`switchNodePin`)
+  reaches the `regulation` level printed at the present switch-node voltage; it never sinks. `regulation` holds one entry per
+  printed switch-node voltage, strictly ascending (checked by `scripts/validate.py`). `enabledBy` names blocks of the same record,
+  never a string condition: `enable` = `electrical.enable` (its pin above `startThreshold`), `inputUvlo` = the `electrical.uvlo[]`
+  entry with `side: input`, `gateSourceDetection` = `electrical.disconnectSwitchGate.gateSourceDetection` (the disconnect switch's
+  gate-source voltage above its threshold); the record must carry each block it names. LM25122-Q1 (SNVSAF0B): `BST` / `SW`, 100 µA min / 200 µA
+  typ at V_VIN = V_SW = 9 V and V_BST − V_SW = 5 V (p8); 5.3 / 6.2 / 6.75 V at V_SW = 9 V and 7 / 8.5 / 9 V at V_SW = 12 V, 70 µA
+  drawn (p8, Figure 11 p10); enabled "when the UVLO pin voltage is greater than 1.2 V and the VCC voltage exceeds the VCC UV
+  threshold" (§7.3.9 p18) = `[enable, inputUvlo]`. LM5121 (SNVS963C §7.3.10 p19) adds "and DG to DS voltage is greater than the VGS
+  detection threshold" = `[enable, inputUvlo, gateSourceDetection]`. Not in this block: the BST DC bias current (30 / 45 µA, p8) and the boot
+  diode's leakage, which load the pin; the BST-to-SW lockout is `uvlo` with `side: floating`.
 - `electrical.averageCurrentLimit` `{positivePin, negativePin, threshold, transconductance, action: dischargeSoftStart}`, all
   required (LM5175 `ISNS(+)` / `ISNS(–)`, 43/50/57 mV, 1 mS, p7).
 - `electrical.biasRegulator` `{outputPin*, inputPin*, regulationVoltage*, currentLimit, dropoutResistance, auxiliaryInput

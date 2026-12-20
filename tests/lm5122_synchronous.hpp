@@ -76,3 +76,24 @@ inline nlohmann::json lm5122_disconnect_switch(nlohmann::json d) {
                                                     {"levelAboveSupply", {{"minimum", 9.5}, {"nominal", 10.5}, {"maximum", 11.5}}}};
     return d;
 }
+// TEST INPUT (ruling 175 draft): the BST charge pump as SNVS954H prints it (p.9: 100 / 200 uA at V_VIN = V_SW = 9 V and
+// V_BST - V_SW = 5 V; 5.3 / 6.2 / 6.75 V at V_SW = 9 V and 7 / 8.5 / 9 V at V_SW = 12 V with 70 uA drawn; p.21, section 7.3.9:
+// enabled when the UVLO pin is above 1.2 V and VCC above its UV threshold).
+inline nlohmann::json lm5122_bootstrap_pump(nlohmann::json d) {
+    lm5122_electrical(d)["bootstrapChargePump"] = {
+        {"bootPin", "BST"}, {"switchNodePin", "SW"},
+        {"chargeCurrent", {{"current", {{"minimum", 100e-6}, {"nominal", 200e-6}}}, {"switchNodeVoltage", 9.0}, {"levelAboveSwitchNode", 5.0}}},
+        {"regulation", {{{"switchNodeVoltage", 9.0}, {"level", {{"minimum", 5.3}, {"nominal", 6.2}, {"maximum", 6.75}}}, {"loadCurrent", 70e-6}},
+                        {{"switchNodeVoltage", 12.0}, {"level", {{"minimum", 7.0}, {"nominal", 8.5}, {"maximum", 9.0}}}, {"loadCurrent", 70e-6}}}},
+        {"enabledBy", {"enable", "inputUvlo"}}};
+    return d;
+}
+// TEST INPUT (ruling 180 draft): the LM5121's third condition on the same pump (SNVS963C p.19 section 7.3.10: "and DG to DS
+// voltage is greater than the VGS detection threshold"; p.7 VGS-DET 4.0 / 5.4 / 6.5 V rising, 0.2 V hysteresis, V_VIN = 12 V).
+// On a record with the disconnect switch (lm5122_disconnect_switch) and the pump (lm5122_bootstrap_pump).
+inline nlohmann::json lm5121_gate_source_pump(nlohmann::json d) {
+    lm5122_electrical(d).at("disconnectSwitchGate")["gateSourceDetection"] = {
+        {"threshold", {{"minimum", 4.0}, {"nominal", 5.4}, {"maximum", 6.5}}}, {"hysteresis", {{"nominal", 0.2}}}, {"supplyVoltage", 12.0}};
+    lm5122_electrical(d).at("bootstrapChargePump")["enabledBy"].push_back("gateSourceDetection");
+    return d;
+}

@@ -385,6 +385,149 @@ TEST_CASE("disconnect switch gate in-process: charged at the printed current to 
     CHECK_FALSE(s.low(true).empty());
 }
 
+// Ruling 175 draft: the BST charge pump. The switch idles: SW is a fixed source (V_SW), the boot capacitor is 1 nF from BST to SW,
+// nothing else loads BST. 200 uA into 1 nF is 0.2 V/us. VCC (0.1 uF) rises at the 62 mA limit once the enable pin passes the
+// 0.4 V standby level: 4 V (the VCC UV threshold) 6.45 us later.
+namespace {
+struct PumpRun {
+    Sim s;
+    double vccUp = 0.0;   // s, VCC crosses its 4 V lockout
+};
+PumpRun run_pump(const std::string& enable, double vsw, double bootIc, double end) {
+    auto c = delayed_clock();
+    c.enableInput = c.internalSupply = c.bootstrapChargePump = true;
+    auto nodes = kGrounded;
+    for (const char* p : {"enRef", "pgnd"}) nodes[p] = "0";
+    nodes["drvHigh"] = "vcc";
+    for (const char* p : {"gateSyncDrvHigh", "bcpBoot"}) nodes[p] = "bst";
+    for (const char* p : {"gateSyncDrvLow", "bcpSw"}) nodes[p] = "sw";
+    PumpRun r;
+    r.s = run_leaf(lm5122_bootstrap_pump(lm5122_enabled(lm5122_supplied())), c, nodes,
+                   "Verr errP 0 DC 1.6\n" + kRamp + "Vin vin 0 DC 12\nCvcc vcc 0 1e-7\nVsw sw 0 DC " + std::to_string(vsw) +
+                   "\nCbst bst sw 1e-9 IC=" + std::to_string(bootIc) + "\nVdiv div 0 " + enable + "\nRdiv div en 10\n",
+                   "1e-08 " + std::to_string(end) + " 0 2e-8 uic");
+    const auto up = r.s.crossings("vcc", "0", 4.0, true);
+    REQUIRE(up.size() == 1);
+    r.vccUp = up[0];
+    return r;
+}
+std::vector<double> boot_voltage(const Sim& s) {
+    std::vector<double> v(s.t.size());
+    for (size_t i = 0; i < s.t.size(); ++i) v[i] = s.v.at("bst")[i] - s.v.at("sw")[i];
+    return v;
+}
+}  // namespace
+
+TEST_CASE("bootstrap charge pump in-process: off while the enable pin is below its threshold, then the printed current into "
+          "the boot capacitor up to the printed level", "[ctas][bst175][bootstrappump][ngspice]") {
+    // The enable pin at 0.8 V from 5 us (above standby, VCC rises; below the 1.2 V start: the part does not run), 2 V from 40 us.
+    const PumpRun r = run_pump("PWL(0 0 5e-6 0 5.01e-6 0.8 40e-6 0.8 40.01e-6 2)", 12.0, 0.0, 120e-6);
+    const Sim& s = r.s;
+    REQUIRE(s.t.back() >= 0.999 * 120e-6);
+    CHECK(r.vccUp < 40e-6);
+    const auto vb = boot_voltage(s);
+    for (size_t i = 0; i < s.t.size(); ++i)
+        if (s.t[i] <= 40e-6) { CHECK(std::abs(vb[i]) < 1e-3); if (std::abs(vb[i]) >= 1e-3) break; }
+    // 0.2 V/us from the enable edge: 4 V 20 us later, 8 V 20 us after that.
+    std::vector<double> at4, at8;
+    for (size_t i = 1; i < s.t.size(); ++i) {
+        if (vb[i - 1] < 4.0 && vb[i] >= 4.0) at4.push_back(s.t[i]);
+        if (vb[i - 1] < 8.0 && vb[i] >= 8.0) at8.push_back(s.t[i]);
+    }
+    REQUIRE(at4.size() == 1);
+    REQUIRE(at8.size() == 1);
+    CHECK_THAT(at4[0], WithinAbs(40.01e-6 + 20e-6, 0.2e-6));
+    CHECK_THAT(at8[0] - at4[0], WithinAbs(20e-6, 0.1e-6));
+    // Settled at the level printed at V_SW = 12 V, and held there.
+    for (size_t i = 0; i < s.t.size(); ++i)
+        if (s.t[i] >= 90e-6) { CHECK_THAT(vb[i], WithinAbs(8.5, 2e-3)); if (std::abs(vb[i] - 8.5) > 2e-3) break; }
+}
+
+TEST_CASE("bootstrap charge pump in-process: with the enable pin high it waits for VCC above its lockout",
+          "[ctas][bst175][bootstrappump][ngspice]") {
+    const PumpRun r = run_pump("PWL(0 0 5e-6 0 5.01e-6 2)", 12.0, 0.0, 60e-6);
+    const Sim& s = r.s;
+    CHECK_THAT(r.vccUp, WithinAbs(5.01e-6 + 1e-7 * 4.0 / 0.062, 0.3e-6));
+    const auto vb = boot_voltage(s);
+    for (size_t i = 0; i < s.t.size(); ++i)
+        if (s.t[i] <= r.vccUp - 0.05e-6) { CHECK(std::abs(vb[i]) < 1e-3); if (std::abs(vb[i]) >= 1e-3) break; }
+    std::vector<double> at4;
+    for (size_t i = 1; i < s.t.size(); ++i)
+        if (vb[i - 1] < 4.0 && vb[i] >= 4.0) at4.push_back(s.t[i]);
+    REQUIRE(at4.size() == 1);
+    CHECK_THAT(at4[0] - r.vccUp, WithinAbs(20e-6, 0.2e-6));
+}
+
+TEST_CASE("bootstrap charge pump in-process: the level follows the switch-node voltage between the printed points, the end "
+          "points' outside them, and the pump never pulls a higher boot voltage down", "[ctas][bst175][bootstrappump][ngspice]") {
+    // V_SW, initial boot voltage, expected level: the two printed points, half-way between them, beyond each end, and a boot
+    // capacitor already above the level (held, not discharged).
+    const auto [vsw, ic, level] = GENERATE(table<double, double, double>({
+        {12.0, 0.0, 8.5}, {9.0, 0.0, 6.2}, {10.5, 0.0, 7.35}, {15.0, 0.0, 8.5}, {6.0, 0.0, 6.2}, {9.0, 7.6, 7.6}}));
+    CAPTURE(vsw, ic, level);
+    const PumpRun r = run_pump("PWL(0 0 5e-6 0 5.01e-6 2)", vsw, ic, 70e-6);
+    const Sim& s = r.s;
+    REQUIRE(s.t.back() >= 0.999 * 70e-6);
+    const auto vb = boot_voltage(s);
+    for (size_t i = 0; i < s.t.size(); ++i)
+        if (s.t[i] >= 60e-6) { CHECK_THAT(vb[i], WithinAbs(level, 2e-3)); if (std::abs(vb[i] - level) > 2e-3) break; }
+}
+
+// Ruling 180 draft: the LM5121's third condition (lm5121_gate_source_pump). As run_pump, with the enable pin high from 5 us, V_SW =
+// 12 V, and V(DG, DS) a source: DS at ground, DG as `dg`. The disconnect switch's own gate output is not lowered here
+// (context.disconnectSwitchGate false): the source stands for it.
+namespace {
+PumpRun run_pump_gate_source(const std::string& dg, double end) {
+    auto c = delayed_clock();
+    c.enableInput = c.internalSupply = c.bootstrapChargePump = true;
+    auto nodes = kGrounded;
+    for (const char* p : {"enRef", "pgnd", "bcpDs"}) nodes[p] = "0";
+    nodes["drvHigh"] = "vcc";
+    nodes["bcpDg"] = "dg";
+    for (const char* p : {"gateSyncDrvHigh", "bcpBoot"}) nodes[p] = "bst";
+    for (const char* p : {"gateSyncDrvLow", "bcpSw"}) nodes[p] = "sw";
+    PumpRun r;
+    r.s = run_leaf(lm5121_gate_source_pump(lm5122_bootstrap_pump(lm5122_disconnect_switch(lm5122_enabled(lm5122_supplied())))), c,
+                   nodes,
+                   "Verr errP 0 DC 1.6\n" + kRamp + "Vin vin 0 DC 12\nCvcc vcc 0 1e-7\nVsw sw 0 DC 12\nCbst bst sw 1e-9 IC=0\n"
+                   "Vdiv div 0 PWL(0 0 5e-6 0 5.01e-6 2)\nRdiv div en 10\nVdg dg 0 " + dg + "\n",
+                   "1e-08 " + std::to_string(end) + " 0 2e-8 uic");
+    const auto up = r.s.crossings("vcc", "0", 4.0, true);
+    REQUIRE(up.size() == 1);
+    r.vccUp = up[0];
+    return r;
+}
+}  // namespace
+
+TEST_CASE("bootstrap charge pump in-process, LM5121's third condition: it waits for V(DG, DS) above the printed 5.4 V, keeps "
+          "running down to 5.2 V and stops below it, holding the boot voltage", "[ctas][bst175][bst180][bootstrappump][ngspice]") {
+    // V(DG, DS): 0 until 30 us, 6 V at 31 us (5.4 V at 30.9 us); 5.3 V from 45 us (above 5.4 - 0.2: still on); 5.0 V from 55 us
+    // (below: off); 6 V again from 70 us.
+    const PumpRun r = run_pump_gate_source("PWL(0 0 30e-6 0 31e-6 6 45e-6 6 45.01e-6 5.3 55e-6 5.3 55.01e-6 5.0 70e-6 5.0 70.01e-6 6)",
+                                           110e-6);
+    const Sim& s = r.s;
+    REQUIRE(s.t.back() >= 0.999 * 110e-6);
+    CHECK(r.vccUp < 30e-6);   // VCC and the enable pin allow it long before the gate-source detection does
+    const auto vb = boot_voltage(s);
+    for (size_t i = 0; i < s.t.size(); ++i)
+        if (s.t[i] <= 30.85e-6) { CHECK(std::abs(vb[i]) < 1e-3); if (std::abs(vb[i]) >= 1e-3) break; }
+    std::vector<double> at1;
+    for (size_t i = 1; i < s.t.size(); ++i)
+        if (vb[i - 1] < 1.0 && vb[i] >= 1.0) at1.push_back(s.t[i]);
+    REQUIRE(at1.size() == 1);
+    CHECK_THAT(at1[0], WithinAbs(30.9e-6 + 5e-6, 0.2e-6));   // 0.2 V/us from the detection
+    // Still charging at 5.3 V; stopped from 55 us at 0.2 V/us x (55 - 30.9) us = 4.82 V, and held there until 70 us.
+    double stopped = 0.0;
+    for (size_t i = 0; i < s.t.size(); ++i)
+        if (s.t[i] <= 55.05e-6) stopped = vb[i];
+    CHECK_THAT(stopped, WithinAbs(0.2 * (55.0 - 30.9), 0.05));
+    for (size_t i = 0; i < s.t.size(); ++i)
+        if (s.t[i] >= 55.1e-6 && s.t[i] <= 69.9e-6) { CHECK_THAT(vb[i], WithinAbs(stopped, 2e-3)); if (std::abs(vb[i] - stopped) > 2e-3) break; }
+    // Back on from 70 us, up to the level printed at V_SW = 12 V.
+    for (size_t i = 0; i < s.t.size(); ++i)
+        if (s.t[i] >= 100e-6) { CHECK_THAT(vb[i], WithinAbs(8.5, 2e-3)); if (std::abs(vb[i] - 8.5) > 2e-3) break; }
+}
+
 TEST_CASE("zero-cross detection in-process: the rectifier turns off at the printed threshold for the rest of the cycle, and "
           "nothing read in the dead time counts", "[ctas][abt2730][zerocross][ngspice]") {
     auto c = delayed_clock();

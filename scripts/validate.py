@@ -19,8 +19,9 @@ Four gates:
      function.channelCount > 1 and within 1..channelCount; drainPin / sourcePin / onTimeLaw / offTimeLaw / fixedOutput
      pins name a pin of the part (part of pin_problems).
   7. four-switch buck-boost (ABT #3543): every pin the fourSwitchBuckBoost law, the slopeCompensation ramp and the
-     softStart / averageCurrentLimit / biasRegulator / modePin / enable / frequencyDither blocks name is a pin of the
-     part; each
+     softStart / averageCurrentLimit / biasRegulator / modePin / enable / frequencyDither / bootstrapChargePump blocks name
+     is a pin of the part; bootstrapChargePump.regulation[] ascends by switchNodeVoltage and each enabledBy names a block the
+     record carries (enable, uvlo[] side input, disconnectSwitchGate.gateSourceDetection); each
      gateOutputs pin is the output.pin of exactly one gateDrive.outputLevels entry and the four are distinct;
      modePin.levels[] ascend by fromVoltage; frequencyDither upperThreshold > lowerThreshold (fbb_problems).
   8. COMP / CTL to the PWM comparator (2026-12-10 ruling): electrical.controlInput {pin, offset?, gain?} accepted and
@@ -202,7 +203,8 @@ def fbb_problems(c):
         if len(set(go.values())) != len(go):
             problems.append(f"controlLaw.gateOutputs names a pin twice: {go}")
     for blk, keys in (("softStart", ("pin",)), ("averageCurrentLimit", ("positivePin", "negativePin")),
-                      ("biasRegulator", ("outputPin", "inputPin")), ("modePin", ("pin",)), ("enable", ("pin",)), ("disconnectSwitchGate", ("gatePin", "sourcePin", "supplyPin")), ("frequencyDither", ("pin",))):
+                      ("biasRegulator", ("outputPin", "inputPin")), ("modePin", ("pin",)), ("enable", ("pin",)), ("disconnectSwitchGate", ("gatePin", "sourcePin", "supplyPin")),
+                      ("bootstrapChargePump", ("bootPin", "switchNodePin")), ("frequencyDither", ("pin",))):
         for k in keys:
             if k in el.get(blk, {}):
                 wanted.append((f"electrical.{blk}.{k}", el[blk][k]))
@@ -215,6 +217,21 @@ def fbb_problems(c):
     froms = [_nominal(lv["fromVoltage"]) for lv in el.get("modePin", {}).get("levels", []) if lv.get("fromVoltage")]
     if froms != sorted(froms) or len(set(froms)) != len(froms):
         problems.append(f"electrical.modePin.levels[] fromVoltage not strictly ascending: {froms}")
+    # ruling 175 draft: the pump's regulation points ascend by switch-node voltage; each enabledBy names a block of the record
+    bcp = el.get("bootstrapChargePump", {})
+    vsw = [pt.get("switchNodeVoltage") for pt in bcp.get("regulation", [])]
+    if vsw != sorted(vsw) or len(set(vsw)) != len(vsw):
+        problems.append(f"electrical.bootstrapChargePump.regulation[] switchNodeVoltage not strictly ascending: {vsw}")
+    if bcp.get("bootPin") is not None and bcp.get("bootPin") == bcp.get("switchNodePin"):
+        problems.append("electrical.bootstrapChargePump names one pin as bootPin and switchNodePin")
+    for ref in bcp.get("enabledBy", []):
+        if ref == "enable" and "enable" not in el:
+            problems.append("electrical.bootstrapChargePump.enabledBy names enable, and the record has no electrical.enable")
+        if ref == "inputUvlo" and not any(u.get("side") == "input" for u in el.get("uvlo", [])):
+            problems.append("electrical.bootstrapChargePump.enabledBy names inputUvlo, and the record has no electrical.uvlo[] entry with side input")
+        if ref == "gateSourceDetection" and "gateSourceDetection" not in el.get("disconnectSwitchGate", {}):
+            problems.append("electrical.bootstrapChargePump.enabledBy names gateSourceDetection, and the record has no "
+                            "electrical.disconnectSwitchGate.gateSourceDetection")
     fd = el.get("frequencyDither", {})
     if "upperThreshold" in fd and not fd["upperThreshold"] > fd.get("lowerThreshold", float("inf")):
         problems.append(f"electrical.frequencyDither: upperThreshold {fd['upperThreshold']} <= lowerThreshold {fd.get('lowerThreshold')}")
@@ -1060,6 +1077,34 @@ def main():
         (True, dsg), (False, {**dsg, "extra": 1}), (False, {**dsg, "gatePin": ""}), (False, {**dsg, "chargeCurrent": 25e-6}),
         (False, {**dsg, "levelAboveSupply": 10.5}), *((False, without(dsg, k)) for k in dsg))]
     cases += [("electrical", True, {"disconnectSwitchGate": dsg}), ("electrical", False, {"disconnectSwitchGate": {}})]
+    # ruling 180 draft: the disconnect switch's gate-source detection (LM5121 VGS-DET, SNVS963C p7). Test inputs, not part data.
+    gsd = {"threshold": {"minimum": 4.0, "nominal": 5.4, "maximum": 6.5}, "hysteresis": {"nominal": 0.2}, "supplyVoltage": 12.0}
+    cases += [("disconnectSwitchGate", ok, i) for ok, i in (
+        (True, {**dsg, "gateSourceDetection": gsd}), (True, {**dsg, "gateSourceDetection": {"threshold": {"nominal": 5.4}}}),
+        (False, {**dsg, "gateSourceDetection": {}}), (False, {**dsg, "gateSourceDetection": {**gsd, "extra": 1}}),
+        (False, {**dsg, "gateSourceDetection": {**gsd, "threshold": 5.4}}), (False, {**dsg, "gateSourceDetection": {**gsd, "hysteresis": 0.2}}),
+        (False, {**dsg, "gateSourceDetection": without(gsd, "threshold")}), (False, {**dsg, "gateSourceDetection": {**gsd, "supplyVoltage": "12 V"}}))]
+    # ruling 175 draft: a gate driver's bootstrap charge pump (LM25122-Q1 BST, SNVSAF0B p8 / p18). Test inputs, not part data.
+    bcp = {"bootPin": "BST", "switchNodePin": "SW",
+           "chargeCurrent": {"current": {"minimum": 100e-6, "nominal": 200e-6}, "switchNodeVoltage": 9.0, "levelAboveSwitchNode": 5.0},
+           "regulation": [{"switchNodeVoltage": 9.0, "level": {"minimum": 5.3, "nominal": 6.2, "maximum": 6.75}, "loadCurrent": 70e-6},
+                          {"switchNodeVoltage": 12.0, "level": {"minimum": 7.0, "nominal": 8.5, "maximum": 9.0}, "loadCurrent": 70e-6}],
+           "enabledBy": ["enable", "inputUvlo"]}
+    bcl = bcp["regulation"][1]
+    cases += [("bootstrapChargePump", ok, i) for ok, i in (
+        (True, bcp), (True, {**bcp, "chargeCurrent": {"current": {"nominal": 200e-6}}}), (True, {**bcp, "regulation": [without(bcl, "loadCurrent")]}),
+        (True, {**bcp, "enabledBy": ["inputUvlo"]}), (True, {**bcp, "enabledBy": ["enable", "inputUvlo", "gateSourceDetection"]}),
+        (False, {**bcp, "enabledBy": ["gateSourceDetection", "gateSourceDetection"]}), (False, {**bcp, "enabledBy": ["VGS > VGS-DET"]}),
+        (False, {**bcp, "extra": 1}), (False, {**bcp, "bootPin": ""}), (False, {**bcp, "chargeCurrent": {"nominal": 200e-6}}),
+        (False, {**bcp, "chargeCurrent": {"current": 200e-6}}), (False, {**bcp, "chargeCurrent": {**bcp["chargeCurrent"], "extra": 1}}),
+        (False, {**bcp, "chargeCurrent": {**bcp["chargeCurrent"], "levelAboveSwitchNode": 0}}),
+        (False, {**bcp, "regulation": []}), (False, {**bcp, "regulation": [without(bcl, "level")]}),
+        (False, {**bcp, "regulation": [without(bcl, "switchNodeVoltage")]}), (False, {**bcp, "regulation": [{**bcl, "level": 8.5}]}),
+        (False, {**bcp, "regulation": [{**bcl, "loadCurrent": -70e-6}]}), (False, {**bcp, "regulation": [{**bcl, "extra": 1}]}),
+        (False, {**bcp, "enabledBy": []}), (False, {**bcp, "enabledBy": ["enable", "enable"]}),
+        (False, {**bcp, "enabledBy": ["UVLO > 1.2 V"]}), (False, {**bcp, "enabledBy": "enable"}),
+        *((False, without(bcp, k)) for k in bcp))]
+    cases += [("electrical", True, {"bootstrapChargePump": bcp}), ("electrical", False, {"bootstrapChargePump": {}})]
     cases += [("slopeCompensation", ok, {"ramp": i}) for ok, i in (
         (True, pr), (False, without(pr, "k")), (False, without(pr, "programmingPin")), (False, {**pr, "k": 0}), (False, {**pr, "rate": 1}),
         (True, {"kind": "slope", "rate": 1e5}), (False, {"kind": "slope"}), (False, {"kind": "slope", "rate": 0}),
@@ -1283,6 +1328,25 @@ def main():
             (True,  {}, {"disconnectSwitchGate": {**dsg, "gatePin": "VS", "sourcePin": "CS", "supplyPin": "CBC"}}),
             *((False, {}, {"disconnectSwitchGate": {**dsg, "gatePin": "VS", "sourcePin": "CS", "supplyPin": "CBC", k: "VDD"}})
               for k in ("gatePin", "sourcePin", "supplyPin")),
+            # ruling 175 draft: the pump's pins, its ascending regulation points, and the blocks its enabledBy names
+            (True,  {}, {"bootstrapChargePump": {**bcp, "bootPin": "VS", "switchNodePin": "CS"}, "enable": {**en, "pin": "CBC"},
+                         "uvlo": [{"startThreshold": 4.0, "stopThreshold": 3.7, "side": "input"}]}),
+            *((False, {}, {"bootstrapChargePump": {**bcp, "bootPin": "VS", "switchNodePin": "CS", k: "BST"}, "enable": {**en, "pin": "CBC"},
+                           "uvlo": [{"startThreshold": 4.0, "stopThreshold": 3.7, "side": "input"}]}) for k in ("bootPin", "switchNodePin")),
+            (False, {}, {"bootstrapChargePump": {**bcp, "bootPin": "VS", "switchNodePin": "VS"}, "enable": {**en, "pin": "CBC"},
+                         "uvlo": [{"startThreshold": 4.0, "stopThreshold": 3.7, "side": "input"}]}),
+            (False, {}, {"bootstrapChargePump": {**bcp, "bootPin": "VS", "switchNodePin": "CS", "regulation": bcp["regulation"][::-1]},
+                         "enable": {**en, "pin": "CBC"}, "uvlo": [{"startThreshold": 4.0, "stopThreshold": 3.7, "side": "input"}]}),
+            (False, {}, {"bootstrapChargePump": {**bcp, "bootPin": "VS", "switchNodePin": "CS"},
+                         "uvlo": [{"startThreshold": 4.0, "stopThreshold": 3.7, "side": "input"}]}),                       # no enable block
+            (False, {}, {"bootstrapChargePump": {**bcp, "bootPin": "VS", "switchNodePin": "CS"}, "enable": {**en, "pin": "CBC"},
+                         "uvlo": [{"startThreshold": 2.0, "stopThreshold": 1.7, "side": "floating"}]}),                    # no input uvlo
+            # ruling 180 draft: gateSourceDetection needs electrical.disconnectSwitchGate.gateSourceDetection in the record
+            (True,  {}, {"bootstrapChargePump": {**bcp, "bootPin": "VS", "switchNodePin": "CS", "enabledBy": ["gateSourceDetection"]},
+                         "disconnectSwitchGate": {**dsg, "gatePin": "VS", "sourcePin": "CS", "supplyPin": "CBC", "gateSourceDetection": gsd}}),
+            (False, {}, {"bootstrapChargePump": {**bcp, "bootPin": "VS", "switchNodePin": "CS", "enabledBy": ["gateSourceDetection"]},
+                         "disconnectSwitchGate": {**dsg, "gatePin": "VS", "sourcePin": "CS", "supplyPin": "CBC"}}),             # no detection
+            (False, {}, {"bootstrapChargePump": {**bcp, "bootPin": "VS", "switchNodePin": "CS", "enabledBy": ["gateSourceDetection"]}}),  # no dsg
             (True,  {}, {"slopeCompensation": {"ramp": {**pr, "programmingPin": "VS"}}}), (False, {}, {"slopeCompensation": {"ramp": pr}}),
             (True,  {}, {"slopeCompensation": {"ramp": {**pfp, "pin": "VS"}}}), (False, {}, {"slopeCompensation": {"ramp": pfp}}),
             (True,  {}, {"batteryCharger": bc}), (False, {}, {"batteryCharger": {"cells": {"minimum": 4, "maximum": 2}}}),
