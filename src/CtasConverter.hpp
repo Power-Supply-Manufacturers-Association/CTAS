@@ -154,8 +154,11 @@ enum class CtasConversionReason {
                                // names each quantity as '<record path>#<quantity>'.
     NoFrequencySolution,       // a printed oscillator equation that must be solved for f (polynomialRC) has no f > 0 at
                                // the circuit's R_T / C_T. (Solutions all further outside it: OutOfCurveRange.)
-    AmbiguousFrequencySolution // several f inside validRange solve that equation: the sheet does not say which one
+    AmbiguousFrequencySolution,// several f inside validRange solve that equation: the sheet does not say which one
                                // the part runs at
+    UnprintedBehaviour         // the part's behaviour at the operating point is only drawn, not printed, and no ruling
+                               // says how to read the drawing (UCC28610 t_S and V_CL between the printed corners,
+                               // Alf ruling 206); missing() names the fields
 };
 
 class CtasConversionError : public std::runtime_error {
@@ -260,6 +263,33 @@ struct CtasContext {
     // provenance.source 'manufacturerSimulationModel' lands (Alf 2026-12-10 rulings 15, 18: a printed value always wins;
     // the model only fills what is not printed). Never a default: a key the caller does not supply is refused.
     std::map<std::string, double> vendorModelValues;
+    // ── two gate outputs that are not a synchronous-rectifier pair (electrical.gateDrive.outputArrangement, CTAS 428f8d0) ──
+    // The resistor the circuit puts on a programmedByResistor time (TimingProgramming::pin): which of the record's
+    // configurations its far end selects (index into TimingProgramming::configurations) and its resistance, ohm.
+    struct ProgrammedTiming { size_t configuration = 0; double resistance = 0.0; };
+    std::optional<ProgrammedTiming> clampDelayProgramming;   // activeClamp: the delay resistor (UCC2897A RDEL, LM5026 RSET)
+    std::optional<ProgrammedTiming> forcedOffProgramming;    // alternating: the forced off-time resistor (LM25037 RT2)
+    // ── controller gaps 1–8 (CTAS 428f8d0) ──
+    // oscillator.programming resistorPair (frequencyEquation onOffTimeR): the resistors on onTime.pin / offTime.pin to the
+    // analog ground, ohm (UCC2897A RON / ROFF, LM25037 RT1 / RT2).
+    std::optional<double> onTimeResistance, offTimeResistance;
+    // oscillator.pinSelection: the selection pin tied to the analog ground (logic low) or the bias supply (logic high).
+    std::optional<StrapTie> oscillatorSelectTie;
+    // oscillator.pinSelection with a programmingWindow: the programming pin is open or grounded (the setting's
+    // fixedFrequency). Exclusive with timingResistance.
+    bool timingPinUnprogrammed = false;
+    // dutyCycleClamp (pinRatio): V(pin) / V(referencePin) as the circuit sets it (1 when the pins are tied, the divider
+    // ratio R_low / (R_high + R_low) of a divider from referencePin to the analog ground).
+    std::optional<double> dutyClampPinRatio;
+    // lineDutyLimiter: the lowest and highest voltage the circuit puts on the limiter pin over its operating range, V.
+    struct VoltageRange { double minimum = 0.0, maximum = 0.0; };
+    std::optional<VoltageRange> lineLimiterPinVoltage;
+    // True when the circuit wires the line-UVLO pin (electrical.lineUvlo, line_uvlo_input): ports lineUvlo / lineUvloRef,
+    // a second run gate beside the enable pin.
+    bool lineUvloInput = false;
+    // True when the circuit wires the active-high disable pin (electrical.disable, disable_input): ports dis / disRef; the
+    // gates pass only while the pin is below its threshold.
+    bool disableInput = false;
 };
 
 // One integrated switch as the lowering realises it (electrical.integratedPowerStage.switches[i]). Currents are signed,
@@ -420,7 +450,15 @@ std::optional<InternalSupply> internal_supply(const nlohmann::json& peas);
 // leaf without softStart has no soft-start phase: there the mode pin alone decides, and the field is not read.
 struct SoftStartModel {
     std::string pin;
-    double chargeCurrent = 0.0, clampVoltage = 0.0, referenceOffset = 0.0;
+    // One charge form (CTAS 428f8d0): a current source (chargeCurrent > 0, optionally initialCurrent below
+    // initialUntil, TPS40170) or an internal resistor chargeResistance from chargeSourcePin, whose voltage it sees
+    // clamped at chargeSourceClamp where printed (TPS40200 105 kohm from VDD clamped to 8 V; TPS40210 430 kohm from BP):
+    // leaf port ssSrc. clampVoltage: the pin's own clamp, absent = not printed (only a resistive charge may omit it).
+    double chargeCurrent = 0.0, referenceOffset = 0.0;
+    std::optional<double> clampVoltage;
+    std::optional<double> initialCurrent, initialUntil;               // V
+    std::optional<double> chargeResistance, chargeSourceClamp;        // ohm, V
+    std::string chargeSourcePin;
     std::optional<double> diodeEmulationBelow;   // V; absent: the record prints no forced diode emulation
 };
 // nullopt when the record states no softStart. Throws MissingDatasheetField for a value it does not print,
@@ -439,6 +477,38 @@ struct EnableInput {
 // nullopt when the record states no enable. Throws MissingDatasheetField when it prints no hysteresis of either kind,
 // InvalidDatasheetValue for a pin not in pins[] or thresholds out of order.
 std::optional<EnableInput> enable_input(const nlohmann::json& peas);
+// electrical.lineUvlo (the part runs only while it is above threshold, beside its enable pin) and electrical.disable (an
+// active-high disable: the part runs only while it is BELOW startThreshold, and again below stopThreshold once tripped).
+// Same shape and refusals as enable_input.
+std::optional<EnableInput> line_uvlo_input(const nlohmann::json& peas);
+std::optional<EnableInput> disable_input(const nlohmann::json& peas);
+
+// ── Oscillator forms of CTAS 428f8d0 ──
+// programming resistorPair, frequencyEquation onOffTimeR: t_on = onTime.slope R_on + onTime.offset, t_off likewise, each
+// +/- the activeClamp delay t_DEL where outputDelay says added / subtracted; f = 1 / (t_on + t_off), the clock's maximum
+// duty t_on / (t_on + t_off).
+struct OnOffTimeOscillator {
+    struct Term { std::string pin; double slope = 0.0, offset = 0.0; int delaySign = 0; };   // +1 added, -1 subtracted
+    Term on, off;
+    std::optional<double> minimumFrequency, maximumFrequency;   // validRange, an absent bound not printed
+};
+// nullopt when the oscillator is not resistorPair. Throws MissingDatasheetField / InvalidDatasheetValue.
+std::optional<OnOffTimeOscillator> on_off_time_oscillator(const nlohmann::json& peas);
+struct OnOffTimes { double onTime = 0.0, offTime = 0.0; };
+// The two times at the circuit's resistors (CtasContext::onTimeResistance / offTimeResistance); MissingCircuitValue,
+// InvalidCircuitValue (R <= 0, a time <= 0), InvalidDatasheetValue (outputDelay with a fixed delay whose two edges differ).
+OnOffTimes on_off_times(const nlohmann::json& peas, const OnOffTimeOscillator& o, const CtasContext& ctx);
+// oscillator.pinSelection: the pin whose tie selects the setting; nullopt without one.
+std::optional<std::string> oscillator_selection_pin(const nlohmann::json& peas);
+
+// ── Duty-cycle limits on peakCurrentMode / voltageModePWM (CTAS 428f8d0) ──
+struct DutyCycleClamp { std::string pin, referencePin; double fraction = 0.0; };   // D_max = fraction V(pin) / V(referencePin)
+std::optional<DutyCycleClamp> duty_cycle_clamp(const nlohmann::json& peas);
+// The printed rows (voltage ascending, maximumDutyCycle); linear between them, refused outside them (Alf ruling 206).
+struct LineDutyLimiter { std::string pin; std::vector<std::pair<double, double>> points; };
+std::optional<LineDutyLimiter> line_duty_limiter(const nlohmann::json& peas);
+// The limiter's duty at a pin voltage: linear between the printed rows; OutOfCurveRange outside [first, last].
+double line_duty_limit(const LineDutyLimiter& l, double pinVoltage, const std::string& contextField);
 
 // The printed diode-emulation comparator (electrical.zeroCrossDetection): the synchronous switch turns off, for the rest of
 // the cycle, when V(positivePin) - V(negativePin) falls to threshold. Read in LightLoadMode::AutoLightLoad, and in either
@@ -542,6 +612,59 @@ struct GateDriveLevels {
 // Two entries, one on a gateHighSide and one on a gateLowSide pin: the MAIN switch's entry (synchronous_gate_drive).
 std::optional<GateDriveLevels> gate_drive_levels(const nlohmann::json& peas);
 
+// ── Two gate outputs that are not a high-side / low-side synchronous pair (CTAS 428f8d0, gap 8) ──
+// electrical.gateDrive.outputArrangement, a closed oneOf on kind:
+//   {kind: "activeClamp", mainOutput, clampOutput, delay}       active-clamp forward (UCC2897A OUT/AUX, LM5026 OUT_A/OUT_B)
+//   {kind: "alternating", outputs: [A, B], forcedOffTime}       push-pull / half-bridge (LM25037 OUTA/OUTB)
+// Each named output is the pin of one gateDrive.outputLevels entry (output.pin, or output.sourcePin of a split output);
+// the array then has exactly those two entries. A time is {kind: "fixed", ...} or {kind: "programmedByResistor", pin,
+// configurations[]}: one resistor from `pin` to a far end; each configuration states the far end (farEndPin, absent =
+// the analog ground) and the printed law t = slope * R + offset (slope s/ohm, offset s), so a part whose far end
+// selects the behaviour (LM5026 TIME: to AGND = overlap, to REF = dead time) lists both.
+struct TimingProgramming {
+    struct Configuration {
+        std::string farEndPin;   // "" = the controller's analog ground
+        double slope = 0.0;      // s / ohm
+        double offset = 0.0;     // s
+        enum class Relation { DeadTime, Overlap };
+        std::optional<Relation> relation;   // activeClamp delay only
+    };
+    std::string pin;
+    std::vector<Configuration> configurations;
+};
+// The clamp switch is complementary to the main switch, each turning on a delay after the other's command ended.
+// relation: deadTime = the clamp OUTPUT is high while the clamp switch is commanded on (both outputs low
+// during the delays; an N-channel clamp); overlap = the clamp output is in phase with the main output and overlaps it by
+// the delay on both edges (both outputs high during the delays; it drives a P-channel clamp, which is on while the
+// output is low). The clamp entry's own onLevel is not read: the relation states the output's phase.
+struct ActiveClampGateDrive {
+    GateDriveLevels clamp;            // pinPorts: output -> gateClamp (split: gateClampSink), rails gateClampDrvHigh ...
+    // delay.kind "fixed": both edges and the relation, resolved
+    std::optional<double> mainOffToClampOn, clampOffToMainOn;
+    std::optional<TimingProgramming::Configuration::Relation> fixedRelation;
+    std::optional<TimingProgramming> delayProgramming;   // delay.kind "programmedByResistor"
+};
+// Two outputs that take the scheme's pulses in turn, one per clock cycle (each output at half the clock frequency). The
+// forced off time (the dead time between the two outputs' pulses) ends every clock cycle: the modulator's duty limit per
+// cycle is 1 - t_off f_clock (with the law's own maximumDutyCycle, the smaller), so each output stays below 50 %.
+struct AlternatingGateDrive {
+    GateDriveLevels a, b;             // pinPorts: outputs[0] -> gateA (rails gateADrvHigh ...), outputs[1] -> gateB
+    std::optional<double> forcedOffTime;                  // forcedOffTime.kind "fixed", s, resolved
+    std::optional<TimingProgramming> forcedOffProgramming; // forcedOffTime.kind "programmedByResistor"
+    bool oscillatorOffTime = false;   // forcedOffTime.kind "oscillatorOffTime": the onOffTimeR law's offTime
+};
+// nullopt when the record states no outputArrangement (or another kind). Throws CtasConversionError:
+// MissingDatasheetField (an absent field), InvalidDatasheetValue (an output that is no outputLevels entry, the two
+// outputs the same pin, outputLevels not exactly the two named entries, a non-positive time / slope, a negative offset, an
+// unknown relation, two configurations with one far end), Unsupported (an unknown arrangement / time kind).
+std::optional<ActiveClampGateDrive> active_clamp_gate_drive(const nlohmann::json& peas);
+std::optional<AlternatingGateDrive> alternating_gate_drive(const nlohmann::json& peas);
+// The time a programmedByResistor block gives at the circuit's resistor: configuration p.configuration, slope * R + offset.
+// Throws MissingCircuitValue when the circuit gave no resistor (contextField names the CtasContext field),
+// InvalidCircuitValue for a configuration index out of range or R <= 0.
+double programmed_time(const TimingProgramming& t, const std::optional<CtasContext::ProgrammedTiming>& p,
+                       const std::string& contextField);
+
 // A part with a high-side and a low-side gate output: the scheme drives the main switch (function.intendedTopologies:
 // buckConverter = high side; boostConverter / flybackConverter / sepicConverter = low side), the other output is the
 // synchronous rectifier, complementary to it with the printed dead times (gateDrive.deadTimes). The circuit
@@ -563,10 +686,15 @@ std::optional<SynchronousGateDrive> synchronous_gate_drive(const nlohmann::json&
 // leaf reads on its rampInP / rampInM ports (the input pin and the controller's ground) so line feed-forward is
 // simulated.
 struct RampSetting {
-    enum class Kind { Fixed, InputFeedForward } kind;
+    enum class Kind { Fixed, InputFeedForward, RampPin } kind;
     double amplitude = 0.0;          // Fixed: V peak-to-peak
     double fractionOfInput = 0.0;    // InputFeedForward: ramp = fractionOfInput * V(inputPin, ground)
     std::string inputPin;            // InputFeedForward: datasheet pin name
+    // RampPin (LM25037 RAMP): the design's own signal on `pin` is compared with V(COMP) - comparatorOffset and discharged
+    // through resetResistance while the clock is in its off time. Nominal values, resolved.
+    std::string pin;
+    double comparatorOffset = 0.0;   // V
+    double resetResistance = 0.0;    // ohm
 };
 
 // The slope ramp a peakCurrentMode catalogue part adds (electrical.slopeCompensation.ramp, as printed). Every ramp starts
