@@ -149,6 +149,126 @@ def pin_problems(c):
     problems += switch_problems(c)
     problems += fbb_problems(c)
     problems += psr_problems(c)
+    problems += gaps1221_problems(c)
+    return problems
+
+
+def gaps1221_problems(c):
+    """DRAFT 2026-12-21 (ruling 205 (2)/(4)): pin rules of the CTAS gaps 1-8 the schema cannot express. Returns a list of problem strings."""
+    dsi = c.get("manufacturerInfo", {}).get("datasheetInfo", {})
+    names = {p.get("name") for p in dsi.get("pins", [])}
+    el = dsi.get("electrical", {})
+    law = dsi.get("controlLaw", {})
+    problems, wanted = [], []
+    def soft_start_pins(ss, at):
+        for k in ("pin", "chargeSourcePin"):
+            if k in ss:
+                wanted.append((f"{at}.{k}", ss[k]))
+        if ss.get("chargeSourcePin") is not None and ss.get("chargeSourcePin") == ss.get("pin"):
+            problems.append(f"{at}: chargeSourcePin is the soft-start pin itself")
+    for blk in ("lineUvlo", "disable"):
+        if "pin" in el.get(blk, {}):
+            wanted.append((f"electrical.{blk}.pin", el[blk]["pin"]))
+    soft_start_pins(el.get("softStart", {}), "electrical.softStart")
+    ps = el.get("oscillator", {}).get("pinSelection", {})
+    if "pin" in ps:
+        wanted.append(("electrical.oscillator.pinSelection.pin", ps["pin"]))
+    for st in ps.get("settings", []):
+        pw = st.get("programmingWindow", {}) if isinstance(st, dict) else {}
+        if "minimum" in pw and "maximum" in pw and not pw["minimum"] < pw["maximum"]:
+            problems.append(f"electrical.oscillator.pinSelection setting {st.get('logicLevel')!r}: programmingWindow minimum "
+                            f"{pw['minimum']} is not below maximum {pw['maximum']}")
+    for i, pr in enumerate(dsi.get("protections", [])):
+        sv = pr.get("senseVoltage") if isinstance(pr, dict) else None
+        if sv:
+            for k in ("positivePin", "negativePin"):
+                wanted.append((f"protections[{i}].senseVoltage.{k}", sv[k]))
+            if sv["positivePin"] == sv["negativePin"]:
+                problems.append(f"protections[{i}].senseVoltage: positivePin == negativePin ({sv['positivePin']!r})")
+    # one pin, one on/off role: enable, lineUvlo, disable and the channels' enables are distinct pins
+    onoff = [(f"electrical.{b}", el[b]["pin"]) for b in ("enable", "lineUvlo", "disable") if "pin" in el.get(b, {})]
+    entries = el.get("gateDrive", {}).get("outputLevels", [])
+    level_outputs = [lv.get("output", {}).get(k) for lv in entries for k in ("pin", "sourcePin") if lv.get("output", {}).get(k)]
+    chans = dsi.get("channels", [])
+    if chans:
+        n = dsi.get("function", {}).get("channelCount", len(chans))
+        nums = sorted(ch.get("channel") for ch in chans)
+        if nums != list(range(1, n + 1)):
+            problems.append(f"datasheetInfo.channels numbers {nums} are not 1..{n} each once")
+        for ch in chans:
+            at = f"datasheetInfo.channels[channel {ch.get('channel')}]"
+            for pin in ch.get("gateOutputs", []):
+                wanted.append((f"{at}.gateOutputs", pin))
+                if level_outputs.count(pin) != 1:
+                    problems.append(f"{at}.gateOutputs {pin!r} is the output of {level_outputs.count(pin)} gateDrive.outputLevels entries (exactly one)")
+            soft_start_pins(ch.get("softStart", {}), f"{at}.softStart")
+            if "pin" in ch.get("controlInput", {}):
+                wanted.append((f"{at}.controlInput.pin", ch["controlInput"]["pin"]))
+            if "pin" in ch.get("enable", {}):
+                wanted.append((f"{at}.enable.pin", ch["enable"]["pin"]))
+                onoff.append((f"{at}.enable", ch["enable"]["pin"]))
+        outs = [p_ for ch in chans for p_ in ch.get("gateOutputs", [])]
+        if len(outs) != len(set(outs)):
+            problems.append(f"datasheetInfo.channels name one gate output in two channels: {outs}")
+    seen = {}
+    for where, pin in onoff:
+        if pin in seen:
+            problems.append(f"{where}.pin {pin!r} is also {seen[pin]}.pin (one on/off role per pin)")
+        seen.setdefault(pin, where)
+    # gap 8: two-output arrangement, timing programming, oscillator, ramp pin, duty clamps, cascode flyback
+    def timing(t, at):
+        if t.get("kind") != "programmedByResistor":
+            return
+        wanted.append((f"{at}.pin", t["pin"]))
+        ends = []
+        for j, cf in enumerate(t.get("configurations", [])):
+            fe = cf.get("farEndPin")
+            if fe is not None:
+                wanted.append((f"{at}.configurations[{j}].farEndPin", fe))
+                if fe == t["pin"]:
+                    problems.append(f"{at}.configurations[{j}].farEndPin is the programming pin itself")
+            ends.append(fe)
+        if len(ends) != len(set(ends)):
+            problems.append(f"{at}.configurations list one far end twice: {ends}")
+    oa = el.get("gateDrive", {}).get("outputArrangement")
+    if oa:
+        at = "electrical.gateDrive.outputArrangement"
+        pair = [oa.get("mainOutput"), oa.get("clampOutput")] if oa.get("kind") == "activeClamp" else list(oa.get("outputs", []))
+        for pin in pair:
+            wanted.append((at, pin))
+            if level_outputs.count(pin) != 1:
+                problems.append(f"{at} output {pin!r} is the output of {level_outputs.count(pin)} gateDrive.outputLevels entries (exactly one)")
+        if pair[0] == pair[1]:
+            problems.append(f"{at} names one pin {pair[0]!r} as both outputs")
+        if len(entries) != 2:
+            problems.append(f"{at}: gateDrive.outputLevels holds {len(entries)} entries, not exactly the two outputs")
+        timing(oa.get("delay", {}), f"{at}.delay")
+        timing(oa.get("forcedOffTime", {}), f"{at}.forcedOffTime")
+    fe_ = el.get("oscillator", {}).get("frequencyEquation", {})
+    if fe_.get("form") == "onOffTimeR":
+        a, b = fe_["onTime"]["pin"], fe_["offTime"]["pin"]
+        wanted += [("electrical.oscillator.frequencyEquation.onTime.pin", a), ("electrical.oscillator.frequencyEquation.offTime.pin", b)]
+        if a == b:
+            problems.append(f"electrical.oscillator.frequencyEquation: onTime.pin == offTime.pin ({a!r})")
+    rp = law.get("ramp", {})
+    if rp.get("kind") == "rampPin":
+        wanted.append(("controlLaw.ramp.pin", rp["pin"]))
+    dc = law.get("dutyCycleClamp", {})
+    if dc.get("kind") == "pinRatio":
+        wanted += [("controlLaw.dutyCycleClamp.pin", dc["pin"]), ("controlLaw.dutyCycleClamp.referencePin", dc["referencePin"])]
+        if dc["pin"] == dc["referencePin"]:
+            problems.append("controlLaw.dutyCycleClamp: pin == referencePin")
+    ld = law.get("lineDutyLimiter", {})
+    if ld:
+        wanted.append(("controlLaw.lineDutyLimiter.pin", ld["pin"]))
+        vs = [pt["voltage"] for pt in ld["points"]]
+        if vs != sorted(vs) or len(set(vs)) != len(vs):
+            problems.append(f"controlLaw.lineDutyLimiter.points voltage not strictly ascending: {vs}")
+    if law.get("controlScheme") == "cascodeFlyback":
+        for blk, k in (("cascodeDrive", "sourceDrivePin"), ("cascodeDrive", "gateBiasPin"), ("peakCurrent", "programmingPin"),
+                       ("feedback", "pin"), ("valley", "pin")):
+            wanted.append((f"controlLaw.{blk}.{k}", law[blk][k]))
+    problems += [f"{where} = {pin!r} is not in datasheetInfo.pins[].name" for where, pin in wanted if pin not in names]
     return problems
 
 
@@ -1195,6 +1315,171 @@ def main():
     th = lambda **k: (lambda d: (d["manufacturerInfo"]["datasheetInfo"].__setitem__("thermal", k), d)[1])(on_part(None))
     cases += [("@root", True, th(thermalResistanceJunctionAmbient=40, thermalResistanceJunctionCase=10)),
               ("@root", False, th(thetaJA=40)), ("@root", False, th(thetaJC=10))]
+    # DRAFT 2026-12-21 (ruling 205 (2)/(4)): CTAS gaps 1-8, every new def accepted AND refused
+    D = lambda n, mn=None, mx=None: {k: v for k, v in (("minimum", mn), ("nominal", n), ("maximum", mx)) if v is not None}
+    luv = {"pin": "UVLO", "startThreshold": D(0.9, 0.878, 0.919), "hysteresisCurrent": D(5e-6, 4.06e-6, 6.2e-6)}
+    dis = {"pin": "DIS/EN", "startThreshold": D(1.2), "hysteresisVoltage": D(0.13, 0.025, 0.22)}
+    cases += [("electrical", ok, i) for ok, i in (
+        (True, {"lineUvlo": luv}), (True, {"disable": dis}), (True, {"enable": {**luv, "pin": "ENABLE"}, "lineUvlo": luv}),
+        (False, {"lineUvlo": {"pin": "UVLO"}}), (False, {"lineUvlo": 0.9}), (False, {"disable": {"startThreshold": D(1.2)}}))]
+    ss_r = {"pin": "SS", "chargeResistance": D(430e3, 320e3, 600e3), "chargeSourcePin": "BP", "reference": "lowerOfSoftStartAndReference"}
+    ss_2 = {"pin": "SS", "chargeCurrent": D(11.6e-6), "initialStage": {"chargeCurrent": D(52e-6, 42e-6, 62e-6), "untilVoltage": 0.5},
+            "reference": "lowerOfSoftStartAndReference"}
+    ss_c = {"pin": "SS", "chargeCurrent": D(50e-6), "reference": "clampsControlInput", "controlInputOffset": -0.55}
+    cases += [("softStart", ok, i) for ok, i in (
+        (True, ss_r), (True, {**ss_r, "chargeSourceClamp": 8}), (True, ss_2), (True, ss_c),
+        (False, {**ss_r, "chargeCurrent": D(5e-6)}),                        # both charge forms
+        (False, {k: v for k, v in ss_r.items() if k != "chargeSourcePin"}),  # resistor without its source pin
+        (False, {**ss_r, "initialStage": ss_2["initialStage"]}),             # two-stage only with a current source
+        (False, {"pin": "SS", "reference": "lowerOfSoftStartAndReference"}),  # no charge form
+        (False, {**ss_2, "chargeSourceClamp": 8}),                          # clamp belongs to the resistive form
+        (False, {**ss_2, "initialStage": {"chargeCurrent": D(52e-6)}}),
+        (False, {k: v for k, v in ss_c.items() if k != "controlInputOffset"}),
+        (False, {**ss_c, "referenceOffset": -0.015}), (False, {**ss_2, "controlInputOffset": -0.55}),
+        (False, {**ss_c, "reference": "sumOfSoftStartAndReference"}))]
+    rl = lambda a, b: {"form": "reciprocalLinearR", "a": a, "b": b, "validRange": {"minimum": 2.2e5, "maximum": 2.5e6}}
+    lo_s = {"logicLevel": "low", "threshold": D(None, mx=0.8), "frequencyEquation": rl(8.6e-12, 2.16e-8)}
+    hi_s = {"logicLevel": "high", "threshold": D(None, mn=2.0), "frequencyEquation": rl(8.6e-12, 2.16e-8)}
+    psel = {"programming": "resistor", "programmingPin": "RT", "pinSelection": {"pin": "OSC", "settings": [lo_s, hi_s]}}
+    cases += [("oscillatorSetting", ok, i) for ok, i in (
+        (True, lo_s), (True, {"logicLevel": "high", "fixedFrequency": D(2.2e6)}), (False, {"logicLevel": "low"}),
+        (False, {**lo_s, "logicLevel": "middle"}), (False, {**lo_s, "extra": 1}))]
+    # DRAFT (Alf accepted 2026-12-21): R_T programming window (LM5141 SNVSAU0 p13-p14: 27 kOhm .. 95 kOhm, typical)
+    pw_s = {**lo_s, "fixedFrequency": D(4.4e5), "programmingWindow": {"minimum": 27e3, "maximum": 95e3}}
+    cases += [("oscillatorSetting", ok, i) for ok, i in (
+        (True, pw_s), (True, {**pw_s, "programmingWindow": {"maximum": 95e3}}),
+        (False, {**pw_s, "programmingWindow": {}}),                                              # no bound
+        (False, {**pw_s, "programmingWindow": {"minimum": 27e3, "maximum": 95e3, "typical": 5e4}}),  # extra key
+        (False, {**pw_s, "programmingWindow": {"minimum": "27k", "maximum": 95e3}}),              # wrong type
+        (False, {**pw_s, "programmingWindow": {"minimum": 0, "maximum": 95e3}}),                  # not positive
+        (False, {**pw_s, "programmingWindow": [27e3, 95e3]}),                                     # wrong type
+        (False, {k: v for k, v in pw_s.items() if k != "fixedFrequency"}),                       # nothing to fall back to
+        (False, {"logicLevel": "low", "fixedFrequency": D(4.4e5), "programmingWindow": {"minimum": 27e3}}))]  # no law to trim
+    cases += [("oscillator", ok, i) for ok, i in (
+        (True, psel), (False, {**psel, "pinSelection": {"pin": "OSC", "settings": [hi_s, lo_s]}}),   # order is [low, high]
+        (False, {**psel, "pinSelection": {"pin": "OSC", "settings": [lo_s]}}),
+        (False, {**psel, "frequencyEquation": rl(8.6e-12, 2.16e-8)}),                                  # law at top AND in settings
+        (False, {**psel, "programming": "fixed"}),
+        (False, {**psel, "pinSelection": {"pin": "OSC", "settings": [{**lo_s, "frequencyEquation": {"form": "inverseC", "k": 1, "validRange": {"maximum": 1e6}}}, hi_s]}}))]
+    svp = {"kind": "ocp", "senseVoltage": {"positivePin": "ISNS", "negativePin": "GND", "threshold": D(0.15, 0.12, 0.18)}}
+    cases += [("protection", ok, i) for ok, i in (
+        (True, svp), (False, {**svp, "kind": "ovp"}), (False, {**svp, "threshold": 2.0}),
+        (False, {**svp, "senseVoltage": {"positivePin": "ISNS", "threshold": D(0.15)}}), (False, {**svp, "senseVoltage": {**svp["senseVoltage"], "threshold": 0.15}}))]
+    ch1 = {"channel": 1, "controlLaw": {"controlScheme": "peakCurrentMode", "currentSense": {"pin": "CS1", "internalGain": 1}},
+           "gateOutputs": ["HO1", "LO1"], "softStart": {"pin": "SS1", "chargeCurrent": D(10e-6), "reference": "lowerOfSoftStartAndReference"},
+           "enable": {"pin": "EN1", "startThreshold": D(1.2)}}
+    cases += [("controllerChannel", ok, i) for ok, i in (
+        (True, ch1), (True, {**ch1, "channel": 2, "phase": 180}), (False, {**ch1, "channel": 0}), (False, {**ch1, "phase": 360}),
+        (False, {**ch1, "gateOutputs": []}), (False, {**ch1, "gateOutputs": ["HO1", "HO1"]}),
+        (False, {**ch1, "controlLaw": {"controlScheme": "constantOnTime", "onTimeLaw": {}}}),
+        (False, {**ch1, "softStart": ss_c}),                                                   # clamp without the channel's COMP pin
+        (True,  {**ch1, "softStart": ss_c, "controlInput": {"pin": "COMP1"}}))]
+    qr = {"controlScheme": "quasiResonant", "currentSense": {"pin": "CS", "internalGain": 1}, "maximumFrequency": 130e3}
+    cases += [("controlLaw", True, qr), ("controlLaw", True, {**qr, "valleyDetectThreshold": 0.35}),
+              ("controlLaw", False, {k: v for k, v in qr.items() if k != "maximumFrequency"})]
+    # gap 8
+    tp_ac = {"kind": "programmedByResistor", "pin": "TIME", "configurations": [
+        {"slope": 2.8e-12, "offset": 2e-9, "relation": "overlap"}, {"farEndPin": "REF", "slope": 2.9e-12, "offset": 14e-9, "relation": "deadTime"}]}
+    cases += [("timingProgramming", ok, i) for ok, i in (
+        (True, tp_ac), (True, {**tp_ac, "configurations": [{"slope": 11.1e-12, "offset": 15e-9}]}),
+        (False, {**tp_ac, "configurations": []}), (False, {**tp_ac, "kind": "fixed"}), (False, {k: v for k, v in tp_ac.items() if k != "pin"}),
+        (False, {**tp_ac, "configurations": [{"slope": 0, "offset": 2e-9}]}), (False, {**tp_ac, "configurations": [{"slope": 2.8e-12, "offset": -1e-9}]}),
+        (False, {**tp_ac, "configurations": [{"slope": 2.8e-12}]}), (False, {**tp_ac, "configurations": [{"slope": 2.8e-12, "offset": 0, "relation": "inPhase"}]}))]
+    ac = {"kind": "activeClamp", "mainOutput": "OUT_A", "clampOutput": "OUT_B", "delay": tp_ac}
+    acf = {**ac, "delay": {"kind": "fixed", "mainOffToClampOn": D(1e-7), "clampOffToMainOn": D(1e-7), "relation": "deadTime"}}
+    alt = {"kind": "alternating", "outputs": ["OUTA", "OUTB"], "forcedOffTime": {"kind": "oscillatorOffTime"}}
+    gdo = lambda arr: {"outputArrangement": arr}
+    cases += [("gateDrive", ok, gdo(i)) for ok, i in (
+        (True, ac), (True, acf), (True, alt), (True, {**alt, "forcedOffTime": {"kind": "fixed", "value": D(1e-7)}}),
+        (True, {**alt, "forcedOffTime": {"kind": "programmedByResistor", "pin": "RT2", "configurations": [{"slope": 5e-12, "offset": 0}]}}),
+        (False, {**ac, "delay": {**tp_ac, "configurations": [{"slope": 2.8e-12, "offset": 2e-9}]}}),     # activeClamp configuration without relation
+        (False, {**alt, "forcedOffTime": {"kind": "programmedByResistor", "pin": "RT2", "configurations": [{"slope": 5e-12, "offset": 0, "relation": "deadTime"}]}}),
+        (False, {**acf, "delay": {**acf["delay"], "relation": None}}), (False, {**acf, "delay": {k: v for k, v in acf["delay"].items() if k != "clampOffToMainOn"}}),
+        (False, {k: v for k, v in ac.items() if k != "clampOutput"}), (False, {**ac, "outputs": ["OUT_A", "OUT_B"]}),
+        (False, {**alt, "outputs": ["OUTA"]}), (False, {**alt, "outputs": ["OUTA", "OUTA"]}), (False, {k: v for k, v in alt.items() if k != "forcedOffTime"}),
+        (False, {**alt, "forcedOffTime": {"kind": "oscillatorOffTime", "value": D(1e-7)}}), (False, {**alt, "kind": "interleaved"}))]
+    dcl = {"kind": "pinRatio", "pin": "DCL", "referencePin": "RT", "fraction": 0.8}
+    ldl = {"pin": "UVLO", "points": [{"voltage": 1.3, "maximumDutyCycle": 0.8}, {"voltage": 2.92, "maximumDutyCycle": 0.4}]}
+    cases += [("dutyCycleClamp", ok, i) for ok, i in (
+        (True, dcl), (False, {**dcl, "fraction": 0}), (False, {**dcl, "fraction": 80}), (False, {k: v for k, v in dcl.items() if k != "referencePin"}),
+        (False, {**dcl, "kind": "resistorDivider"}))]
+    cases += [("lineDutyLimiter", ok, i) for ok, i in (
+        (True, ldl), (False, {**ldl, "points": ldl["points"][:1]}), (False, {**ldl, "points": [{"voltage": 1.3, "maximumDutyCycle": 1}, ldl["points"][1]]}),
+        (False, {k: v for k, v in ldl.items() if k != "pin"}), (False, {**ldl, "points": [{"voltage": 1.3}, ldl["points"][1]]}))]
+    pcm26 = {"controlScheme": "peakCurrentMode", "currentSense": {"pin": "CS", "internalGain": 1}, "maximumDutyCycle": 0.8,
+             "dutyCycleClamp": dcl, "lineDutyLimiter": ldl}
+    rpin = {"kind": "rampPin", "pin": "RAMP", "comparatorOffset": D(1), "resetResistance": D(5, mx=20)}
+    vm37 = {"controlScheme": "voltageModePWM", "ramp": rpin}
+    cases += [("controlLaw", ok, i) for ok, i in (
+        (True, pcm26), (True, vm37), (True, {**vm37, "dutyCycleClamp": dcl}),
+        (False, {**vm37, "ramp": {k: v for k, v in rpin.items() if k != "resetResistance"}}), (False, {**vm37, "ramp": {**rpin, "comparatorOffset": 1}}),
+        (False, {**vm37, "ramp": {**rpin, "amplitude": 1}}), (False, {**pcm26, "dutyCycleClamp": 0.5}),
+        (False, {"controlScheme": "constantOnTime", "onTimeLaw": {}, "dutyCycleClamp": dcl}))]
+    ton = {"pin": "RON", "slope": 36.1e-12, "offset": 0, "outputDelay": "subtracted"}
+    toff = {"pin": "ROFF", "slope": 15e-12, "offset": 170e-9, "outputDelay": "added"}
+    oot = {"programming": "resistorPair", "frequencyEquation": {"form": "onOffTimeR", "onTime": ton, "offTime": toff, "validRange": {"maximum": 1e6}}}
+    cases += [("resistorTimeTerm", ok, i) for ok, i in (
+        (True, ton), (True, {k: v for k, v in toff.items() if k != "outputDelay"}), (False, {**ton, "outputDelay": "doubled"}),
+        (False, {**ton, "slope": 0}), (False, {**toff, "offset": -1e-9}), (False, {k: v for k, v in ton.items() if k != "pin"}))]
+    cases += [("oscillator", ok, i) for ok, i in (
+        (True, oot), (False, {**oot, "programmingPin": "RON"}), (False, {**oot, "programming": "resistor"}),
+        (False, {"programming": "resistorPair"}), (False, {**oot, "fixedFrequency": D(2.5e5)}),
+        (False, {"programming": "resistor", "frequencyEquation": oot["frequencyEquation"]}),
+        (False, {**oot, "frequencyEquation": {**oot["frequencyEquation"], "validRange": None}}),
+        (False, {**oot, "frequencyEquation": {k: v for k, v in oot["frequencyEquation"].items() if k != "offTime"}}))]
+    cf = {"controlScheme": "cascodeFlyback",
+          "cascodeDrive": {"sourceDrivePin": "DRV", "gateBiasPin": "VGG", "driverOnResistance": D(0.09, mx=0.19), "gateBiasVoltage": D(14, 13, 15)},
+          "peakCurrent": {"programmingPin": "CL", "constant": 1e5, "clVoltage": {"atMaximumPeak": D(3, 2.94, 3.06), "atMinimumPeak": D(1, 0.95, 1.1)},
+                          "absoluteMinimum": D(0.45, 0.3, 0.6)},
+          "feedback": {"pin": "FB", "pinVoltage": D(0.7, 0.34, 0.84), "frequencyModulationEnd": D(165e-6, 145e-6, 195e-6),
+                       "minimumPeriod": D(7.5e-6, 7.125e-6, 7.875e-6), "maximumPeriod": D(34e-6, 31e-6, 38e-6),
+                       "amplitudeModulationSpan": D(45e-6, 35e-6, 65e-6), "greenModeSpan": D(70e-6, 45e-6, 90e-6), "greenModeHysteresis": D(25e-6, 10e-6, 40e-6)},
+          "valley": {"pin": "ZCD", "threshold": D(0.02, 0.005, 0.05), "waitTime": D(2.4e-6, 2e-6, 2.8e-6), "turnOnDelay": D(150e-9)}}
+    cases += [("controlLaw", True, cf)]
+    cases += [("controlLaw", False, {k: v for k, v in cf.items() if k != blk}) for blk in ("cascodeDrive", "peakCurrent", "feedback", "valley")]
+    cases += [("controlLaw", False, {**cf, blk: {k: v for k, v in cf[blk].items() if k != req}}) for blk, req in (
+        ("cascodeDrive", "driverOnResistance"), ("peakCurrent", "constant"), ("feedback", "maximumPeriod"), ("valley", "waitTime"))]
+    cases += [("controlLaw", False, {**cf, "peakCurrent": {**cf["peakCurrent"], "constant": 0}}),
+              ("controlLaw", False, {**cf, "currentSense": {"pin": "CS", "internalGain": 1}})]
+    # whole-part rules on the TPS40210 example
+    t210 = json.load(open(os.path.join(HERE, "examples", "tps40210-current-mode-boost.json")))
+    t210 = {"manufacturerInfo": t210["controller"]["manufacturerInfo"]}
+    def on_t210(law="keep", drop=(), **el):
+        d = json.loads(json.dumps(t210))
+        dsi = d["manufacturerInfo"]["datasheetInfo"]
+        if law != "keep":
+            dsi.pop("controlLaw", None)
+            if law is not None:
+                dsi["controlLaw"] = law
+        for k in drop:
+            dsi["electrical"].pop(k, None)
+        dsi["electrical"].update(json.loads(json.dumps(el)))
+        return d
+    gd210 = t210["manufacturerInfo"]["datasheetInfo"]["electrical"]["gateDrive"]
+    osc210 = t210["manufacturerInfo"]["datasheetInfo"]["electrical"]["oscillator"]
+    oot_plain = {"programming": "resistorPair", "frequencyEquation": {"form": "onOffTimeR", "validRange": {"maximum": 2e6},
+                 "onTime": {"pin": "RT1", "slope": 0.162e-9, "offset": 0}, "offTime": {"pin": "RT2", "slope": 5e-12, "offset": 0}}}
+    cases += [("@root", ok, i) for ok, i in (
+        (True,  on_t210(gateDrive={**gd210, "outputArrangement": ac})),
+        (False, on_t210(law={"controlScheme": "quasiResonant", "currentSense": {"pin": "ISNS", "internalGain": 1}, "maximumFrequency": 1e5},
+                        drop=("slopeCompensation",), gateDrive={**gd210, "outputArrangement": ac})),       # arrangement on a QR law
+        (True,  on_t210(law={"controlScheme": "quasiResonant", "currentSense": {"pin": "ISNS", "internalGain": 1}, "maximumFrequency": 1e5},
+                        drop=("slopeCompensation",))),                                                      # the same part without it
+        (True,  on_t210(gateDrive={**gd210, "outputArrangement": alt}, oscillator=oot_plain)),
+        (False, on_t210(gateDrive={**gd210, "outputArrangement": alt})),                                       # oscillatorOffTime without onOffTimeR
+        (True,  on_t210(gateDrive={**gd210, "outputArrangement": acf}, oscillator=oot)),
+        (False, on_t210(gateDrive={**gd210, "outputArrangement": alt}, oscillator=oot)),                       # outputDelay without activeClamp
+        (False, on_t210(oscillator=oot)),
+        (True,  on_t210(softStart=ss_r, disable=dis)),
+        (False, on_t210(drop=("controlInput",), softStart=ss_c)),                                              # clamp needs controlInput.pin
+        (True,  on_t210(drop=("controlInput",), softStart=ss_c, controlInput={"pin": "COMP"})),
+        (True,  on_t210(law=cf, drop=("slopeCompensation",))),                                                 # DCM: no ramp
+        (False, on_t210(law=cf)))]                                                                              # a ramp next to a cascodeFlyback law
+    ch_part = on_t210(law=None, drop=("controlInput", "softStart"))
+    ch_part["manufacturerInfo"]["datasheetInfo"]["channels"] = [ch1, {**ch1, "channel": 2, "gateOutputs": ["HO2", "LO2"]}]
+    ch_bad = json.loads(json.dumps(ch_part)); ch_bad["manufacturerInfo"]["datasheetInfo"]["controlLaw"] = pcm_p
+    ch_bad2 = json.loads(json.dumps(ch_part)); ch_bad2["manufacturerInfo"]["datasheetInfo"]["electrical"]["softStart"] = ss_r
+    cases += [("@root", True, ch_part), ("@root", False, ch_bad), ("@root", False, ch_bad2)]
     for name, ok, inst in cases:
         ref = "https://psma.com/ctas/controller.json" if name == "@root" else C + name
         v = Draft202012Validator({"$ref": ref}, registry=registry)
@@ -1357,6 +1642,92 @@ def main():
             (False, {"controlScheme": "voltageModePWM", "ramp": {"kind": "inputFeedForward", "fractionOfInput": 0.1, "inputPin": "VDD"}}, {}),
             (False, cot_p, {}), (True, {**cot_p, "onTimeLaw": {**law, "programmingPin": "CS", "inputPin": "VS"}}, {}))),
     ]
+    # DRAFT 2026-12-21 (ruling 205 (2)/(4)): gaps 1-8 pin rules
+    gpins = [{"pin": str(i + 1), "name": n, "function": f} for i, (n, f) in enumerate([
+        ("VIN", "vin"), ("UVLO", "uvlo"), ("ENABLE", "enable"), ("DIS", "enable"), ("SS", "softStart"), ("BP", "other"),
+        ("OSC", "other"), ("ISNS", "currentSense"), ("GND", "ground"), ("OUT_A", "gate"), ("OUT_B", "gate"), ("TIME", "other"),
+        ("REF", "other"), ("RON", "other"), ("ROFF", "other"), ("RAMP", "other"), ("DCL", "other"), ("RT", "other"), ("COMP", "compensation"),
+        ("HO1", "gateHighSide"), ("LO1", "gateLowSide"), ("HO2", "gateHighSide"), ("LO2", "gateLowSide"), ("EN1", "enable"), ("EN2", "enable"),
+        ("SS1", "softStart"), ("SS2", "softStart"), ("DRV", "other"), ("VGG", "other"), ("CL", "other"), ("FB", "feedback"), ("ZCD", "other")])]
+    def lv1(pin):
+        return {"kind": "railToRail", "highPin": "BP", "lowPin": "GND", "onLevel": "high", "output": {"kind": "single", "pin": pin}}
+    two = [lv1("OUT_A"), lv1("OUT_B")]
+    def mkg(el=None, law=None, extra=None, p=gpins):
+        c = mk(p, el or {})
+        if law:
+            c["manufacturerInfo"]["datasheetInfo"]["controlLaw"] = law
+        c["manufacturerInfo"]["datasheetInfo"].update(extra or {})
+        return c
+    th = {"startThreshold": {"nominal": 1.2}}
+    ac8 = {"kind": "activeClamp", "mainOutput": "OUT_A", "clampOutput": "OUT_B", "delay": {"kind": "programmedByResistor", "pin": "TIME",
+           "configurations": [{"slope": 2.8e-12, "offset": 2e-9, "relation": "overlap"}, {"farEndPin": "REF", "slope": 2.9e-12, "offset": 14e-9, "relation": "deadTime"}]}}
+    alt8 = {"kind": "alternating", "outputs": ["OUT_A", "OUT_B"], "forcedOffTime": {"kind": "oscillatorOffTime"}}
+    oot8 = {"programming": "resistorPair", "frequencyEquation": {"form": "onOffTimeR", "validRange": {"maximum": 1e6},
+            "onTime": {"pin": "RON", "slope": 36.1e-12, "offset": 0}, "offTime": {"pin": "ROFF", "slope": 15e-12, "offset": 170e-9}}}
+    chs = [{"channel": 1, "controlLaw": pcm_p, "gateOutputs": ["HO1", "LO1"], "enable": {"pin": "EN1", **th},
+            "softStart": {"pin": "SS1", "chargeCurrent": {"nominal": 1e-5}, "reference": "lowerOfSoftStartAndReference"}},
+           {"channel": 2, "controlLaw": pcm_p, "gateOutputs": ["HO2", "LO2"], "enable": {"pin": "EN2", **th}}]
+    four = [lv1("HO1"), lv1("LO1"), lv1("HO2"), lv1("LO2")]
+    sv8 = {"kind": "ocp", "senseVoltage": {"positivePin": "ISNS", "negativePin": "GND", "threshold": {"nominal": 0.15}}}
+    ssr8 = {"pin": "SS", "chargeResistance": {"nominal": 4.3e5}, "chargeSourcePin": "BP", "reference": "lowerOfSoftStartAndReference"}
+    cfl = {"controlScheme": "cascodeFlyback", "cascodeDrive": {"sourceDrivePin": "DRV", "gateBiasPin": "VGG"}, "peakCurrent": {"programmingPin": "CL"},
+           "feedback": {"pin": "FB"}, "valley": {"pin": "ZCD"}}
+    pin_cases += [
+        (True,  mkg({"enable": {"pin": "ENABLE", **th}, "lineUvlo": {"pin": "UVLO", **th}})),
+        (False, mkg({"lineUvlo": {"pin": "UVLOX", **th}})),                                               # lineUvlo pin not listed
+        (False, mkg({"disable": {"pin": "DISX", **th}})),                                                 # disable pin not listed
+        (False, mkg({"enable": {"pin": "UVLO", **th}, "lineUvlo": {"pin": "UVLO", **th}})),               # enable and lineUvlo on one pin
+        (False, mkg({"enable": {"pin": "DIS", **th}, "disable": {"pin": "DIS", **th}})),                  # enable and disable on one pin
+        (True,  mkg({"softStart": ssr8})),
+        (False, mkg({"softStart": {**ssr8, "chargeSourcePin": "VDDX"}})),                                 # charge source not listed
+        (False, mkg({"softStart": {**ssr8, "chargeSourcePin": "SS"}})),                                   # charges from itself
+        (True,  mkg({"oscillator": {"programming": "resistor", "pinSelection": {"pin": "OSC"}}})),
+        (False, mkg({"oscillator": {"programming": "resistor", "pinSelection": {"pin": "OSCX"}}})),
+        (True,  mkg({"oscillator": {"programming": "resistor", "pinSelection": {"pin": "OSC", "settings": [
+            {"logicLevel": "low", "programmingWindow": {"minimum": 27e3, "maximum": 95e3}}]}}})),
+        (False, mkg({"oscillator": {"programming": "resistor", "pinSelection": {"pin": "OSC", "settings": [
+            {"logicLevel": "low", "programmingWindow": {"minimum": 95e3, "maximum": 27e3}}]}}})),           # window minimum > maximum
+        (False, mkg({"oscillator": {"programming": "resistor", "pinSelection": {"pin": "OSC", "settings": [
+            {"logicLevel": "low", "programmingWindow": {"minimum": 27e3, "maximum": 27e3}}]}}})),           # empty window
+        (True,  mkg(extra={"protections": [sv8]})),
+        (False, mkg(extra={"protections": [{**sv8, "senseVoltage": {**sv8["senseVoltage"], "negativePin": "AGND"}}]})),
+        (False, mkg(extra={"protections": [{**sv8, "senseVoltage": {**sv8["senseVoltage"], "negativePin": "ISNS"}}]})),
+        (True,  mkg({"gateDrive": {"outputLevels": four}}, extra={"channels": chs, "function": {"category": "pwmController", "channelCount": 2}})),
+        (False, mkg({"gateDrive": {"outputLevels": four}}, extra={"channels": [chs[0], {**chs[1], "channel": 1}]})),       # channel 1 twice
+        (False, mkg({"gateDrive": {"outputLevels": four}}, extra={"channels": [chs[0], {**chs[1], "channel": 3}]})),       # numbers not 1..n
+        (False, mkg({"gateDrive": {"outputLevels": four}}, extra={"channels": chs, "function": {"category": "pwmController", "channelCount": 3}})),
+        (False, mkg({"gateDrive": {"outputLevels": four}}, extra={"channels": [chs[0], {**chs[1], "gateOutputs": ["HO3"]}]})),  # not an output
+        (False, mkg({"gateDrive": {"outputLevels": four}}, extra={"channels": [chs[0], {**chs[1], "gateOutputs": ["HO1"]}]})),  # shared output
+        (False, mkg({"gateDrive": {"outputLevels": four}}, extra={"channels": [chs[0], {**chs[1], "enable": {"pin": "EN1", **th}}]})),
+        (False, mkg({"gateDrive": {"outputLevels": four}}, extra={"channels": [chs[0], {**chs[1], "enable": {"pin": "ENX", **th}}]})),
+        (False, mkg({"gateDrive": {"outputLevels": four}}, extra={"channels": [{**chs[0], "softStart": {**chs[0]["softStart"], "pin": "SSX"}}, chs[1]]})),
+        (False, mkg({"gateDrive": {"outputLevels": four}}, extra={"channels": [{**chs[0], "controlInput": {"pin": "COMPX"}}, chs[1]]})),
+        (True,  mkg({"gateDrive": {"outputLevels": two, "outputArrangement": ac8}})),
+        (True,  mkg({"gateDrive": {"outputLevels": two, "outputArrangement": alt8}, "oscillator": oot8})),
+        (False, mkg({"gateDrive": {"outputLevels": two[:1], "outputArrangement": ac8}})),                 # clamp output has no entry
+        (False, mkg({"gateDrive": {"outputLevels": two + [lv1("HO1")], "outputArrangement": ac8}})),      # a third entry
+        (False, mkg({"gateDrive": {"outputLevels": two, "outputArrangement": {**ac8, "clampOutput": "OUT_A"}}})),
+        (False, mkg({"gateDrive": {"outputLevels": two, "outputArrangement": {**ac8, "delay": {**ac8["delay"], "pin": "TIMEX"}}}})),
+        (False, mkg({"gateDrive": {"outputLevels": two, "outputArrangement": {**ac8, "delay": {**ac8["delay"], "configurations": [
+            ac8["delay"]["configurations"][0], {**ac8["delay"]["configurations"][1], "farEndPin": "REFX"}]}}}})),
+        (False, mkg({"gateDrive": {"outputLevels": two, "outputArrangement": {**ac8, "delay": {**ac8["delay"], "configurations": [
+            ac8["delay"]["configurations"][0], {**ac8["delay"]["configurations"][1], "farEndPin": "TIME"}]}}}})),
+        (False, mkg({"gateDrive": {"outputLevels": two, "outputArrangement": {**ac8, "delay": {**ac8["delay"], "configurations": [
+            ac8["delay"]["configurations"][0], {**ac8["delay"]["configurations"][1], "farEndPin": None}]}}}})),   # ground twice
+        (False, mkg({"oscillator": {**oot8, "frequencyEquation": {**oot8["frequencyEquation"], "offTime": {"pin": "RON", "slope": 1e-12, "offset": 0}}}})),
+        (False, mkg({"oscillator": {**oot8, "frequencyEquation": {**oot8["frequencyEquation"], "onTime": {"pin": "RONX", "slope": 1e-12, "offset": 0}}}})),
+        (True,  mkg(law={"controlScheme": "voltageModePWM", "ramp": {"kind": "rampPin", "pin": "RAMP"},
+                          "dutyCycleClamp": {"kind": "pinRatio", "pin": "DCL", "referencePin": "RT"},
+                          "lineDutyLimiter": {"pin": "UVLO", "points": [{"voltage": 1.3}, {"voltage": 2.92}]}})),
+        (False, mkg(law={"controlScheme": "voltageModePWM", "ramp": {"kind": "rampPin", "pin": "RAMPX"}})),
+        (False, mkg(law={"controlScheme": "voltageModePWM", "dutyCycleClamp": {"kind": "pinRatio", "pin": "DCL", "referencePin": "DCL"}})),
+        (False, mkg(law={"controlScheme": "voltageModePWM", "dutyCycleClamp": {"kind": "pinRatio", "pin": "DCLX", "referencePin": "RT"}})),
+        (False, mkg(law={"controlScheme": "voltageModePWM", "lineDutyLimiter": {"pin": "UVLO", "points": [{"voltage": 2.92}, {"voltage": 1.3}]}})),
+        (False, mkg(law={"controlScheme": "voltageModePWM", "lineDutyLimiter": {"pin": "UVLOX", "points": [{"voltage": 1.3}, {"voltage": 2.92}]}})),
+        (True,  mkg(law=cfl)),
+    ]
+    pin_cases += [(False, mkg(law={**cfl, blk: {**cfl[blk], k: "NOPE"}})) for blk, k in (
+        ("cascodeDrive", "sourceDrivePin"), ("cascodeDrive", "gateBiasPin"), ("peakCurrent", "programmingPin"), ("feedback", "pin"), ("valley", "pin"))]
     for ok, c in pin_cases:
         got = not pin_problems(c)
         if got != ok:

@@ -104,6 +104,28 @@
               "pin": "VDD",
               "gain": 0.05
             }
+          },
+          "disable": {
+            "pin": "DIS/EN",
+            "startThreshold": {
+              "nominal": 1.2
+            },
+            "hysteresisVoltage": {
+              "minimum": 0.025,
+              "nominal": 0.13,
+              "maximum": 0.22
+            }
+          },
+          "softStart": {
+            "pin": "SS",
+            "chargeResistance": {
+              "minimum": 320000.0,
+              "nominal": 430000.0,
+              "maximum": 600000.0
+            },
+            "chargeSourcePin": "BP",
+            "referenceOffset": -0.7,
+            "reference": "lowerOfSoftStartAndReference"
           }
         },
         "controlLaw": {
@@ -163,6 +185,20 @@
             "pin": "10",
             "name": "VDD",
             "function": "vdd"
+          }
+        ],
+        "protections": [
+          {
+            "kind": "ocp",
+            "senseVoltage": {
+              "positivePin": "ISNS",
+              "negativePin": "GND",
+              "threshold": {
+                "minimum": 0.12,
+                "nominal": 0.15,
+                "maximum": 0.18
+              }
+            }
           }
         ]
       }

@@ -398,10 +398,18 @@
                                 { "additionalProperties": false, "required": [ "kind", "fractionOfInput", "inputPin" ],
                                   "properties": { "kind": { "const": "inputFeedForward" },
                                                   "fractionOfInput": { "description": "Printed ramp amplitude as a fraction of the input pin's voltage (0.1 = V_IN/10).", "type": "number", "exclusiveMinimum": 0 },
-                                                  "inputPin": { "description": "Name of the pin whose voltage sets the ramp, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 } } }
+                                                  "inputPin": { "description": "Name of the pin whose voltage sets the ramp, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 } } },
+                                { "description": "DRAFT (gap 8): the modulation ramp is the voltage the DESIGN makes on a ramp pin (an RC from the input for voltage feed-forward, or a current-sense signal for current mode); the PWM comparator ends the on-time when V(pin) reaches V(error-amplifier output) - comparatorOffset, and the part discharges pin through resetResistance at the end of every cycle (LM25037 SNVS572E p13 7.3.8-7.3.9: 1-V level shift, RAMP reset by an internal FET of 5 ohm typical; p6 RAMP sink impedance 5 / 20 ohm).",
+                                  "additionalProperties": false, "required": [ "kind", "pin", "comparatorOffset", "resetResistance" ],
+                                  "properties": { "kind": { "const": "rampPin" },
+                                                  "pin": { "description": "The ramp pin, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 },
+                                                  "comparatorOffset": { "description": "Printed level shift between the error-amplifier output and the comparator, in V (LM25037: 1).", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" },
+                                                  "resetResistance": { "description": "Printed on-resistance of the ramp-pin discharge switch, in ohm.", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" } } }
                             ]
                         },
-                        "maximumDutyCycle": { "description": "Duty-cycle clamp of the modulator, dimensionless fraction. Absent = unclamped.", "type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1 }
+                        "maximumDutyCycle": { "description": "Duty-cycle clamp of the modulator, dimensionless fraction. Absent = unclamped.", "type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1 },
+                        "dutyCycleClamp": { "$ref": "#/$defs/dutyCycleClamp" },
+                        "lineDutyLimiter": { "$ref": "#/$defs/lineDutyLimiter" }
                     },
                     "required": [ "controlScheme", "ramp" ]
                 },
@@ -434,7 +442,9 @@
                                   } }
                             ]
                         },
-                        "maximumDutyCycle": { "description": "Duty-cycle clamp of the modulator, dimensionless fraction. Absent = unclamped.", "type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1 }
+                        "maximumDutyCycle": { "description": "Duty-cycle clamp of the modulator, dimensionless fraction. Absent = unclamped.", "type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1 },
+                        "dutyCycleClamp": { "$ref": "#/$defs/dutyCycleClamp" },
+                        "lineDutyLimiter": { "$ref": "#/$defs/lineDutyLimiter" }
                     },
                     "required": [ "controlScheme", "currentSense" ]
                 },
@@ -542,7 +552,7 @@
                     "required": [ "controlScheme", "currentSense" ]
                 },
                 {
-                    "description": "Quasi-resonant (valley-switching, variable-frequency) peak-current mode: the auxiliary winding's falling crossing sets the gate latch, the sensed current against the error voltage resets it.",
+                    "description": "Quasi-resonant (valley-switching, variable-frequency) peak-current mode: the auxiliary winding's falling crossing sets the gate latch, the sensed current against the error voltage resets it. valleyDetectThreshold is stated only where the sheet prints the detection level (LM5023 SNVS961F p5: V_DEM 0.35 V); a sheet that describes valley switching without a level (UCC28600 SLUS646K p18, p20) leaves it out, and a consumer that needs the level refuses (MissingDatasheetField) rather than assume one.",
                     "type": "object",
                     "additionalProperties": false,
                     "properties": {
@@ -563,7 +573,7 @@
                             "exclusiveMinimum": 0
                         },
                         "valleyDetectThreshold": {
-                            "description": "Auxiliary-winding sense voltage whose falling crossing marks the valley / demagnetisation and triggers turn-on, in V.",
+                            "description": "Printed auxiliary-winding sense voltage whose falling crossing marks the valley / demagnetisation and triggers turn-on, in V. Absent = not printed.",
                             "type": "number"
                         },
                         "blankingTime": {
@@ -572,7 +582,7 @@
                             "minimum": 0
                         }
                     },
-                    "required": [ "controlScheme", "currentSense", "maximumFrequency", "valleyDetectThreshold" ]
+                    "required": [ "controlScheme", "currentSense", "maximumFrequency" ]
                 },
                 {
                     "description": "Primary-side-regulated, valley-switching discontinuous flyback controller (2026-12-12 ruling; TI UCC28700 SLUSB41A, UCC28704 SLUSCA8A, UCC28710 SLUSB86C, UCC28722 SLUSBL7B, UCC28730 SLUSBL5A, UCC28740 SLUSBF3D). An internal control voltage V_CL sets both the switching frequency and the peak-current threshold (modulationLaw). Turn-on: after the period 1/f_SW(V_CL), at the next valley of the auxiliary-winding ring, or after valley.zeroCrossingTimeout when none is seen. Turn-off: the sensed current reaches peakThreshold(V_CL). Constant current: the demagnetisation duty t_DM/t_SW is held at constantCurrent.demagDutyLimit by stretching the period. Every value is a printed part property; the design values (R_CS, the line-compensation resistor, R_CBC, R_IPK, the VS divider, the optocoupler) come from the circuit and may not appear here. Two internals no sheet prints are NOT fields: the speed of the internal voltage regulator (its integrator time constant) and the slope fraction at which the knee sampler holds. They are settings of the simulation run, which a simulator must be given and never assumes. The gate-drive stage is electrical.gateDrive.outputLevels; the time after turn-on during which the current comparator is ignored is electrical.leadingEdgeBlanking, which such a part must state.",
@@ -1111,6 +1121,71 @@
                         }
                     },
                     "required": [ "controlScheme", "buckModulation", "boostModulation", "modeSelection", "currentSense", "gateOutputs" ]
+                },
+                {
+                    "description": "DRAFT (gap 8): cascode-driven DCM flyback (TI UCC28610 SLUS888G p12, p20-p27). The external high-voltage MOSFET's gate is held at gateBiasPin and its SOURCE is switched by the part's own driver switch on sourceDrivePin, which carries the whole primary current to ground; the part senses that current internally (no shunt). Turn-on: after the period t_S the feedback current asks for AND the minimum period, at the next falling crossing of the valley pin through valley.threshold, or after valley.waitTime since the last crossing (p27). Turn-off: the primary current reaches the peak current, which the design programs with R_CL on peakCurrent.programmingPin: I_pk = peakCurrent.constant / R_CL at V_CL = peakCurrent.clVoltage.atMaximumPeak (p20 Eq.15), scaling with V_CL down to clVoltage.atMinimumPeak, never below peakCurrent.absoluteMinimum. The current INTO feedback.pin selects the mode (p24-p26): 0 to frequencyModulationEnd = frequency modulation (t_S from minimumPeriod to maximumPeriod at the maximum peak current), the next amplitudeModulationSpan = amplitude modulation (V_CL from atMaximumPeak to atMinimumPeak at maximumPeriod), the next greenModeSpan = bursts. The sheet draws, but never prints, how t_S and V_CL move between those corners (Figure 28): no field states that shape, and a consumer refuses (MissingDatasheetField) until a ruling gives it. The driver's on-resistance is the driverOnResistance here; leading-edge blanking is electrical.leadingEdgeBlanking.",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "controlScheme": { "type": "string", "const": "cascodeFlyback" },
+                        "cascodeDrive": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [ "sourceDrivePin", "gateBiasPin", "driverOnResistance" ],
+                            "properties": {
+                                "sourceDrivePin": { "description": "The pin that switches the external MOSFET's source (UCC28610: DRV).", "type": "string", "minLength": 1 },
+                                "gateBiasPin": { "description": "The pin that holds the external MOSFET's gate (UCC28610: VGG).", "type": "string", "minLength": 1 },
+                                "driverOnResistance": { "description": "Printed on-resistance of the driver switch from sourceDrivePin to ground, in ohm (UCC28610 p7 R_DS(on)(DRV): 90 / 190 mOhm at 4 A).", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" },
+                                "gateBiasVoltage": { "description": "Printed operating voltage of gateBiasPin, in V (UCC28610 p6 V_GG(OPERATING): 13 / 14 / 15 V). Absent = not printed.", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" }
+                            }
+                        },
+                        "peakCurrent": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [ "programmingPin", "constant", "clVoltage" ],
+                            "properties": {
+                                "programmingPin": { "description": "The pin whose resistor to ground sets the peak current (UCC28610: CL).", "type": "string", "minLength": 1 },
+                                "constant": { "description": "Printed k of I_pk,max = k / R_CL, in V (UCC28610 p20 Eq.15: 100 kV).", "type": "number", "exclusiveMinimum": 0 },
+                                "clVoltage": {
+                                    "type": "object",
+                                    "additionalProperties": false,
+                                    "required": [ "atMaximumPeak", "atMinimumPeak" ],
+                                    "properties": {
+                                        "atMaximumPeak": { "description": "Printed V_CL at the maximum peak current, in V (p7: 2.94 / 3 / 3.06 V).", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" },
+                                        "atMinimumPeak": { "description": "Printed V_CL at the end of amplitude modulation, in V (p7: 0.95 / 1.00 / 1.10 V).", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" }
+                                    }
+                                },
+                                "absoluteMinimum": { "description": "Printed minimum peak current independent of R_CL, in A (p6 I_DRVpk(absmin): 0.3 / 0.45 / 0.6 A). Absent = not printed.", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" }
+                            }
+                        },
+                        "feedback": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [ "pin", "frequencyModulationEnd", "minimumPeriod", "maximumPeriod", "amplitudeModulationSpan", "greenModeSpan" ],
+                            "properties": {
+                                "pin": { "description": "The feedback-current pin (UCC28610: FB).", "type": "string", "minLength": 1 },
+                                "pinVoltage": { "description": "Printed voltage of the pin, in V (p7 V_FB at 10 uA: 0.34 / 0.7 / 0.84 V). Absent = not printed.", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" },
+                                "frequencyModulationEnd": { "description": "Printed feedback current at which frequency modulation ends, in A (p7 I_FB,CNR1: 145 / 165 / 195 uA).", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" },
+                                "minimumPeriod": { "description": "Printed minimum switching period, at zero feedback current, in s (p6 t_S(HF): 7.125 / 7.5 / 7.875 us).", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" },
+                                "maximumPeriod": { "description": "Printed switching period at the end of frequency modulation, in s (p6 t_S(LF): 31 / 34 / 38 us).", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" },
+                                "amplitudeModulationSpan": { "description": "Printed feedback-current span of amplitude modulation, in A (p7 I_FB,CNR2 - I_FB,CNR1: 35 / 45 / 65 uA).", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" },
+                                "greenModeSpan": { "description": "Printed feedback-current span of green-mode bursts, in A (p7 I_FB,CNR3 - I_FB,CNR2: 45 / 70 / 90 uA).", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" },
+                                "greenModeHysteresis": { "description": "Printed feedback-current hysteresis of the burst on / off decision, in A (p7: 10 / 25 / 40 uA). Absent = not printed.", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" }
+                            }
+                        },
+                        "valley": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [ "pin", "threshold", "waitTime" ],
+                            "properties": {
+                                "pin": { "description": "The zero-crossing pin (UCC28610: ZCD).", "type": "string", "minLength": 1 },
+                                "threshold": { "description": "Printed falling threshold, in V (p7 ZCD(TH): 5 / 20 / 50 mV).", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" },
+                                "waitTime": { "description": "Printed time after the last crossing after which the part turns on without one, in s (p7 t_WAIT(ZCD): 2 / 2.4 / 2.8 us).", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" },
+                                "turnOnDelay": { "description": "Printed delay from the crossing to driver turn-on, in s (p7 t_DLY(ZCD): 150 ns). Absent = not printed.", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" }
+                            }
+                        }
+                    },
+                    "required": [ "controlScheme", "cascodeDrive", "peakCurrent", "feedback", "valley" ]
                 }
             ]
         },
@@ -1246,6 +1321,12 @@
                 "controlLaw": {
                     "$ref": "#/$defs/controlLaw"
                 },
+                "channels": {
+                    "description": "A multi-channel controller with one control loop per channel (LM5140-Q1 SNVSA02A p1, p3-p4, p7, p9: two interleaved buck controllers, CS1 / CS2, COMP1 / COMP2, SS1 / SS2, EN1 / EN2, HO1-LO1 / HO2-LO2, 180 degrees apart). Each entry states its channel's law and the blocks that name that channel's own pins; what the channels share (oscillator, referenceVoltage, errorAmplifier gain, gateDrive levels, uvlo) stays in electrical. With channels, datasheetInfo.controlLaw and electrical.softStart / controlInput / enable are absent (one home per fact). channel numbers are 1..function.channelCount, each once, and every pin named is a pin of the part (checked outside the schema).",
+                    "type": "array",
+                    "minItems": 2,
+                    "items": { "$ref": "#/$defs/controllerChannel" }
+                },
                 "protections": {
                     "type": "array",
                     "items": {
@@ -1332,6 +1413,34 @@
                     "description": "A peakCurrentMode part that senses its own integrated switch states its ramp: no outside part can add one.",
                     "if": { "required": [ "controlLaw" ], "properties": { "controlLaw": { "required": [ "controlScheme", "currentSense" ], "properties": { "controlScheme": { "const": "peakCurrentMode" }, "currentSense": { "required": [ "switch" ] } } } } },
                     "then": { "required": [ "electrical" ], "properties": { "electrical": { "required": [ "slopeCompensation" ], "properties": { "slopeCompensation": { "required": [ "ramp" ] } } } } }
+                },
+                {
+                    "description": "Per-channel laws (channels) replace the part-wide law and the per-channel blocks.",
+                    "if": { "required": [ "channels" ] },
+                    "then": {
+                        "not": { "required": [ "controlLaw" ] },
+                        "properties": { "electrical": { "not": { "anyOf": [ { "required": [ "softStart" ] }, { "required": [ "controlInput" ] }, { "required": [ "enable" ] } ] } } }
+                    }
+                },
+                {
+                    "description": "DRAFT (gap 8): a two-output arrangement belongs to a peakCurrentMode or voltageModePWM part-wide law.",
+                    "if": { "required": [ "electrical" ], "properties": { "electrical": { "required": [ "gateDrive" ], "properties": { "gateDrive": { "required": [ "outputArrangement" ] } } } } },
+                    "then": { "required": [ "controlLaw" ], "properties": { "controlLaw": { "required": [ "controlScheme" ], "properties": { "controlScheme": { "enum": [ "peakCurrentMode", "voltageModePWM" ] } } } } }
+                },
+                {
+                    "description": "DRAFT (gap 8): an alternating forced off time stated as the oscillator's off-time needs an onOffTimeR oscillator law.",
+                    "if": { "required": [ "electrical" ], "properties": { "electrical": { "required": [ "gateDrive" ], "properties": { "gateDrive": { "required": [ "outputArrangement" ], "properties": { "outputArrangement": { "required": [ "forcedOffTime" ], "properties": { "forcedOffTime": { "required": [ "kind" ], "properties": { "kind": { "const": "oscillatorOffTime" } } } } } } } } } } },
+                    "then": { "properties": { "electrical": { "required": [ "oscillator" ], "properties": { "oscillator": { "required": [ "frequencyEquation" ], "properties": { "frequencyEquation": { "required": [ "form" ], "properties": { "form": { "const": "onOffTimeR" } } } } } } } } }
+                },
+                {
+                    "description": "DRAFT (gap 8): an oscillator time term that uses the activeClamp delay needs an activeClamp outputArrangement.",
+                    "if": { "required": [ "electrical" ], "properties": { "electrical": { "required": [ "oscillator" ], "properties": { "oscillator": { "required": [ "frequencyEquation" ], "properties": { "frequencyEquation": { "anyOf": [ { "required": [ "onTime" ], "properties": { "onTime": { "required": [ "outputDelay" ] } } }, { "required": [ "offTime" ], "properties": { "offTime": { "required": [ "outputDelay" ] } } } ] } } } } } } },
+                    "then": { "properties": { "electrical": { "required": [ "gateDrive" ], "properties": { "gateDrive": { "required": [ "outputArrangement" ], "properties": { "outputArrangement": { "required": [ "kind" ], "properties": { "kind": { "const": "activeClamp" } } } } } } } } }
+                },
+                {
+                    "description": "A soft-start that clamps the control input needs the control input's pin (electrical.controlInput.pin).",
+                    "if": { "required": [ "electrical" ], "properties": { "electrical": { "required": [ "softStart" ], "properties": { "softStart": { "properties": { "reference": { "const": "clampsControlInput" } } } } } } },
+                    "then": { "properties": { "electrical": { "required": [ "controlInput" ], "properties": { "controlInput": { "required": [ "pin" ] } } } } }
                 },
                 {
                     "description": "A primarySideRegulated part states its leading-edge blanking.",
@@ -1701,6 +1810,14 @@
                     "description": "Analog enable / programmable line-UVLO pin as printed (Alf approved 2026-12-13): the design's divider on pin decides when the part runs. Not a supply lockout: that is electrical.uvlo, which watches a rail.",
                     "$ref": "#/$defs/pinThreshold"
                 },
+                "lineUvlo": {
+                    "description": "Programmable line-UVLO pin of a part that ALSO has a separate enable pin (TPS40170 SLUS970C p3, p5: ENABLE and UVLO; UVLO pin on at 0.878 / 0.900 / 0.919 V, hysteresis current 4.06 / 5.00 / 6.20 uA). The part runs only while both pins are above their thresholds. A part with one such pin states it as electrical.enable, never here; lineUvlo.pin differs from enable.pin and disable.pin (checked outside the schema).",
+                    "$ref": "#/$defs/pinThreshold"
+                },
+                "disable": {
+                    "description": "Active-high disable / shutdown pin: while the pin is above startThreshold the part is shut down; below the falling level it runs (TPS40210 SLUS772G p6, p12, p24: DIS/EN, 1.2 V typical rising, hysteresis 25 / 130 / 220 mV). Same pinThreshold shape as electrical.enable, opposite action; a pin is stated in one of the two, never both.",
+                    "$ref": "#/$defs/pinThreshold"
+                },
                 "zeroCrossDetection": {
                     "$ref": "#/$defs/zeroCrossDetection"
                 },
@@ -1940,9 +2057,9 @@
             "additionalProperties": false,
             "properties": {
                 "programming": {
-                    "description": "'fixed' = internal oscillator at one frequency; 'resistor' / 'capacitor' / 'resistorCapacitor' = set by external R_T, C_T or both; 'variable' = no oscillator, the frequency follows the control law (quasi-resonant, constant on-time, hysteretic).",
+                    "description": "'fixed' = internal oscillator at one frequency; 'resistor' / 'capacitor' / 'resistorCapacitor' = set by external R_T, C_T or both; 'resistorPair' = on-time and off-time each set by its own external resistor (DRAFT gap 8, frequencyEquation form onOffTimeR); 'variable' = no oscillator, the frequency follows the control law (quasi-resonant, constant on-time, hysteretic).",
                     "type": "string",
-                    "enum": [ "fixed", "resistor", "capacitor", "resistorCapacitor", "variable" ]
+                    "enum": [ "fixed", "resistor", "capacitor", "resistorCapacitor", "resistorPair", "variable" ]
                 },
                 "fixedFrequency": {
                     "description": "Oscillator frequency of a 'fixed' part, in Hz.",
@@ -1974,8 +2091,32 @@
                         { "description": "f = k / (R + r0) (2026-12-10 ruling; LM5117 SNVS698F Eq.3 RT = 5.2e9/fSW - 948: k = 5.2e9, r0 = 948; LM3481 Eq.16 RFA[kohm] = 22e3/fS[kHz] - 5.74: k = 2.2e10, r0 = 5740). A simulator refuses when R + r0 <= 0.", "additionalProperties": false, "required": [ "form", "k", "r0", "validRange" ],
                           "properties": { "form": { "const": "inverseROffset" }, "k": { "description": "Printed constant k, in Hz*ohm.", "type": "number", "exclusiveMinimum": 0 }, "r0": { "description": "Printed resistance offset r0, in ohm, signed as in f = k / (R + r0) (the sheet's RT = k/f - r0 gives r0 > 0).", "type": "number" }, "validRange": { "$ref": "#/$defs/frequencyRange" } } },
                         { "description": "1/R = kFC * f * C + kF2 * f^2 + kF * f + k0 + kC * C + kC2 * C^2, the printed timing resistor for a wanted f and C, all six coefficients signed as printed (2026-12-12 ruling; TPS40210 SLUS772G Eq.14 p.16, printed for R in kohm, f in kHz, C in pF: 5.8e-8, 8e-10, 1.4e-7, -1.5e-4, 1.7e-6, -4e-9; stored in SI: kFC = 0.058, kF2 = 8e-19, kF = 1.4e-13, k0 = -1.5e-7, kC = 1700, kC2 = -4e12). A simulator solves it for f > 0 at the circuit's R and C and refuses when no f solves it, when none of the solutions lies in validRange and when several do.", "additionalProperties": false, "required": [ "form", "kFC", "kF2", "kF", "k0", "kC", "kC2", "validRange" ],
-                          "properties": { "form": { "const": "polynomialRC" }, "kFC": { "description": "Printed coefficient of f * C, in S/(Hz*F) (dimensionless), signed.", "type": "number" }, "kF2": { "description": "Printed coefficient of f^2, in S/Hz^2, signed.", "type": "number" }, "kF": { "description": "Printed coefficient of f, in S/Hz, signed.", "type": "number" }, "k0": { "description": "Printed constant term, in S, signed.", "type": "number" }, "kC": { "description": "Printed coefficient of C, in S/F, signed.", "type": "number" }, "kC2": { "description": "Printed coefficient of C^2, in S/F^2, signed.", "type": "number" }, "validRange": { "$ref": "#/$defs/frequencyRange" } } }
+                          "properties": { "form": { "const": "polynomialRC" }, "kFC": { "description": "Printed coefficient of f * C, in S/(Hz*F) (dimensionless), signed.", "type": "number" }, "kF2": { "description": "Printed coefficient of f^2, in S/Hz^2, signed.", "type": "number" }, "kF": { "description": "Printed coefficient of f, in S/Hz, signed.", "type": "number" }, "k0": { "description": "Printed constant term, in S, signed.", "type": "number" }, "kC": { "description": "Printed coefficient of C, in S/F, signed.", "type": "number" }, "kC2": { "description": "Printed coefficient of C^2, in S/F^2, signed.", "type": "number" }, "validRange": { "$ref": "#/$defs/frequencyRange" } } },
+                        { "description": "DRAFT (gap 8): on-time and off-time each set by its own resistor, the period their sum: t_on = onTime.slope x R(onTime.pin) + onTime.offset, t_off = offTime.slope x R(offTime.pin) + offTime.offset, f = 1 / (t_on + t_off); the maximum duty cycle of the clock is t_on / (t_on + t_off). outputDelay (added / subtracted) adds or subtracts the activeClamp delay of electrical.gateDrive.outputArrangement where the sheet's equation contains it (UCC2897A SLUS829G p13 Eq.2-5: t_ON = 36.1e-12 x RON - t_DEL, t_OFF = 15e-12 x ROFF + t_DEL + 170e-9; LM25037 SNVS572E p15 Eq.1-2: maximum on-time 0.162e-9 x RT1, dead time 5.0e-12 x RT2, oscillator frequency = 1 / their sum, each output at half of it). Only with programming resistorPair; the two pins differ and are pins of the part (checked outside the schema).",
+                          "additionalProperties": false, "required": [ "form", "onTime", "offTime", "validRange" ],
+                          "properties": { "form": { "const": "onOffTimeR" },
+                                          "onTime": { "$ref": "#/$defs/resistorTimeTerm" },
+                                          "offTime": { "$ref": "#/$defs/resistorTimeTerm" },
+                                          "validRange": { "$ref": "#/$defs/frequencyRange" } } }
                     ]
+                },
+                "pinSelection": {
+                    "description": "An oscillator whose frequency law is selected by the logic level the circuit ties a pin to (LM5141 SNVSAU0 p3, p6, p8, p13; LM5140-Q1 SNVSA02A: OSC to VDDA = the 2.2 MHz law, OSC to AGND = the 440 kHz law; R_T trims within each). The law of each level lives in its setting; with pinSelection the top-level fixedFrequency, frequencyCurve, frequencyEquation and frequencyAccuracy are absent, and programming / programmingPin at the top apply to every setting. settings is exactly [ low, high ].",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [ "pin", "settings" ],
+                    "properties": {
+                        "pin": { "description": "The selection pin, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 },
+                        "settings": {
+                            "type": "array",
+                            "minItems": 2,
+                            "maxItems": 2,
+                            "prefixItems": [
+                                { "allOf": [ { "$ref": "#/$defs/oscillatorSetting" }, { "properties": { "logicLevel": { "const": "low" } } } ] },
+                                { "allOf": [ { "$ref": "#/$defs/oscillatorSetting" }, { "properties": { "logicLevel": { "const": "high" } } } ] }
+                            ]
+                        }
+                    }
                 },
                 "frequencyAccuracy": {
                     "description": "How far the programmed frequency spreads from part to part: the electrical-characteristics row that prints f_SW at a stated timing component (LM3481 SNVS346I p.5: 406 / 475 / 550 kHz at RFA = 40 kohm) (2026-12-12 ruling). Only for a part programmed by R and / or C. A consumer accepts a computed frequency outside frequencyEquation.validRange only when its gap to the violated limit is smaller than the relative tolerance times that limit: (typ - min) / typ below the range, (max - typ) / typ above it; it labels the result as outside the recommended range. Without this field, or without the bound it needs, it refuses.",
@@ -2012,15 +2153,159 @@
                     "then": { "not": { "required": [ "fixedFrequency" ] } }
                 },
                 {
+                    "description": "DRAFT (gap 8): a resistorPair part states its onOffTimeR law; the pins live in the law, never in programmingPin.",
+                    "if": { "properties": { "programming": { "const": "resistorPair" } } },
+                    "then": { "required": [ "frequencyEquation" ], "not": { "anyOf": [ { "required": [ "fixedFrequency" ] }, { "required": [ "frequencyCurve" ] }, { "required": [ "programmingPin" ] }, { "required": [ "pinSelection" ] } ] } }
+                },
+                {
                     "description": "An equation's form must match how the part is programmed.",
                     "if": { "required": [ "frequencyEquation" ] },
                     "then": { "anyOf": [
                         { "properties": { "programming": { "const": "resistorCapacitor" }, "frequencyEquation": { "properties": { "form": { "enum": [ "inverseRC", "polynomialRC" ] } } } } },
                         { "properties": { "programming": { "const": "resistor" }, "frequencyEquation": { "properties": { "form": { "enum": [ "inverseR", "powerR", "reciprocalLinearR", "inverseROffset" ] } } } } },
-                        { "properties": { "programming": { "const": "capacitor" }, "frequencyEquation": { "properties": { "form": { "const": "inverseC" } } } } }
+                        { "properties": { "programming": { "const": "capacitor" }, "frequencyEquation": { "properties": { "form": { "const": "inverseC" } } } } },
+                        { "properties": { "programming": { "const": "resistorPair" }, "frequencyEquation": { "properties": { "form": { "const": "onOffTimeR" } } } } }
                     ] }
+                },
+                {
+                    "description": "With pinSelection the laws live in the settings: no top-level law, a programmed part (the settings' equations obey the same form rule), never fixed-only or variable.",
+                    "if": { "required": [ "pinSelection" ] },
+                    "then": {
+                        "not": { "anyOf": [ { "required": [ "fixedFrequency" ] }, { "required": [ "frequencyCurve" ] }, { "required": [ "frequencyEquation" ] }, { "required": [ "frequencyAccuracy" ] } ] },
+                        "anyOf": [
+                            { "properties": { "programming": { "const": "resistorCapacitor" }, "pinSelection": { "properties": { "settings": { "items": { "properties": { "frequencyEquation": { "properties": { "form": { "enum": [ "inverseRC", "polynomialRC" ] } } } } } } } } } },
+                            { "properties": { "programming": { "const": "resistor" }, "pinSelection": { "properties": { "settings": { "items": { "properties": { "frequencyEquation": { "properties": { "form": { "enum": [ "inverseR", "powerR", "reciprocalLinearR", "inverseROffset" ] } } } } } } } } } },
+                            { "properties": { "programming": { "const": "capacitor" }, "pinSelection": { "properties": { "settings": { "items": { "properties": { "frequencyEquation": { "properties": { "form": { "const": "inverseC" } } } } } } } } } }
+                        ]
+                    }
                 }
             ]
+        },
+        "controllerChannel": {
+            "description": "One channel of a multi-channel controller (datasheetInfo.channels): its number, its printed law, the gate outputs that law drives, and the blocks that name its own pins. The law is one of the clock-driven single-loop forms (peakCurrentMode, voltageModePWM).",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [ "channel", "controlLaw", "gateOutputs" ],
+            "properties": {
+                "channel": { "description": "Channel number as the sheet counts it (1-based).", "type": "integer", "minimum": 1 },
+                "controlLaw": {
+                    "allOf": [ { "$ref": "#/$defs/controlLaw" }, { "required": [ "controlScheme" ], "properties": { "controlScheme": { "enum": [ "peakCurrentMode", "voltageModePWM" ] } } } ]
+                },
+                "gateOutputs": {
+                    "description": "The gate-drive output pins this channel's law drives (each the output pin of one electrical.gateDrive.outputLevels entry, checked outside the schema): the main switch first, then the synchronous rectifier if any (LM5140-Q1 channel 1: [HO1, LO1]).",
+                    "type": "array", "minItems": 1, "maxItems": 2, "uniqueItems": true,
+                    "items": { "type": "string", "minLength": 1 }
+                },
+                "phase": { "description": "Printed phase of this channel's clock relative to channel 1, in degrees, 0 <= phase < 360 (LM5140-Q1 p9: 180 for channel 2). Absent = not printed.", "type": "number", "minimum": 0, "exclusiveMaximum": 360 },
+                "softStart": { "$ref": "#/$defs/softStart" },
+                "controlInput": { "$ref": "#/$defs/controlInput" },
+                "enable": { "description": "This channel's enable pin (LM5140-Q1 EN1 / EN2).", "$ref": "#/$defs/pinThreshold" }
+            },
+            "if": { "required": [ "softStart" ], "properties": { "softStart": { "properties": { "reference": { "const": "clampsControlInput" } } } } },
+            "then": { "required": [ "controlInput" ], "properties": { "controlInput": { "required": [ "pin" ] } } }
+        },
+        "oscillatorSetting": {
+            "description": "One level of an oscillator pinSelection: the printed pin level and the frequency law that level selects (at least one of fixedFrequency, frequencyCurve, frequencyEquation; frequencyAccuracy as in oscillator).",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [ "logicLevel" ],
+            "anyOf": [ { "required": [ "fixedFrequency" ] }, { "required": [ "frequencyCurve" ] }, { "required": [ "frequencyEquation" ] } ],
+            "dependentSchemas": { "programmingWindow": { "required": [ "fixedFrequency" ], "anyOf": [ { "required": [ "frequencyEquation" ] }, { "required": [ "frequencyCurve" ] } ] } },
+            "properties": {
+                "logicLevel": { "type": "string", "enum": [ "low", "high" ] },
+                "programmingWindow": {
+                    "description": "DRAFT: the printed range of the programming resistor (oscillator.programmingPin to ground) inside which the resistor sets the frequency through this setting's frequencyEquation / frequencyCurve, in ohm. Outside it, and with the pin open or grounded, the part runs on this setting's fixedFrequency (LM5141 SNVSAU0 p13-p14: > 95 kOhm or < 27 kOhm, both typical, = internal oscillator). At least one bound; an absent bound means NOT PRINTED. minimum < maximum is checked outside the schema. Absent = no window printed. Needs fixedFrequency and a law to fall back from.",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "anyOf": [ { "required": [ "minimum" ] }, { "required": [ "maximum" ] } ],
+                    "properties": {
+                        "minimum": { "type": "number", "exclusiveMinimum": 0 },
+                        "maximum": { "type": "number", "exclusiveMinimum": 0 }
+                    }
+                },
+                "threshold": { "description": "Printed selection level, in V: on the high setting the lowest pin voltage read as high (LM5141 p6: 2.0 V, minimum), on the low setting the highest read as low (0.8 V, maximum). Absent = not printed.", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" },
+                "fixedFrequency": { "description": "Frequency of this setting when the pin level alone fixes it (no programming component), in Hz.", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" },
+                "frequencyCurve": { "$ref": "#/$defs/oscillator/properties/frequencyCurve" },
+                "frequencyEquation": { "$ref": "#/$defs/oscillator/properties/frequencyEquation" },
+                "frequencyAccuracy": { "$ref": "#/$defs/oscillator/properties/frequencyAccuracy" }
+            }
+        },
+        "timingProgramming": {
+            "description": "DRAFT (gap 8): a time the design programs with one resistor from pin to a far end, as the sheet prints it: t = slope x R + offset for the configuration whose farEndPin the circuit's resistor reaches (absent farEndPin = the analog ground). Each far end appears once (checked outside the schema). LM5026 SNVS363E p13 Eq.1 / Eq.2: TIME to AGND = overlap 2.8e-12 x R + 2e-9; TIME to REF = deadTime 2.9e-12 x R + 14e-9. UCC2897A SLUS829G p13 Eq.1: RDEL to GND = 11.1e-12 x R + 15e-9. A consumer that finds no resistor from pin to a listed far end, or several, refuses (ProgrammingComponentNotFound / AmbiguousTimingComponent).",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [ "kind", "pin", "configurations" ],
+            "properties": {
+                "kind": { "const": "programmedByResistor" },
+                "pin": { "description": "The programming pin, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 },
+                "configurations": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [ "slope", "offset" ],
+                        "properties": {
+                            "farEndPin": { "description": "The pin the resistor's other end goes to, as in datasheetInfo.pins[].name; absent = the analog ground. Never pin itself.", "type": "string", "minLength": 1 },
+                            "slope": { "description": "Printed slope, in s/ohm.", "type": "number", "exclusiveMinimum": 0 },
+                            "offset": { "description": "Printed offset, in s.", "type": "number", "minimum": 0 },
+                            "relation": { "description": "activeClamp delay only: what this configuration programs.", "$ref": "#/$defs/outputRelation" }
+                        }
+                    }
+                }
+            }
+        },
+        "outputRelation": {
+            "description": "DRAFT (gap 8): deadTime = the two outputs are out of phase and both off during the time; overlap = in phase, the clamp output on before and after the main output by the time.",
+            "type": "string",
+            "enum": [ "deadTime", "overlap" ]
+        },
+        "dutyCycleClamp": {
+            "description": "DRAFT (gap 8): a maximum duty cycle the design programs with a pin voltage, as printed. pinRatio: D_max = fraction x V(pin) / V(referencePin), capped by the law's maximumDutyCycle (LM5026 SNVS363E p14 Eq.4: 80 % x RT2 / (RT1 + RT2) with the DCL divider from RT, regulated to 2 V, to AGND, i.e. 0.8 x V(DCL) / V(RT); p6 limit 2: 70 % at V_DCL = 0.875 x V_RT; DCL above 2 V leaves the 80 % clamp, p6 limit 1). The duty is the least of the modulator, maximumDutyCycle, this clamp and lineDutyLimiter (LM5026 p15).",
+            "type": "object",
+            "oneOf": [
+                { "additionalProperties": false, "required": [ "kind", "pin", "referencePin", "fraction" ],
+                  "properties": {
+                      "kind": { "const": "pinRatio" },
+                      "pin": { "description": "The duty-clamp pin, as in datasheetInfo.pins[].name (LM5026: DCL).", "type": "string", "minLength": 1 },
+                      "referencePin": { "description": "The pin whose voltage the ratio is taken against, as in datasheetInfo.pins[].name (LM5026: RT).", "type": "string", "minLength": 1 },
+                      "fraction": { "description": "Printed duty at V(pin) = V(referencePin), dimensionless (LM5026: 0.8).", "type": "number", "exclusiveMinimum": 0, "maximum": 1 }
+                  } }
+            ]
+        },
+        "lineDutyLimiter": {
+            "description": "DRAFT (gap 8): a maximum duty cycle that falls as a line-sense pin's voltage rises, as printed: points (pin voltage, maximum duty), at least two, voltage strictly increasing (checked outside the schema), linear between points; below the first point the first duty holds; above the last point a consumer refuses (outside the printed range). LM5026 SNVS363E p6-p7, p15 Figure 18: UVLO 1.3 V -> 80 % (limit 1), 2.92 V -> 40 % (limit 3), the limiter starting at 1.25 V. Only printed rows; never points read off the figure.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [ "pin", "points" ],
+            "properties": {
+                "pin": { "description": "The line-sense pin, as in datasheetInfo.pins[].name (LM5026: UVLO).", "type": "string", "minLength": 1 },
+                "points": {
+                    "type": "array",
+                    "minItems": 2,
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [ "voltage", "maximumDutyCycle" ],
+                        "properties": {
+                            "voltage": { "description": "Pin voltage, in V.", "type": "number", "exclusiveMinimum": 0 },
+                            "maximumDutyCycle": { "description": "Printed maximum duty at that voltage, dimensionless.", "type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1 }
+                        }
+                    }
+                }
+            }
+        },
+        "resistorTimeTerm": {
+            "description": "DRAFT (gap 8): one time of an onOffTimeR oscillator law: slope x R(pin) + offset, then the activeClamp delay added or subtracted when outputDelay says so.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [ "pin", "slope", "offset" ],
+            "properties": {
+                "pin": { "description": "The resistor's pin (the other end at the analog ground), as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 },
+                "slope": { "description": "Printed slope, in s/ohm.", "type": "number", "exclusiveMinimum": 0 },
+                "offset": { "description": "Printed constant, in s (UCC2897A t_OFF: 170e-9; 0 where the sheet prints none).", "type": "number", "minimum": 0 },
+                "outputDelay": { "description": "How the sheet's equation uses the activeClamp delay t_DEL: added or subtracted. Absent = not in the equation.", "type": "string", "enum": [ "added", "subtracted" ] }
+            }
         },
         "frequencyRange": {
             "description": "The switching-frequency range over which the printed equation holds (the sheet's stated f_SW range), in Hz. A consumer throws outside it, except within the part's own printed tolerance (frequencyAccuracy). At least one bound; an absent bound means NOT PRINTED (LM5121 'up to 1 MHz': maximum only), never a test condition put in its place, and a consumer checks only the stated bounds (2026-12-10 ruling).",
@@ -2120,6 +2405,49 @@
                         ]
                     }
                 },
+                "outputArrangement": {
+                    "description": "DRAFT (gap 8): how a controller's TWO gate outputs share one control law, which drives the first. activeClamp: mainOutput is the law's gate output; clampOutput drives the active-clamp switch, off while the main switch is on, separated from it by delay on both edges (UCC2897A SLUS829G p13 OUT / AUX; LM5026 SNVS363E p12-p13 OUT_A / OUT_B). alternating: the clock cycles go to the two outputs in turn, outputs[1] first, so each switches at half the clock frequency, and forcedOffTime ends every clock cycle (LM25037 SNVS572E p3, p15 OUTA / OUTB, push-pull). Both named outputs are the output.pin (or output.sourcePin) of one electrical.gateDrive.outputLevels entry each, and outputLevels then holds exactly those two entries (checked outside the schema). Only with a peakCurrentMode or voltageModePWM datasheetInfo.controlLaw.",
+                    "type": "object",
+                    "oneOf": [
+                        { "additionalProperties": false, "required": [ "kind", "mainOutput", "clampOutput", "delay" ],
+                          "properties": {
+                              "kind": { "const": "activeClamp" },
+                              "mainOutput": { "description": "The main switch's gate output, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 },
+                              "clampOutput": { "description": "The clamp switch's gate output, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 },
+                              "delay": {
+                                  "description": "The printed time between one output turning off and the other turning on, the same on both edges. relation deadTime: the clamp output is out of phase with the main output and both are off during the delay (N-channel clamp, LM5026 RSET to REF); overlap: the clamp output is in phase and overlaps the main output by the delay on each edge (ground-referenced P-channel clamp, LM5026 RSET to AGND; UCC2897A). fixed: a printed time; programmedByResistor: slope x R + offset per configuration of the programming resistor ($defs/timingProgramming).",
+                                  "type": "object",
+                                  "oneOf": [
+                                      { "additionalProperties": false, "required": [ "kind", "mainOffToClampOn", "clampOffToMainOn", "relation" ],
+                                        "properties": {
+                                            "kind": { "const": "fixed" },
+                                            "mainOffToClampOn": { "description": "Printed time from main output off to clamp output on (deadTime), or the overlap on that edge (overlap), in s.", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" },
+                                            "clampOffToMainOn": { "description": "As mainOffToClampOn, on the other edge, in s.", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" },
+                                            "relation": { "$ref": "#/$defs/outputRelation" }
+                                        } },
+                                      { "allOf": [ { "$ref": "#/$defs/timingProgramming" },
+                                                   { "properties": { "configurations": { "items": { "required": [ "relation" ] } } } } ] }
+                                  ]
+                              }
+                          } },
+                        { "additionalProperties": false, "required": [ "kind", "outputs", "forcedOffTime" ],
+                          "properties": {
+                              "kind": { "const": "alternating" },
+                              "outputs": { "description": "[A, B] as the sheet names them; the first clock cycle after start goes to B (outputs[1]), the next to A, and so on (LM25037: [OUTA, OUTB]).", "type": "array", "minItems": 2, "maxItems": 2, "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
+                              "forcedOffTime": {
+                                  "description": "The printed time that ends every clock cycle with both outputs off; the duty of the cycle is at most 1 - forcedOffTime x f_clock, and the law's maximumDutyCycle also applies (the smaller wins). oscillatorOffTime: the forced off time IS the off-time of the onOffTimeR oscillator law (electrical.oscillator.frequencyEquation, form onOffTimeR, offTime), stated once there (LM25037 p15 Eq.1: dead time = 5.0e-12 x RT2); fixed: a printed time; programmedByResistor: slope x R + offset ($defs/timingProgramming, no relation).",
+                                  "type": "object",
+                                  "oneOf": [
+                                      { "additionalProperties": false, "required": [ "kind" ], "properties": { "kind": { "const": "oscillatorOffTime" } } },
+                                      { "additionalProperties": false, "required": [ "kind", "value" ],
+                                        "properties": { "kind": { "const": "fixed" }, "value": { "description": "Printed forced off time, in s.", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" } } },
+                                      { "allOf": [ { "$ref": "#/$defs/timingProgramming" },
+                                                   { "properties": { "configurations": { "items": { "not": { "required": [ "relation" ] } } } } } ] }
+                                  ]
+                              }
+                          } }
+                    ]
+                },
                 "channelConfiguration": {
                     "description": "Output topology of the driver.",
                     "type": "string",
@@ -2195,18 +2523,39 @@
             }
         },
         "softStart": {
-            "description": "Printed soft-start of a part with a soft-start pin (ABT #3543). chargeCurrent flows into the design's capacitor on pin until clampVoltage; reference lowerOfSoftStartAndReference: the error amplifier regulates to the lower of electrical.referenceVoltage and V(pin) + referenceOffset (LM5175 p6, block diagram p13: 5.65 uA, clamp 1.27 V, V_FB - V_SS = -15 mV).",
+            "description": "Printed soft-start of a part with a soft-start pin (ABT #3543). The design's capacitor on pin is charged in one of two printed ways: chargeCurrent, a current source, until clampVoltage (LM5175 p6: 5.65 uA, clamp 1.27 V), optionally preceded by initialStage, a larger current below a printed pin voltage (TPS40170 SLUS970C p6: 52 uA below 0.5 V, then 11.6 uA); or chargeResistance, an internal resistor from chargeSourcePin (TPS40200 SLUS659G p5, p17: 105 kOhm from VDD; TPS40210 SLUS772G p5, p12: 430 kOhm from BP). Exactly one of chargeCurrent / chargeResistance. reference says what the soft-start voltage limits: lowerOfSoftStartAndReference = the error amplifier regulates to the lower of electrical.referenceVoltage and V(pin) + referenceOffset (LM5175 block diagram p13: V_FB - V_SS = -15 mV); clampsControlInput = the soft-start pin limits the error-amplifier output (electrical.controlInput.pin, COMP) to at most V(pin) + controlInputOffset, while the error amplifier itself regulates to electrical.referenceVoltage (LM5020 SNVS275F p4, p9: 'Softstart to COMP Offset' 0.35 / 0.55 / 0.75 V).",
             "type": "object",
             "additionalProperties": false,
-            "required": [ "pin", "chargeCurrent", "reference" ],
+            "required": [ "pin", "reference" ],
             "properties": {
                 "pin": { "description": "Soft-start pin, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 },
-                "chargeCurrent": { "description": "In A.", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" },
+                "chargeCurrent": { "description": "Printed charge current of the current-source form, in A. With initialStage: the current above initialStage.untilVoltage.", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" },
+                "initialStage": {
+                    "description": "A printed first charge stage: the total current into pin while V(pin) is below untilVoltage, after which chargeCurrent alone flows (TPS40170 SLUS970C p6, p16: 42 / 52 / 62 uA at V_SS = 0.25 V, below 0.5 V). Only with chargeCurrent.",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [ "chargeCurrent", "untilVoltage" ],
+                    "properties": {
+                        "chargeCurrent": { "description": "Printed total charge current below untilVoltage, in A.", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" },
+                        "untilVoltage": { "description": "Pin voltage at which the first stage ends, in V.", "type": "number", "exclusiveMinimum": 0 }
+                    }
+                },
+                "chargeResistance": { "description": "Printed internal charge resistance from chargeSourcePin to pin, in ohm (TPS40210 SLUS772G p5 R_SS(chg): 320 / 430 / 600 kOhm).", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" },
+                "chargeSourcePin": { "description": "Resistive form: the pin whose voltage drives chargeResistance, as in datasheetInfo.pins[].name (TPS40200: VDD; TPS40210: BP).", "type": "string", "minLength": 1 },
+                "chargeSourceClamp": { "description": "Resistive form: printed upper limit of the voltage behind chargeResistance, in V (TPS40200 SLUS659G p25: the charging voltage is internally clamped to 8 V). Absent = not printed: the source is V(chargeSourcePin).", "type": "number", "exclusiveMinimum": 0 },
                 "clampVoltage": { "description": "Voltage the soft-start pin is clamped to, in V. Absent = not printed.", "type": "number", "exclusiveMinimum": 0 },
-                "referenceOffset": { "description": "V(feedback) - V(soft-start pin) while soft start is in control, in V. Absent = not printed.", "type": "number" },
-                "reference": { "const": "lowerOfSoftStartAndReference" },
+                "referenceOffset": { "description": "V(feedback) - V(soft-start pin) while soft start is in control, in V. Absent = not printed. reference lowerOfSoftStartAndReference only.", "type": "number" },
+                "controlInputOffset": { "description": "V(control input) - V(soft-start pin) while the soft-start clamp holds the error-amplifier output, in V, signed (LM5020: -0.55, from the sheet's 0.55 V 'Softstart to COMP Offset'; the sheet does not print the direction, and COMP below SS is the adopted reading). reference clampsControlInput only, where it is required.", "type": "number" },
+                "reference": { "enum": [ "lowerOfSoftStartAndReference", "clampsControlInput" ] },
                 "diodeEmulationBelow": { "description": "While the soft-start pin is below this voltage the part forces diode emulation of the synchronous rectifier, whatever its mode pin selects, in V (LM5122: 1.2 V, SNVS954H p23). Absent = not printed.", "type": "number", "exclusiveMinimum": 0 }
-            }
+            },
+            "oneOf": [
+                { "required": [ "chargeCurrent" ], "not": { "anyOf": [ { "required": [ "chargeResistance" ] }, { "required": [ "chargeSourcePin" ] }, { "required": [ "chargeSourceClamp" ] } ] } },
+                { "required": [ "chargeResistance", "chargeSourcePin" ], "not": { "anyOf": [ { "required": [ "chargeCurrent" ] }, { "required": [ "initialStage" ] } ] } }
+            ],
+            "if": { "properties": { "reference": { "const": "clampsControlInput" } } },
+            "then": { "required": [ "controlInputOffset" ], "not": { "required": [ "referenceOffset" ] } },
+            "else": { "not": { "required": [ "controlInputOffset" ] } }
         },
         "averageCurrentLimit": {
             "description": "Printed average-current loop (ABT #3543; LM5175 p7, p16): a transconductance amplifier on V(positivePin, negativePin) against threshold; above the threshold it sinks transconductance x (V - threshold) from the soft-start capacitor (action dischargeSoftStart), which lowers the regulation reference.",
@@ -3364,8 +3713,21 @@
                         "output",
                         "bias"
                     ]
+                },
+                "senseVoltage": {
+                    "description": "An over-current trip the sheet prints as a voltage between two pins of the part, not as a current: the event fires when V(positivePin) - V(negativePin) rises through threshold; the trip current is threshold divided by the design's sense resistance, which the circuit gives (TPS40200 SLUS659G p5, p14: V_ILIM 65 / 100 / 140 mV from VDD to ISNS; TPS40210 SLUS772G p3, p5: V_ISNS(oc) 120 / 150 / 180 mV from ISNS to GND). Only on kind ocp or scp, and never next to threshold (which is in A).",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [ "positivePin", "negativePin", "threshold" ],
+                    "properties": {
+                        "positivePin": { "description": "As in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 },
+                        "negativePin": { "description": "As in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 },
+                        "threshold": { "description": "Printed trip voltage, in V, signed as V(positivePin) - V(negativePin).", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" }
+                    }
                 }
-            }
+            },
+            "if": { "required": [ "senseVoltage" ] },
+            "then": { "properties": { "kind": { "enum": [ "ocp", "scp" ] } }, "not": { "required": [ "threshold" ] } }
         },
         "pin": {
             "description": "One pin of the controller — the shared PEAS pin base (hoisted 2026-08: the former CTAS-local {number, name, function} shape and the controllerPinFunction vocabulary now live in PEAS utils as pin/pinFunction, so a controller's 'ground' is machine-comparable with every other family's). The (pin, name, function) triple is canonical and unique within a part; CTAS additionally requires name (the stencil wires by it).",

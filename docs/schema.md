@@ -50,7 +50,7 @@ CTAS  (https://psma.com/ctas/CTAS.json)   { inputs, controller, outputs }
 │   │       │                disconnectSwitchGate, bootstrapChargePump,
 │   │       │                modePin, frequencyDither, batteryCharger, supervisor }
 │   │       ├─ controlLaw  { controlScheme*, … }               (the printed control law, one closed form per scheme)
-│   │       ├─ protections[] { kind*, threshold, hysteresis, mode, restartDelay, responseTime, rail }
+│   │       ├─ protections[] { kind*, threshold, hysteresis, mode, restartDelay, responseTime, rail, senseVoltage }
 │   │       ├─ pins[]       { pin*, name*, function* }         (slim map for stencil wiring; the shared PEAS pin base — designator is the string `pin`, vocabulary is PEAS `pinFunction`, hoisted from CTAS controllerPinFunction 2026-08)
 │   │       ├─ pinsByPackage[]  { package* (packageType), orderableCodes[] (codes of manufacturerInfo.orderableCodes), pins[]* (as `pins`) }   (parts whose packages number their pins differently; `pins` stays the canonical map)
 │   │       ├─ digitalInterface { kind, maxClock, revision, address{}, configurableViaNvm,
@@ -100,15 +100,16 @@ Values that the rest of the sheet also uses have their one home in `electrical` 
 `controlInput`, the ramp is `slopeCompensation`, the blanking is `leadingEdgeBlanking`, the timers are `minOnTime` / `minOffTime`,
 the gate levels are `gateDrive.outputLevels`.
 
-- **`voltageModePWM`** — `ramp`*: `{kind: fixed, amplitude}` (printed V) or `{kind: inputFeedForward, fractionOfInput, inputPin}` (TPS40200: VDD/10); `maximumDutyCycle`.
+- **`voltageModePWM`** — `ramp`*: `{kind: fixed, amplitude}` (printed V) or `{kind: inputFeedForward, fractionOfInput, inputPin}` (TPS40200: VDD/10) or `{kind: rampPin, pin, comparatorOffset, resetResistance}` (LM25037); `maximumDutyCycle`; `dutyCycleClamp`, `lineDutyLimiter` (also on `peakCurrentMode`; see "Controller gaps 1–8" below).
 - **`peakCurrentMode`** — `currentSense`*: `{pin, internalGain}` (external shunt: R_i = internalGain × R_shunt, the shunt from the netlist; `internalGain` in V/V as printed or drawn), `{switch: main, transresistance}` (internal sense, see "Converter ICs with integrated switches") or `{pin, internalGain, rampPin}` (emulated current, below); `maximumDutyCycle`.
 - **`pfcAverageCurrentMode`** — `currentSense`* `{pin, internalGain}`.
-- **`quasiResonant`** (LM5023, NCP1342 class) — `currentSense`* `{pin, internalGain}`, `maximumFrequency`*, `valleyDetectThreshold`*, `blankingTime`.
+- **`quasiResonant`** (LM5023, NCP1342 class) — `currentSense`* `{pin, internalGain}`, `maximumFrequency`*, `valleyDetectThreshold` (optional, stated only where printed), `blankingTime`.
 - **`constantOnTime`** — `onTimeLaw`*, `feedbackReference`, `rippleSource` (see below).
 - **`constantOffTime`** (ABT #3541 Part 5; TPS61089 adaptive constant-off-time peak-current boost) — `currentSense`* (internal form `{switch: main, transresistance}` only), `offTimeLaw`* (`{form: boostFrequencyResistor, k, capacitance, delay, programmingPin, inputPin, outputPin}`: R = k (1/f_SW − delay·V_OUT/V_IN)/capacitance, SLVSD38C p14 Eq 3 with k = 4, C_FREQ = 24 pF, t_DELAY = 86 ns; in CCM t_off = (C·R/k)·V_IN/V_OUT + delay).
 - **`hystereticCurrentMode`** (ABT #3541 Part 5; TPS61099 SLVSD88M p10) — `currentRipple`* (PEAS `dimensionWithTolerance`, A peak-to-peak; 300 mA typ). The error amplifier sets the band's offset; that law is not printed.
 - **`valleyCurrentConstantOnTime`** (ABT #3541 Part 5; TPS61240-Q1 SLVSAO4C p9) — `onTimeLaw` (optional: the sheet says the on-time is predicted from V_IN/V_OUT without printing the law). The valley threshold is the synchronous switch's `currentLimits` `valley` row.
 - **`fourSwitchBuckBoost`** (ABT #3543; LM5175 class) — see "Four-switch buck-boost controllers" below.
+- **`cascodeFlyback`** (UCC28610) — `cascodeDrive`*, `peakCurrent`*, `feedback`*, `valley`*; see "Controller gaps 1–8" below.
 - **`primarySideRegulated`** (valley-switching flyback controllers regulated from the auxiliary winding or an FB-pin current: UCC28700 / 704 / 710 / 722 / 730 / 740) — see "Primary-side-regulated flyback controllers" below.
 
 **Slope compensation (2026-12-13, one home).** `electrical.slopeCompensation` `{source, ramp}`, at least one of the two.
@@ -386,6 +387,78 @@ SLUSCA8A, UCC28710 SLUSB86C, UCC28722 SLUSBL7B, UCC28730 SLUSBL5A, UCC28740 SLUS
   `frequencyCurve` has no computed frequency and is never extrapolated. With several solutions (`polynomialRC`) one inside
   `validRange` always comes first; with none inside, one near solution is taken and two are `AmbiguousFrequencySolution`.
 - `validate.py` checks that `controlInput.pin` names a pin of the part.
+
+## Controller gaps 1–8 (Alf approved 2026-12-21)
+
+Each field below exists because a real part's sheet prints it and no existing field could hold it.
+Pin rules marked (v) are checked by `validate.py` (`gaps1221_problems`), not by the schema.
+
+1. **`electrical.lineUvlo`** (`$defs/pinThreshold`) — the programmable line-UVLO pin of a part that ALSO has an enable pin
+   (TPS40170 SLUS970C p5: UVLO 0.878 / 0.900 / 0.919 V, hysteresis current 4.06 / 5.00 / 6.20 µA). The part runs only while both
+   are above threshold. A part with one such pin keeps using `electrical.enable`. (v) the pin is a pin of the part; `enable`,
+   `lineUvlo`, `disable` and every channel `enable` are on distinct pins.
+2. **`electrical.softStart`** — exactly one charge form: `chargeCurrent` (current source, optionally with
+   `initialStage {chargeCurrent, untilVoltage}`, TPS40170 52 µA below 0.5 V) or `chargeResistance` + `chargeSourcePin`
+   (+ `chargeSourceClamp`), an internal resistor from a pin (TPS40200 105 kΩ from VDD clamped to 8 V; TPS40210 430 kΩ from BP).
+   `reference` gains `clampsControlInput`: the SS pin limits COMP to V(SS) + `controlInputOffset` (required, signed; LM5020
+   0.55 V printed as "Softstart to COMP Offset", stored −0.55: the sheet does not print the direction, COMP below SS is the adopted reading); it needs `electrical.controlInput.pin`
+   and never states `referenceOffset`. (v) `chargeSourcePin` is a pin of the part and not the SS pin.
+3. **`electrical.oscillator.pinSelection {pin, settings: [low, high]}`** with `$defs/oscillatorSetting {logicLevel, threshold,
+   fixedFrequency | frequencyCurve | frequencyEquation, frequencyAccuracy}` — the frequency law is chosen by the level a pin is
+   tied to (LM5141 SNVSAU0 p13: OSC to VDDA = 2.2 MHz law, to AGND = 440 kHz; thresholds 2.0 V min / 0.8 V max, p6). With it,
+   the top-level law fields are absent. (v) the pin is a pin of the part.
+   A setting may carry **`programmingWindow {minimum, maximum}`** (Ω; at least one bound, an absent bound = not printed): the
+   range of the programming resistor inside which it sets the frequency through the setting's `frequencyEquation` /
+   `frequencyCurve`; outside it, and with the pin open or grounded, the part runs on the setting's `fixedFrequency`, which is
+   therefore required with it (LM5141 SNVSAU0 p13 and Table 1 p14: R_T > 95 kΩ or < 27 kΩ, both typical = internal oscillator,
+   for both laws; example `lm5141-pin-strapped-oscillator.json`). (v) `minimum` < `maximum`.
+4. **`electrical.disable`** (`$defs/pinThreshold`) — an active-high disable / shutdown pin (TPS40210 SLUS772G p6, p12, p24).
+   Same shape as `enable`, opposite action. (v) pin listed and distinct as in 1.
+5. **`protections[].senseVoltage {positivePin, negativePin, threshold}`** — an over-current trip printed as a voltage between two
+   pins (TPS40200 V_ILIM 65 / 100 / 140 mV VDD→ISNS; TPS40210 120 / 150 / 180 mV ISNS→GND). Only on `ocp` / `scp`, never with
+   `threshold` (which is in A). (v) both pins listed and different.
+6. **`datasheetInfo.channels[]`** (`$defs/controllerChannel {channel, controlLaw (peakCurrentMode | voltageModePWM),
+   gateOutputs, phase, softStart, controlInput, enable}`) — one control loop per channel (LM5140-Q1 SNVSA02A). With `channels`,
+   `controlLaw` and `electrical.softStart` / `controlInput` / `enable` are absent. (v) channel numbers are 1..`function.channelCount`
+   (or 1..n) each once; each `gateOutputs` pin is the output of exactly one `gateDrive.outputLevels` entry and of one channel;
+   every channel pin is a pin of the part.
+7. **`quasiResonant.valleyDetectThreshold`** becomes optional on the printed law (UCC28600 SLUS646K prints no level); a consumer
+   that needs it refuses (`MissingDatasheetField`).
+8. **Two-output schemes** (shape agreed with the Kirchhoff lowering, `twoout_record_needs.md`):
+   - **`electrical.gateDrive.outputArrangement`**, a `oneOf` next to `outputLevels`, only with a `peakCurrentMode` or
+     `voltageModePWM` part-wide law:
+     - `{kind: activeClamp, mainOutput, clampOutput, delay}` — `delay` is `{kind: fixed, mainOffToClampOn, clampOffToMainOn,
+       relation}` or `$defs/timingProgramming` with a `relation` (`deadTime` | `overlap`) per configuration (LM5026 p13: TIME to
+       AGND = overlap 2.8e-12·R + 2e-9 s; TIME to REF = dead time 2.9e-12·R + 14e-9 s; UCC2897A SLUS829G p13 Eq.1: RDEL to GND
+       11.1e-12·R + 15e-9 s, overlap).
+     - `{kind: alternating, outputs: [A, B], forcedOffTime}` — push-pull, the first cycle to B, each output at half the clock
+       (LM25037 SNVS572E p15). `forcedOffTime` is `{kind: oscillatorOffTime}` (the onOffTimeR law's `offTime`, which then must
+       exist), `{kind: fixed, value}` or `timingProgramming` without `relation`.
+     - (v) both outputs are pins of the part, each the output of one `outputLevels` entry, and `outputLevels` holds exactly those
+       two; every programming pin and far end is listed, a far end is never the programming pin, each far end (ground = absent) once.
+   - **`$defs/timingProgramming {kind: programmedByResistor, pin, configurations[{farEndPin, slope, offset, relation}]}`**:
+     t = slope·R + offset for the configuration the circuit's resistor reaches.
+   - **`electrical.oscillator.programming: resistorPair`** with **`frequencyEquation {form: onOffTimeR, onTime, offTime,
+     validRange}`** (`$defs/resistorTimeTerm {pin, slope, offset, outputDelay: added | subtracted}`): t_on and t_off each set by a
+     resistor, f = 1/(t_on + t_off), clock maximum duty = t_on/(t_on + t_off). UCC2897A Eq.2–5: t_ON = 36.1e-12·RON − t_DEL,
+     t_OFF = 15e-12·ROFF + t_DEL + 170e-9; LM25037 Eq.1–2: 0.162e-9·RT1 and 5.0e-12·RT2. `outputDelay` needs an `activeClamp`
+     arrangement. No `programmingPin` (the pins live in the law). (v) the two pins are listed and different.
+   - **`voltageModePWM.ramp {kind: rampPin, pin, comparatorOffset, resetResistance}`** — the design's own signal on a RAMP pin is
+     compared with V(COMP) − comparatorOffset and discharged through resetResistance each cycle (LM25037 p13: 1-V level shift,
+     5 Ω typ; p6 5 / 20 Ω). (v) pin listed.
+   - **`dutyCycleClamp {kind: pinRatio, pin, referencePin, fraction}`** on `peakCurrentMode` / `voltageModePWM` — D_max =
+     fraction·V(pin)/V(referencePin), capped by `maximumDutyCycle` (LM5026 SNVS363E p14 Eq.4: 0.8·V(DCL)/V(RT)).
+     **`lineDutyLimiter {pin, points[{voltage, maximumDutyCycle}]}`** — printed rows only, linear between, refuse above the last
+     (LM5026 p6–p7: UVLO 1.3 V → 80 %, 2.92 V → 40 %). (v) pins listed, `pin` ≠ `referencePin`, voltages strictly ascending.
+   - **`controlLaw` `cascodeFlyback`** (UCC28610 SLUS888G p6–p7, p20–p27): `cascodeDrive {sourceDrivePin, gateBiasPin,
+     driverOnResistance, gateBiasVoltage}`, `peakCurrent {programmingPin, constant (I_pk,max = k/R_CL, Eq.15 k = 1e5 V),
+     clVoltage {atMaximumPeak, atMinimumPeak}, absoluteMinimum}`, `feedback {pin, pinVoltage, frequencyModulationEnd,
+     minimumPeriod, maximumPeriod, amplitudeModulationSpan, greenModeSpan, greenModeHysteresis}`, `valley {pin, threshold,
+     waitTime, turnOnDelay}`. The shape of t_S and V_CL between the printed corners is only drawn (Figure 28): not a field; a
+     consumer refuses until ruled. No `slopeCompensation` ramp (DCM). (v) all five pins listed.
+
+Examples: `tps40210-current-mode-boost.json` (disable, resistive soft-start, senseVoltage OCP), `lm5141-pin-strapped-oscillator.json`,
+`lm5026-active-clamp-forward.json`, `lm25037-push-pull.json`.
 
 ## Which capability sub-object belongs to which category
 

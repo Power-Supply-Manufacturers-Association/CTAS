@@ -1,0 +1,225 @@
+{
+  "inputs": {
+    "designRequirements": {
+      "name": "Synchronous buck, OSC strapped to VDDA (2.2 MHz), SNVSAU0 p13-p14",
+      "category": "pwmController",
+      "topology": "buckConverter",
+      "modulation": "peakCurrentMode",
+      "switchingFrequency": {
+        "nominal": 2200000.0
+      }
+    }
+  },
+  "controller": {
+    "manufacturerInfo": {
+      "name": "Texas Instruments",
+      "reference": "LM5141",
+      "status": "production",
+      "datasheetUrl": "https://www.ti.com/lit/gpn/lm5141",
+      "datasheetInfo": {
+        "part": {
+          "deviceType": "controller",
+          "partNumber": "LM5141",
+          "case": "VQFN"
+        },
+        "function": {
+          "category": "pwmController",
+          "intendedTopologies": [
+            "buckConverter"
+          ]
+        },
+        "electrical": {
+          "supplyVoltage": {
+            "minimum": 3.8,
+            "maximum": 65.0
+          },
+          "referenceVoltage": {
+            "minimum": 1.193,
+            "nominal": 1.2,
+            "maximum": 1.207
+          },
+          "oscillator": {
+            "programming": "resistor",
+            "programmingPin": "RT",
+            "pinSelection": {
+              "pin": "OSC",
+              "settings": [
+                {
+                  "logicLevel": "low",
+                  "threshold": {
+                    "maximum": 0.8
+                  },
+                  "fixedFrequency": {
+                    "minimum": 420000.0,
+                    "nominal": 440000.0,
+                    "maximum": 460000.0
+                  },
+                  "programmingWindow": {
+                    "minimum": 27000.0,
+                    "maximum": 95000.0
+                  },
+                  "frequencyEquation": {
+                    "form": "reciprocalLinearR",
+                    "a": 4.5e-11,
+                    "b": 1.38e-08,
+                    "validRange": {
+                      "minimum": 300000.0,
+                      "maximum": 500000.0
+                    }
+                  }
+                },
+                {
+                  "logicLevel": "high",
+                  "threshold": {
+                    "minimum": 2.0
+                  },
+                  "fixedFrequency": {
+                    "minimum": 2100000.0,
+                    "nominal": 2200000.0,
+                    "maximum": 2300000.0
+                  },
+                  "programmingWindow": {
+                    "minimum": 27000.0,
+                    "maximum": 95000.0
+                  },
+                  "frequencyEquation": {
+                    "form": "reciprocalLinearR",
+                    "a": 8.6e-12,
+                    "b": 2.16e-08,
+                    "validRange": {
+                      "minimum": 1800000.0,
+                      "maximum": 2530000.0
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "pins": [
+          {
+            "pin": "1",
+            "name": "DEMB",
+            "function": "modeSelect"
+          },
+          {
+            "pin": "2",
+            "name": "VDDA",
+            "function": "other"
+          },
+          {
+            "pin": "3",
+            "name": "AGND",
+            "function": "agnd"
+          },
+          {
+            "pin": "4",
+            "name": "RT",
+            "function": "rt"
+          },
+          {
+            "pin": "5",
+            "name": "DITH",
+            "function": "other"
+          },
+          {
+            "pin": "6",
+            "name": "OSC",
+            "function": "frequencySet"
+          },
+          {
+            "pin": "7",
+            "name": "LOL",
+            "function": "gateLowSide"
+          },
+          {
+            "pin": "8",
+            "name": "LO",
+            "function": "gateLowSide"
+          },
+          {
+            "pin": "9",
+            "name": "PGND",
+            "function": "pgnd"
+          },
+          {
+            "pin": "10",
+            "name": "VCC",
+            "function": "vcc"
+          },
+          {
+            "pin": "11",
+            "name": "HB",
+            "function": "bootstrap"
+          },
+          {
+            "pin": "12",
+            "name": "SW",
+            "function": "switchNode"
+          },
+          {
+            "pin": "13",
+            "name": "HO",
+            "function": "gateHighSide"
+          },
+          {
+            "pin": "14",
+            "name": "HOL",
+            "function": "gateHighSide"
+          },
+          {
+            "pin": "15",
+            "name": "VIN",
+            "function": "vin"
+          },
+          {
+            "pin": "16",
+            "name": "VCCX",
+            "function": "other"
+          },
+          {
+            "pin": "17",
+            "name": "VOUT",
+            "function": "vout"
+          },
+          {
+            "pin": "18",
+            "name": "CS",
+            "function": "currentSense"
+          },
+          {
+            "pin": "19",
+            "name": "FB",
+            "function": "feedback"
+          },
+          {
+            "pin": "20",
+            "name": "COMP",
+            "function": "compensation"
+          },
+          {
+            "pin": "21",
+            "name": "PG",
+            "function": "powerGood"
+          },
+          {
+            "pin": "22",
+            "name": "SS",
+            "function": "softStart"
+          },
+          {
+            "pin": "23",
+            "name": "EN",
+            "function": "enable"
+          },
+          {
+            "pin": "24",
+            "name": "RES",
+            "function": "other"
+          }
+        ]
+      }
+    }
+  },
+  "outputs": []
+}

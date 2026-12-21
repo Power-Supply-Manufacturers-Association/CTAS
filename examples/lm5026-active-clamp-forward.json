@@ -1,0 +1,221 @@
+{
+  "inputs": {
+    "designRequirements": {
+      "name": "Active-clamp forward, P-channel clamp (TIME to AGND), SNVS363E",
+      "category": "pwmController",
+      "topology": "activeClampForwardConverter",
+      "modulation": "peakCurrentMode",
+      "switchingFrequency": {
+        "nominal": 200000.0
+      }
+    }
+  },
+  "controller": {
+    "manufacturerInfo": {
+      "name": "Texas Instruments",
+      "reference": "LM5026",
+      "status": "production",
+      "datasheetUrl": "https://www.ti.com/lit/gpn/lm5026",
+      "datasheetInfo": {
+        "part": {
+          "deviceType": "controller",
+          "partNumber": "LM5026"
+        },
+        "function": {
+          "category": "pwmController",
+          "intendedTopologies": [
+            "activeClampForwardConverter"
+          ]
+        },
+        "electrical": {
+          "supplyVoltage": {
+            "minimum": 13.0,
+            "maximum": 100.0
+          },
+          "leadingEdgeBlanking": 1e-07,
+          "oscillator": {
+            "programming": "resistor",
+            "programmingPin": "RT",
+            "frequencyCurve": {
+              "xLabel": "RT [ohm]",
+              "xData": [
+                10000.0,
+                30000.0
+              ],
+              "yLabel": "fSW [Hz]",
+              "yData": [
+                590000.0,
+                200000.0
+              ],
+              "conditions": {
+                "supplyVoltage": 48,
+                "temperature": 25
+              }
+            }
+          },
+          "gateDrive": {
+            "outputLevels": [
+              {
+                "kind": "railToRail",
+                "highPin": "VCC",
+                "lowPin": "PGND",
+                "onLevel": "high",
+                "output": {
+                  "kind": "single",
+                  "pin": "OUT_A"
+                }
+              },
+              {
+                "kind": "railToRail",
+                "highPin": "VCC",
+                "lowPin": "PGND",
+                "onLevel": "high",
+                "output": {
+                  "kind": "single",
+                  "pin": "OUT_B"
+                }
+              }
+            ],
+            "outputArrangement": {
+              "kind": "activeClamp",
+              "mainOutput": "OUT_A",
+              "clampOutput": "OUT_B",
+              "delay": {
+                "kind": "programmedByResistor",
+                "pin": "TIME",
+                "configurations": [
+                  {
+                    "slope": 2.8e-12,
+                    "offset": 2e-09,
+                    "relation": "overlap"
+                  },
+                  {
+                    "farEndPin": "REF",
+                    "slope": 2.9e-12,
+                    "offset": 1.4e-08,
+                    "relation": "deadTime"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "pins": [
+          {
+            "pin": "1",
+            "name": "VIN",
+            "function": "vin"
+          },
+          {
+            "pin": "2",
+            "name": "UVLO",
+            "function": "shutdown"
+          },
+          {
+            "pin": "3",
+            "name": "CS",
+            "function": "currentSense"
+          },
+          {
+            "pin": "4",
+            "name": "RES",
+            "function": "softStart"
+          },
+          {
+            "pin": "5",
+            "name": "TIME",
+            "function": "other"
+          },
+          {
+            "pin": "6",
+            "name": "REF",
+            "function": "vref"
+          },
+          {
+            "pin": "7",
+            "name": "VCC",
+            "function": "vcc"
+          },
+          {
+            "pin": "8",
+            "name": "OUT_A",
+            "function": "gate"
+          },
+          {
+            "pin": "9",
+            "name": "OUT_B",
+            "function": "gate"
+          },
+          {
+            "pin": "10",
+            "name": "PGND",
+            "function": "pgnd"
+          },
+          {
+            "pin": "11",
+            "name": "AGND",
+            "function": "ground"
+          },
+          {
+            "pin": "12",
+            "name": "SS",
+            "function": "softStart"
+          },
+          {
+            "pin": "13",
+            "name": "COMP",
+            "function": "compensation"
+          },
+          {
+            "pin": "14",
+            "name": "RT",
+            "function": "rt"
+          },
+          {
+            "pin": "15",
+            "name": "SYNC",
+            "function": "syncIn"
+          },
+          {
+            "pin": "16",
+            "name": "DCL",
+            "function": "other"
+          },
+          {
+            "pin": "EP",
+            "name": "Exposed Pad (WSON Package Only)",
+            "function": "thermalPad"
+          }
+        ],
+        "controlLaw": {
+          "controlScheme": "peakCurrentMode",
+          "currentSense": {
+            "pin": "CS",
+            "internalGain": 1
+          },
+          "maximumDutyCycle": 0.8,
+          "dutyCycleClamp": {
+            "kind": "pinRatio",
+            "pin": "DCL",
+            "referencePin": "RT",
+            "fraction": 0.8
+          },
+          "lineDutyLimiter": {
+            "pin": "UVLO",
+            "points": [
+              {
+                "voltage": 1.3,
+                "maximumDutyCycle": 0.8
+              },
+              {
+                "voltage": 2.92,
+                "maximumDutyCycle": 0.4
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "outputs": []
+}

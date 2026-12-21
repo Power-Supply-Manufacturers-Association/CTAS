@@ -1,0 +1,194 @@
+{
+  "inputs": {
+    "designRequirements": {
+      "name": "Push-pull, voltage-mode feed-forward ramp, SNVS572E p15 Eq.1-2",
+      "category": "pwmController",
+      "topology": "pushPullConverter",
+      "modulation": "voltageMode",
+      "switchingFrequency": {
+        "nominal": 250000.0
+      }
+    }
+  },
+  "controller": {
+    "manufacturerInfo": {
+      "name": "Texas Instruments",
+      "reference": "LM25037",
+      "status": "production",
+      "datasheetUrl": "https://www.ti.com/lit/gpn/lm25037",
+      "datasheetInfo": {
+        "part": {
+          "deviceType": "controller",
+          "partNumber": "LM25037"
+        },
+        "function": {
+          "category": "pwmController",
+          "intendedTopologies": [
+            "pushPullConverter"
+          ]
+        },
+        "electrical": {
+          "supplyVoltage": {
+            "minimum": 5.5,
+            "maximum": 75.0
+          },
+          "referenceVoltage": {
+            "minimum": 1.22,
+            "nominal": 1.245,
+            "maximum": 1.27
+          },
+          "oscillator": {
+            "programming": "resistorPair",
+            "frequencyEquation": {
+              "form": "onOffTimeR",
+              "onTime": {
+                "pin": "RT1",
+                "slope": 1.62e-10,
+                "offset": 0
+              },
+              "offTime": {
+                "pin": "RT2",
+                "slope": 5e-12,
+                "offset": 0
+              },
+              "validRange": {
+                "maximum": 2000000.0
+              }
+            }
+          },
+          "gateDrive": {
+            "outputLevels": [
+              {
+                "kind": "railToRail",
+                "highPin": "VCC",
+                "lowPin": "PGND",
+                "onLevel": "high",
+                "output": {
+                  "kind": "single",
+                  "pin": "OUTA"
+                }
+              },
+              {
+                "kind": "railToRail",
+                "highPin": "VCC",
+                "lowPin": "PGND",
+                "onLevel": "high",
+                "output": {
+                  "kind": "single",
+                  "pin": "OUTB"
+                }
+              }
+            ],
+            "outputArrangement": {
+              "kind": "alternating",
+              "outputs": [
+                "OUTA",
+                "OUTB"
+              ],
+              "forcedOffTime": {
+                "kind": "oscillatorOffTime"
+              }
+            }
+          }
+        },
+        "pins": [
+          {
+            "pin": "1",
+            "name": "RAMP",
+            "function": "other"
+          },
+          {
+            "pin": "2",
+            "name": "UVLO",
+            "function": "shutdown"
+          },
+          {
+            "pin": "3",
+            "name": "COMP",
+            "function": "compensation"
+          },
+          {
+            "pin": "4",
+            "name": "FB",
+            "function": "feedback"
+          },
+          {
+            "pin": "5",
+            "name": "RT2",
+            "function": "rt"
+          },
+          {
+            "pin": "6",
+            "name": "AGND",
+            "function": "agnd"
+          },
+          {
+            "pin": "7",
+            "name": "RT1",
+            "function": "rt"
+          },
+          {
+            "pin": "8",
+            "name": "CS",
+            "function": "currentSense"
+          },
+          {
+            "pin": "9",
+            "name": "RES",
+            "function": "softStart"
+          },
+          {
+            "pin": "10",
+            "name": "SS",
+            "function": "softStart"
+          },
+          {
+            "pin": "11",
+            "name": "PGND",
+            "function": "pgnd"
+          },
+          {
+            "pin": "12",
+            "name": "OUTB",
+            "function": "gate"
+          },
+          {
+            "pin": "13",
+            "name": "OUTA",
+            "function": "gate"
+          },
+          {
+            "pin": "14",
+            "name": "VCC",
+            "function": "vcc"
+          },
+          {
+            "pin": "15",
+            "name": "REF",
+            "function": "vref"
+          },
+          {
+            "pin": "16",
+            "name": "VIN",
+            "function": "vin"
+          }
+        ],
+        "controlLaw": {
+          "controlScheme": "voltageModePWM",
+          "ramp": {
+            "kind": "rampPin",
+            "pin": "RAMP",
+            "comparatorOffset": {
+              "nominal": 1.0
+            },
+            "resetResistance": {
+              "nominal": 5,
+              "maximum": 20
+            }
+          }
+        }
+      }
+    }
+  },
+  "outputs": []
+}
