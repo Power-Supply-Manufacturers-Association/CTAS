@@ -1,0 +1,317 @@
+{
+    "inputs": {
+        "designRequirements": {
+            "name": "650 V GaN half bridge for an active-clamp flyback, driven by an external ACF controller",
+            "category": "powerStage"
+        }
+    },
+    "controller": {
+        "manufacturerInfo": {
+            "name": "Texas Instruments",
+            "reference": "LMG2610",
+            "status": "production",
+            "datasheetUrl": "https://www.ti.com/lit/ds/symlink/lmg2610.pdf",
+            "datasheetInfo": {
+                "part": {
+                    "deviceType": "controller",
+                    "partNumber": "LMG2610"
+                },
+                "function": {
+                    "category": "powerStage",
+                    "intendedTopologies": [
+                        "activeClampFlybackConverter"
+                    ]
+                },
+                "electrical": {
+                    "integratedPowerStage": {
+                        "switchCount": 2,
+                        "switches": [
+                            {
+                                "role": "main",
+                                "drainPin": "SW",
+                                "sourcePin": "SL",
+                                "inputPin": "INL",
+                                "onResistancePoints": [
+                                    {
+                                        "onResistance": {
+                                            "nominal": 0.17
+                                        },
+                                        "junctionTemperature": 25,
+                                        "drainCurrent": 3
+                                    },
+                                    {
+                                        "onResistance": {
+                                            "nominal": 0.325
+                                        },
+                                        "junctionTemperature": 125,
+                                        "drainCurrent": 3
+                                    }
+                                ],
+                                "currentLimits": [
+                                    {
+                                        "kind": "peak",
+                                        "current": {
+                                            "minimum": 5.4,
+                                            "nominal": 5.9,
+                                            "maximum": 6.4
+                                        }
+                                    }
+                                ],
+                                "semiconductorRef": "TAS/data/mosfets.ndjson?partNumber=LMG2610",
+                                "semiconductorDie": "Low-side"
+                            },
+                            {
+                                "role": "clamp",
+                                "drainPin": "DH",
+                                "sourcePin": "SW",
+                                "inputPin": "INH",
+                                "onResistancePoints": [
+                                    {
+                                        "onResistance": {
+                                            "nominal": 0.248
+                                        },
+                                        "junctionTemperature": 25,
+                                        "drainCurrent": 1.75
+                                    },
+                                    {
+                                        "onResistance": {
+                                            "nominal": 0.47
+                                        },
+                                        "junctionTemperature": 125,
+                                        "drainCurrent": 1.75
+                                    }
+                                ],
+                                "currentLimits": [
+                                    {
+                                        "kind": "peak",
+                                        "current": {
+                                            "minimum": 3,
+                                            "nominal": 3.5,
+                                            "maximum": 4
+                                        }
+                                    }
+                                ],
+                                "semiconductorRef": "TAS/data/mosfets.ndjson?partNumber=LMG2610",
+                                "semiconductorDie": "High-side"
+                            }
+                        ]
+                    }
+                },
+                "pins": [
+                    {
+                        "pin": "1",
+                        "name": "NC1",
+                        "function": "mechanical"
+                    },
+                    {
+                        "pin": "13",
+                        "name": "NC1",
+                        "function": "mechanical"
+                    },
+                    {
+                        "pin": "2",
+                        "name": "DH",
+                        "function": "drain"
+                    },
+                    {
+                        "pin": "3",
+                        "name": "DH",
+                        "function": "drain"
+                    },
+                    {
+                        "pin": "4",
+                        "name": "DH",
+                        "function": "drain"
+                    },
+                    {
+                        "pin": "5",
+                        "name": "DH",
+                        "function": "drain"
+                    },
+                    {
+                        "pin": "6",
+                        "name": "DH",
+                        "function": "drain"
+                    },
+                    {
+                        "pin": "7",
+                        "name": "DH",
+                        "function": "drain"
+                    },
+                    {
+                        "pin": "8",
+                        "name": "DH",
+                        "function": "drain"
+                    },
+                    {
+                        "pin": "9",
+                        "name": "DH",
+                        "function": "drain"
+                    },
+                    {
+                        "pin": "10",
+                        "name": "DH",
+                        "function": "drain"
+                    },
+                    {
+                        "pin": "11",
+                        "name": "DH",
+                        "function": "drain"
+                    },
+                    {
+                        "pin": "12",
+                        "name": "DH",
+                        "function": "drain"
+                    },
+                    {
+                        "pin": "14",
+                        "name": "SW",
+                        "function": "switchNode"
+                    },
+                    {
+                        "pin": "15",
+                        "name": "SW",
+                        "function": "switchNode"
+                    },
+                    {
+                        "pin": "16",
+                        "name": "SW",
+                        "function": "switchNode"
+                    },
+                    {
+                        "pin": "17",
+                        "name": "NC2",
+                        "function": "mechanical"
+                    },
+                    {
+                        "pin": "21",
+                        "name": "NC2",
+                        "function": "mechanical"
+                    },
+                    {
+                        "pin": "37",
+                        "name": "NC2",
+                        "function": "mechanical"
+                    },
+                    {
+                        "pin": "18",
+                        "name": "SL",
+                        "function": "source"
+                    },
+                    {
+                        "pin": "19",
+                        "name": "SL",
+                        "function": "source"
+                    },
+                    {
+                        "pin": "20",
+                        "name": "SL",
+                        "function": "source"
+                    },
+                    {
+                        "pin": "22",
+                        "name": "SL",
+                        "function": "source"
+                    },
+                    {
+                        "pin": "23",
+                        "name": "SL",
+                        "function": "source"
+                    },
+                    {
+                        "pin": "24",
+                        "name": "SL",
+                        "function": "source"
+                    },
+                    {
+                        "pin": "25",
+                        "name": "SL",
+                        "function": "source"
+                    },
+                    {
+                        "pin": "26",
+                        "name": "SL",
+                        "function": "source"
+                    },
+                    {
+                        "pin": "27",
+                        "name": "SL",
+                        "function": "source"
+                    },
+                    {
+                        "pin": "28",
+                        "name": "EN",
+                        "function": "enable"
+                    },
+                    {
+                        "pin": "29",
+                        "name": "INH",
+                        "function": "logicInput"
+                    },
+                    {
+                        "pin": "30",
+                        "name": "INL",
+                        "function": "logicInput"
+                    },
+                    {
+                        "pin": "31",
+                        "name": "AGND",
+                        "function": "agnd"
+                    },
+                    {
+                        "pin": "32",
+                        "name": "CS",
+                        "function": "currentSense"
+                    },
+                    {
+                        "pin": "33",
+                        "name": "NC3",
+                        "function": "mechanical"
+                    },
+                    {
+                        "pin": "34",
+                        "name": "FLT",
+                        "function": "fault",
+                        "polarity": "activeLow"
+                    },
+                    {
+                        "pin": "35",
+                        "name": "AUX",
+                        "function": "vdd"
+                    },
+                    {
+                        "pin": "36",
+                        "name": "RDRVL",
+                        "function": "other"
+                    },
+                    {
+                        "pin": "38",
+                        "name": "BST",
+                        "function": "bootstrap"
+                    },
+                    {
+                        "pin": "39",
+                        "name": "RDRVH",
+                        "function": "other"
+                    },
+                    {
+                        "pin": "40",
+                        "name": "NC4",
+                        "function": "noConnect"
+                    },
+                    {
+                        "pin": "41",
+                        "name": "PADH",
+                        "function": "thermalPad"
+                    },
+                    {
+                        "pin": "42",
+                        "name": "PADL",
+                        "function": "thermalPad"
+                    }
+                ]
+            }
+        }
+    },
+    "outputs": []
+}

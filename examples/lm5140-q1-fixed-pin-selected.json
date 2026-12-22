@@ -1,0 +1,273 @@
+{
+    "inputs": {
+        "designRequirements": {
+            "name": "Dual synchronous buck, OSC tied to AGND (440 kHz), no frequency-programming component",
+            "category": "pwmController",
+            "topology": "buckConverter",
+            "switchingFrequency": {
+                "nominal": 440000.0
+            }
+        }
+    },
+    "controller": {
+        "manufacturerInfo": {
+            "name": "Texas Instruments",
+            "reference": "LM5140-Q1",
+            "status": "production",
+            "datasheetUrl": "https://www.ti.com/lit/ds/symlink/lm5140-q1.pdf",
+            "datasheetInfo": {
+                "part": {
+                    "deviceType": "controller",
+                    "partNumber": "LM5140-Q1"
+                },
+                "function": {
+                    "category": "pwmController",
+                    "intendedTopologies": [
+                        "buckConverter"
+                    ],
+                    "channelCount": 2
+                },
+                "electrical": {
+                    "oscillator": {
+                        "programming": "fixed",
+                        "pinSelection": {
+                            "pin": "OSC",
+                            "settings": [
+                                {
+                                    "logicLevel": "low",
+                                    "threshold": {
+                                        "maximum": 0.4
+                                    },
+                                    "fixedFrequency": {
+                                        "minimum": 410000.0,
+                                        "nominal": 440000.0,
+                                        "maximum": 470000.0
+                                    }
+                                },
+                                {
+                                    "logicLevel": "high",
+                                    "threshold": {
+                                        "minimum": 2.4
+                                    },
+                                    "fixedFrequency": {
+                                        "minimum": 2060000.0,
+                                        "nominal": 2200000.0,
+                                        "maximum": 2340000.0
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                },
+                "pins": [
+                    {
+                        "pin": "1",
+                        "name": "SS2",
+                        "function": "softStart"
+                    },
+                    {
+                        "pin": "2",
+                        "name": "COMP2",
+                        "function": "compensation"
+                    },
+                    {
+                        "pin": "3",
+                        "name": "FB2",
+                        "function": "feedback"
+                    },
+                    {
+                        "pin": "4",
+                        "name": "CS2",
+                        "function": "currentSensePositive"
+                    },
+                    {
+                        "pin": "5",
+                        "name": "VOUT2",
+                        "function": "currentSenseNegative"
+                    },
+                    {
+                        "pin": "6",
+                        "name": "VCCX",
+                        "function": "vbias"
+                    },
+                    {
+                        "pin": "7",
+                        "name": "PG2",
+                        "function": "powerGood"
+                    },
+                    {
+                        "pin": "8",
+                        "name": "HOL2",
+                        "function": "gateHighSide"
+                    },
+                    {
+                        "pin": "9",
+                        "name": "HO2",
+                        "function": "gateHighSide"
+                    },
+                    {
+                        "pin": "10",
+                        "name": "SW2",
+                        "function": "switchNode"
+                    },
+                    {
+                        "pin": "11",
+                        "name": "HB2",
+                        "function": "bootstrap"
+                    },
+                    {
+                        "pin": "12",
+                        "name": "LOL2",
+                        "function": "gateLowSide"
+                    },
+                    {
+                        "pin": "13",
+                        "name": "LO2",
+                        "function": "gateLowSide"
+                    },
+                    {
+                        "pin": "14",
+                        "name": "PGND2",
+                        "function": "pgnd"
+                    },
+                    {
+                        "pin": "15",
+                        "name": "VCC",
+                        "function": "vcc"
+                    },
+                    {
+                        "pin": "16",
+                        "name": "VCC",
+                        "function": "vcc"
+                    },
+                    {
+                        "pin": "17",
+                        "name": "PGND1",
+                        "function": "pgnd"
+                    },
+                    {
+                        "pin": "18",
+                        "name": "LO1",
+                        "function": "gateLowSide"
+                    },
+                    {
+                        "pin": "19",
+                        "name": "LOL1",
+                        "function": "gateLowSide"
+                    },
+                    {
+                        "pin": "20",
+                        "name": "HB1",
+                        "function": "bootstrap"
+                    },
+                    {
+                        "pin": "21",
+                        "name": "SW1",
+                        "function": "switchNode"
+                    },
+                    {
+                        "pin": "22",
+                        "name": "HO1",
+                        "function": "gateHighSide"
+                    },
+                    {
+                        "pin": "23",
+                        "name": "HOL1",
+                        "function": "gateHighSide"
+                    },
+                    {
+                        "pin": "24",
+                        "name": "PG1",
+                        "function": "powerGood"
+                    },
+                    {
+                        "pin": "25",
+                        "name": "VIN",
+                        "function": "vin"
+                    },
+                    {
+                        "pin": "26",
+                        "name": "VOUT1",
+                        "function": "currentSenseNegative"
+                    },
+                    {
+                        "pin": "27",
+                        "name": "CS1",
+                        "function": "currentSensePositive"
+                    },
+                    {
+                        "pin": "28",
+                        "name": "FB1",
+                        "function": "feedback"
+                    },
+                    {
+                        "pin": "29",
+                        "name": "COMP1",
+                        "function": "compensation"
+                    },
+                    {
+                        "pin": "30",
+                        "name": "SS1",
+                        "function": "softStart"
+                    },
+                    {
+                        "pin": "31",
+                        "name": "EN1",
+                        "function": "enable"
+                    },
+                    {
+                        "pin": "32",
+                        "name": "RES",
+                        "function": "other"
+                    },
+                    {
+                        "pin": "33",
+                        "name": "DEMB",
+                        "function": "modeSelect"
+                    },
+                    {
+                        "pin": "34",
+                        "name": "ILSET",
+                        "function": "other"
+                    },
+                    {
+                        "pin": "35",
+                        "name": "AGND",
+                        "function": "agnd"
+                    },
+                    {
+                        "pin": "36",
+                        "name": "VDDA",
+                        "function": "vdd"
+                    },
+                    {
+                        "pin": "37",
+                        "name": "OSC",
+                        "function": "frequencySet"
+                    },
+                    {
+                        "pin": "38",
+                        "name": "SYNIN",
+                        "function": "syncIn"
+                    },
+                    {
+                        "pin": "39",
+                        "name": "SYNOUT",
+                        "function": "syncOut"
+                    },
+                    {
+                        "pin": "40",
+                        "name": "EN2",
+                        "function": "enable"
+                    },
+                    {
+                        "pin": "EP",
+                        "name": "EP",
+                        "function": "thermalPad"
+                    }
+                ]
+            }
+        }
+    },
+    "outputs": []
+}

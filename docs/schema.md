@@ -182,20 +182,42 @@ pin's `function` is a gate-drive role (`gate`, `pwmOutput`, `gateHighSide`, `gat
 
 **Converter ICs with integrated switches (ABT #3541, Alf approved 2026-12-10).**
 - `electrical.integratedPowerStage.switches[]` (≥ 1): each integrated power switch, closed, `{role*, drainPin*, sourcePin*,
-  channelType, converterChannel, onResistancePoints | semiconductorRef, currentLimits[], bodyDiode, offStateLeakage}`.
+  inputPin, channelType, converterChannel, onResistancePoints, semiconductorRef, semiconductorDie, currentLimits[], bodyDiode,
+  offStateLeakage}`.
   `role` `main` = the switch the control law turns on (buck high side, boost / flyback low side), `synchronous` = the
-  complementary rectifier. `drainPin` / `sourcePin` name `pins[]` (buck HS `VIN`/`SW`, LS `SW`/`PGND`; boost LS `SW`/`GND`,
-  rectifier `VOUT`/`SW`). `channelType` `nChannel` | `pChannel`. `converterChannel` (1 .. `function.channelCount`) is required
-  when `channelCount` > 1. `onResistancePoints` rows have the CTAS 533e1e8 shape. `currentLimits[]` `{kind*, current*,
-  conditions}`: `peak` (main only: ends the on-time cycle by cycle), `valley` (synchronous: holds the next on-time off until the
-  current falls below it), `negative` (synchronous: turns it off at that reverse current, a negative value), `zeroCross`
-  (synchronous: diode-emulation turn-off). `current` is a PEAS `dimensionWithTolerance` in A, signed, positive in the switch's
-  normal conduction direction. `conditions` `{junctionTemperature, inputVoltage}` when printed. `bodyDiode`
-  `{forwardVoltage*, current*}` and `offStateLeakage` `{current*, voltage*}` only when printed. Exactly one `main` and at most
-  one `synchronous` (schema, single-channel; `validate.py` per channel for multi-channel parts); `switchCount` ==
-  `switches.length` (`validate.py`). `switches` and the single-FET `onResistancePoints` are mutually exclusive. Hiccup stays in
-  `protections[]`. Example: TPS54202 (SLVSD26C p5) main `VIN`→`SW` 148 mΩ, `peak` 2.5/3.2/3.9 A; synchronous `SW`→`GND` 78 mΩ,
-  `valley` 2.0/3.0/4.3 A.
+  complementary rectifier, `clamp` (Alf ruling 216, 2026-12-22) = the active-clamp switch of an active-clamp flyback or forward
+  stage: off while the main switch is on, on (after the dead time) while it is off, returning the leakage and magnetising energy
+  through the clamp capacitor, carrying current in both directions (LMG2610 SNOSDE2A p1, p7: high side `DH`→`SW`, 248 mΩ). Its
+  controller-side counterpart is `gateDrive.outputArrangement` `activeClamp` `clampOutput`. `drainPin` / `sourcePin` name
+  `pins[]` (buck HS `VIN`/`SW`, LS `SW`/`PGND`; boost LS `SW`/`GND`, rectifier `VOUT`/`SW`). `inputPin` (ruling 216) is the
+  logic input that commands the switch on a `powerStage` part driven by an external controller (LMG2610 low side `INL`, high
+  side `INH`, p4; LMG3624 `IN`); it names a pin of the part and is allowed on `powerStage` parts only (`validate.py`); a
+  converter IC whose own law drives the switch leaves it out. `channelType` `nChannel` | `pChannel`. `converterChannel`
+  (1 .. `function.channelCount`) is required when `channelCount` > 1. `onResistancePoints` rows have the CTAS 533e1e8 shape.
+  `currentLimits[]` `{kind*, current*, conditions}`: `peak` (main: ends the on-time cycle by cycle; clamp: turns that switch off
+  for the rest of its own input pulse when its current, positive from `drainPin` to `sourcePin`, crosses the limit, LMG2610 p27
+  8.3.9), `valley` (synchronous: holds the next on-time off until the current falls below it), `negative` (synchronous: turns it
+  off at that reverse current, a negative value), `zeroCross` (synchronous: diode-emulation turn-off). A main or clamp switch
+  carries only `peak`, a synchronous switch only the other three. `current` is a PEAS `dimensionWithTolerance` in A, signed,
+  positive in the switch's normal conduction direction. `conditions` `{junctionTemperature, inputVoltage}` when printed.
+  `bodyDiode` `{forwardVoltage*, current*}` and `offStateLeakage` `{current*, voltage*}` only when printed. Exactly one `main`,
+  at most one `synchronous` and at most one `clamp` (schema, single-channel; `validate.py` per channel for multi-channel parts);
+  `switchCount` == `switches.length` (`validate.py`). `switches` and the single-FET `onResistancePoints` are mutually exclusive.
+  Hiccup stays in `protections[]`. Example: TPS54202 (SLVSD26C p5) main `VIN`→`SW` 148 mΩ, `peak` 2.5/3.2/3.9 A; synchronous
+  `SW`→`GND` 78 mΩ, `valley` 2.0/3.0/4.3 A.
+- **SAS link of a switch (ruling 216).** `semiconductorRef` is the switch's SAS mosfet record, written as a TAS data URI in the
+  CIAS component-URI form (`"TAS/data/mosfets.ndjson?partNumber=LMG3624"`), only when that record exists; it must resolve to
+  exactly one record whose `part.gateInterface` is `integratedDriver` (a TAS-side referential check, not the schema).
+  `semiconductorDie` names the switch's die in a multi-die SAS record (`dies[].name`, LMG2610 `Low-side` / `High-side`, p7) and
+  needs `semiconductorRef`. Per switch, `semiconductorRef` **may stand beside** `onResistancePoints` (the old exclusivity is
+  lifted): the printed R_DS(on) rows stay in CTAS because the CTAS converter lowers from them and may not read another module,
+  while the device physics (V_DS, Coss, Qoss, switching times, thermal) live in SAS. When both are present, the 25 °C row
+  equals the SAS `onResistance` (referential check). The single-FET top-level form keeps `semiconductorRef` and
+  `onResistancePoints` mutually exclusive. Examples: `lmg3624-gan-power-stage.json` (one main switch `D`→`S`, `inputPin` `IN`,
+  155 / 220 mΩ at 25 °C, 3 A and 276 mΩ at 125 °C, `peak` 5.4 / 6 / 6.6 A, SLUSFB7C p3, p7) and `lmg2610-acf-half-bridge.json`
+  (main `SW`→`SL` via `INL` 170 mΩ / 325 mΩ, `peak` 5.4 / 5.9 / 6.4 A; clamp `DH`→`SW` via `INH` 248 mΩ / 470 mΩ, `peak`
+  3 / 3.5 / 4 A, SNOSDE2A p4, p7). The input-logic level of an R_DS(on) row (V_IN = 5 V) is not a gate-drive voltage and is not
+  stored in `gateDriveVoltage`.
 - `controlLaw.currentSense` (peakCurrentMode) is a `oneOf`: `{pin, internalGain}` (external shunt),
   `{pin, internalGain, rampPin}` (emulated current) or `{switch: "main", transresistance}` (V/A; the comparator sees transresistance × I(main switch); printed, or the exact
   reciprocal of a printed A/V figure: TPS54360 12 A/V → 1/12). With the internal form `electrical.slopeCompensation.ramp` is
@@ -204,15 +226,40 @@ pin's `function` is a gate-drive role (`gate`, `pwmOutput`, `gateHighSide`, `gat
   t_ON = k·R_prog/V(inputPin) (LM5017 / LM5160 k = 1e-10 C), `{form: outputOverInput, k, inputPin, outputPin}`
   t_ON = k·V(outputPin)/V(inputPin) (TPS62160-Q1 420 ns, TPS62175 1 µs), `{form: fixed, onTime}`. `feedbackReference`
   `internal` (FB vs `referenceVoltage`) | `errorAmplifierOutput` (FB vs the part's own amplifier output, LM5160);
-  `rippleSource` `external` | `internalEmulated` (DCS-Control). `onTimeLaw` is required; the
+  `rippleSource` `external` | `internalEmulated` (DCS-Control) | `selectedByModePin` (below). `onTimeLaw` is required; the
   minimum on / off times are `electrical.minOnTime` / `minOffTime`.
+- Constant-on-time additions (Alf ruling 216, 2026-12-22):
+  - `rippleSource` `selectedByModePin`: the level the circuit ties `electrical.modePin` to selects the ripple source, and each
+    level states its own `levels[].rippleSource` (`external` | `internalEmulated`, `$defs/rippleSourceKind`). The schema then
+    requires a **logic** `modePin` (no `sourceCurrent`) whose every level carries `rippleSource`. LM5161-Q1 (SNVSAF9A p16
+    Table 2): FPWM grounded or floating = internal ripple injection (DCM at light load), FPWM = VCC = external ripple needed
+    (CCM).
+  - `onTimeLaw.printedPoints[]` (`inverseInput` and `outputOverInput`): the sheet's electrical-characteristics on-time rows as
+    printed, `$defs/onTimePoint {onTime*, inputVoltage*, programmingResistance | outputVoltage}`; `onTime` is a PEAS
+    `dimensionWithTolerance` in s (an unprinted bound left out). `inverseInput` points carry `programmingResistance` and never
+    `outputVoltage`; `outputOverInput` points the reverse. They are stored **beside** the law, never fitted into `k`: a consumer
+    simulates with the law, and the points carry the part's spread (a referential pass can report a law that leaves a point's
+    printed range). LM5161-Q1 p6: 24 V / 100 kΩ 420 / 540 / 665 ns, while Eq. 3 (p13, k = 1.008e-10) gives 420 ns.
+  - `outputOverInput` takes `outputPin` **or** `outputVoltageFrom` (exactly one). `outputVoltageFrom` `regulationSetpoint`
+    (a one-value enum, on purpose) = V_OUT is the output the circuit regulates (V_ref × the FB divider), for a part with no
+    output-sense pin (TPS62821 p9 Eq. 1, k = 450 ns, FB only).
+  - New form `{form: outputOverInputAtSwitchingFrequency, inputPin, outputPin | outputVoltageFrom}`: t_ON = V_OUT / (V(inputPin)
+    × f_SW), f_SW the part's own frequency (`electrical.oscillator.fixedFrequency`, or the `fixedFrequency` of the
+    `pinSelection` setting the circuit selects). No `k` (TPS62903 / TPS629210-Q1, 2.5 or 1 MHz on MODE/S-CONF).
+- Examples: `lm5161-q1-cot-fpwm-ripple.json` (FPWM `openLevel` low; low = `autoLightLoad` + `internalEmulated`, high = `fromVoltage`
+  3 V min + `forcedPwm` + `external`; k = 1.008e-10 with the four p6 rows) and `lm5017-cot-integrated-switches.json` (four
+  SNVS783K p5 rows beside k = 1e-10).
 - `electrical.fixedOutput` `{voltage*, sensePin*}`: internal divider, used instead of `referenceVoltage` + external divider.
 - `electrical.modePin`, logic form `{pin*, levels*: [{logicLevel: low, lightLoad}, {logicLevel: high, fromVoltage, lightLoad}]}`, exactly
   these two in this order, `lightLoad` `forcedPwm` | `autoLightLoad`: what each level of a logic mode pin selects (LM5160 FPWM
   low = diode emulation, high = forced PWM). `fromVoltage` (dWT, V) is the printed voltage above which the pin reads high (LM5122
-  1.24 V); absent = not recorded. The resistor-strapped form is below.
-- `validate.py` additionally checks the switch counts above, and that `drainPin` / `sourcePin`, the on/off-time law pins,
-  `modePin.pin` and `fixedOutput.sensePin` name a pin of the part.
+  1.24 V); absent = not recorded. The resistor-strapped form is below. Logic form only (ruling 216): `openLevel` `low` | `high` is
+  the level an unconnected (floating) pin reads as, where the sheet prints it (LM5161-Q1 p16 Table 2: "GND or Floating (High Z)"
+  = 0, so `low`); absent = not printed, and a consumer then refuses an open pin. A level may state `rippleSource` (see
+  `selectedByModePin` above); absent = that level does not change it.
+- `validate.py` additionally checks the switch counts above (including at most one `clamp` per channel), and that `drainPin` /
+  `sourcePin` / `inputPin`, the on/off-time law pins, `modePin.pin` and `fixedOutput.sensePin` name a pin of the part, and that
+  `inputPin` appears only on `powerStage` parts.
 
 **Four-switch buck-boost controllers (ABT #3543, Alf approved 2026-12-10; LM5175 SNVSA37A, LM5175-Q1 SNVSAD9, LM5176 SNVSAI1D).**
 - `controlLaw` `fourSwitchBuckBoost` (it has no ideal model). One PWM
@@ -372,6 +419,15 @@ SLUSCA8A, UCC28710 SLUSB86C, UCC28722 SLUSBL7B, UCC28730 SLUSBL5A, UCC28740 SLUS
   advice on component values (TPS40210: R 100 kΩ–1 MΩ, accuracy degrades below C = 47 pF) has no field and is not checked.
 - `frequencyRange` (an equation's `validRange`) needs **at least one** bound; an absent bound is not printed (LM5121 "up to
   1 MHz" → `{maximum: 1e6}`), never a test condition in its place. A consumer checks the stated bounds only.
+  Ruling 216 (2026-12-22): where the sheet prints the equation but **no frequency range at all**, `validRange` is
+  `{notPrinted: true}` (a `const true` marker, never beside `minimum` / `maximum`; TPS23730 SLVSE09 p25 R_FRS[kΩ] = 15000 /
+  f_SW[kHz] → `inverseR` k = 1.5e10, `validRange {notPrinted: true}`, with the p8 row 223 / 248 / 273 kHz at 60.4 kΩ as
+  `frequencyAccuracy`). A consumer computes the frequency and labels the result with a typed "range not printed" note; it never
+  invents a bound.
+- `electrical.oscillator.frequencyEquation` form `inverseRPlusConstant` `{k, f0, validRange}` (ruling 216): f = k/R + f0, `k`
+  Hz·Ω > 0, `f0` Hz signed, for `resistor` parts (also inside a `pinSelection` setting). LM73605-Q1 SNVSB12B p20 Eq. 13
+  R_T[kΩ] = 1 / (f_SW[kHz] × 2.675e-5 − 0.0007) → k = 3.738e10, f0 = +26.17e3 (at 115 kΩ f = 351 kHz; Table 8-1 prints 350). A
+  simulator refuses when f ≤ 0.
 - `electrical.oscillator.frequencyAccuracy` `{frequency*, conditions*}` (2026-12-12 ruling), optional, only for a part programmed
   by R and / or C (the schema refuses it on `fixed` and `variable`): the electrical-characteristics row that prints f_SW at a
   stated timing component. `frequency` is the row's printed minimum / typical / maximum as a `dimensionWithTolerance` in Hz (an
@@ -407,6 +463,11 @@ Pin rules marked (v) are checked by `validate.py` (`gaps1221_problems`), not by 
    fixedFrequency | frequencyCurve | frequencyEquation, frequencyAccuracy}` — the frequency law is chosen by the level a pin is
    tied to (LM5141 SNVSAU0 p13: OSC to VDDA = 2.2 MHz law, to AGND = 440 kHz; thresholds 2.0 V min / 0.8 V max, p6). With it,
    the top-level law fields are absent. (v) the pin is a pin of the part.
+   **Fixed-only selection (ruling 216):** with `programming: fixed` and `pinSelection`, every setting is a printed
+   `fixedFrequency` and nothing else (no `frequencyEquation`, `frequencyCurve`, `programmingWindow` or `frequencyAccuracy`),
+   there is no `programmingPin`, and the top-level `fixedFrequency` is absent (it lives in the settings). LM5140-Q1 SNVSA02A:
+   OSC to AGND = 410 / 440 / 470 kHz, OSC to VDDA = 2.06 / 2.2 / 2.34 MHz (p9), thresholds 0.4 V max / 2.4 V min (p7), no
+   programming component; example `lm5140-q1-fixed-pin-selected.json`. `variable` with `pinSelection` stays refused.
    A setting may carry **`programmingWindow {minimum, maximum}`** (Ω; at least one bound, an absent bound = not printed): the
    range of the programming resistor inside which it sets the frequency through the setting's `frequencyEquation` /
    `frequencyCurve`; outside it, and with the pin open or grounded, the part runs on the setting's `fixedFrequency`, which is
@@ -483,7 +544,7 @@ Examples: `tps40210-current-mode-boost.json` (disable, resistive soft-start, sen
 | `pfc` | PFC controllers | `multiplierInput`, `lineFeedforward`, `frequencyFoldbackFloor`, `valleySwitching` |
 | `loadLine` | multiphase VR | droop `slope`, `dcrSenseSupported` |
 | `synchronization` | parallelable / interleaved | `role` (master/slave), `frequencyMultiplier`, `phaseShift` (degrees: delay of the chip's sync output, pin function `syncOut`, relative to its own switching cycle) |
-| `integratedPowerStage` | GaN/Si power-stage ICs, controllers with an internal FET | `semiconductorRef` → a SAS device (CTAS owns only the driver/protection half; FET physics live in SAS), or, when no SAS record exists for a FET that lives only inside the controller, `onResistancePoints[]` (`{onResistance*` PEAS `dimensionWithTolerance` ohm, typical in `nominal` / bound in `maximum`, `junctionTemperature` °C, `gateDriveVoltage` V, `drainCurrent` A`}`, one row per printed condition; TPS92515: 290 mΩ typ / 500 mΩ max at V_BOOT 5 V, 25 °C, 200 mA). The two are mutually exclusive; `switchCount`. A converter IC lists each switch with its pins, role and current limits in `switches[]` (ABT #3541, see the behavioural section) |
+| `integratedPowerStage` | GaN/Si power-stage ICs, controllers with an internal FET | `semiconductorRef` → a SAS device (CTAS owns the driver/protection half; FET physics live in SAS), or, when no SAS record exists for a FET that lives only inside the controller, `onResistancePoints[]` (`{onResistance*` PEAS `dimensionWithTolerance` ohm, typical in `nominal` / bound in `maximum`, `junctionTemperature` °C, `gateDriveVoltage` V, `drainCurrent` A`}`, one row per printed condition; TPS92515: 290 mΩ typ / 500 mΩ max at V_BOOT 5 V, 25 °C, 200 mA). In this single-FET top-level form the two are mutually exclusive; `switchCount`. A converter IC or power stage lists each switch with its pins, role, current limits and (ruling 216) optional `semiconductorRef` / `semiconductorDie` beside its `onResistancePoints` in `switches[]` (ABT #3541, see the behavioural section) |
 | `ledDriver` | `ledDriver` only (2026-12-05; the schema refuses it on any other category) | `regulatedQuantity` (`outputCurrent`), `dimmingMethods[]` (unique: `analog` / `pwm` / `shuntFet` / `none`), `currentSenseThreshold` (PEAS `dimensionWithTolerance`, V, at the full-scale setting), `analogDimmingGain` (V/V), `analogDimmingRange` (`dimensionWithTolerance`, V). The switching law stays in `function.modulation` / `intendedTopologies` / `electrical.oscillator` (TPS92515: `constantOffTime`, `buckConverter`) |
 | `hotSwap` (addition) | `highSideSwitch` | `currentSenseRatio` (PEAS `dimensionWithTolerance`, dimensionless k_ILIS = I_LOAD / I_SENSE of a current-output sense pin; a voltage-output monitor stays `currentMonitorGain`, V/A). The block's other fields serve `highSideSwitch` and `powerMux` unchanged (`currentLimit`, `onResistance`, `reverseBlocking`, `faultResponse`) |
 | `chargePump` | `chargePump` only (refused on any other category) | `conversionRatios[]` (signed V_OUT/V_IN, unique, non-zero: -1 inverter, 2 doubler, 0.5 step-down; several for multi-mode pumps), `regulation` (`unregulated` / `regulated`), `outputVoltage` (V, fixed regulated parts), `adjustableRange` (`dimensionWithTolerance`, V), `maxOutputCurrent` (A), `outputResistance` (`dimensionWithTolerance`, ohm, unregulated pumps), `flyingCapacitorCount`. Input rail = `supplyVoltage`; pump clock = `switchingFrequencyMin/Max`; `intendedTopologies` stays absent |
@@ -499,14 +560,14 @@ Examples: `tps40210-current-mode-boost.json` (disable, resistive soft-start, sen
 
 - **UVLO is not a protection row.** It is an operating boundary carried by `electrical.uvlo[]` (start/stop/side), never as `protections[].kind = "uvlo"` — so it is never double-modelled. `uvlo` is an array because isolated drivers and integrated-half-bridge LLC parts have more than one domain.
 - **Switching frequency is a min/max pair** (`switchingFrequencyMin`/`Max`), not a scalar. Fixed-frequency parts set `min == max`; LLC sets the regulation band (max = soft-start sweep top).
-- **The oscillator relation belongs to the part, the frequency to the design.** `electrical.oscillator.programming` says how f_SW is set (`fixed` / `resistor` / `capacitor` / `resistorCapacitor` / `variable`). A `fixed` part states `fixedFrequency` (a `dimensionWithTolerance`); an R/C-programmed part records the datasheet's own f_SW-vs-R_T (or C_T) table as a PEAS `curve` in `frequencyCurve` (never a fitted constant) plus the `programmingPin`, and a consumer reads f_SW at the circuit's actual R_T, throwing outside the curve; a `variable` part (quasi-resonant, constant on-time) carries neither. The schema enforces these pairings. Where the sheet prints only an EQUATION (TPS40200: f = 1/(0.105·R·C)), it goes in `frequencyEquation`, a closed set of forms with constants as printed (SI) and the sheet's `validRange` (Hz): `inverseRC` f = 1/(k·R·C) and `polynomialRC` 1/R = kFC·f·C + kF2·f² + kF·f + k0 + kC·C + kC2·C² (solved for f) for `resistorCapacitor`, `inverseR` f = k/R, `powerR` f = k·R^(−n), `reciprocalLinearR` f = 1/(a·R + b), `inverseROffset` f = k/(R + r0) and `inverseAffineR` 1/f = a + b·R for `resistor`, `inverseC` f = k/C for `capacitor`. The `validRange` needs at least one bound; an absent bound is not printed. `frequencyAccuracy` records the printed f_SW minimum / typical / maximum at a stated R_T / C_T. Never a constant fitted to a curve; a form not listed is a schema gap.
+- **The oscillator relation belongs to the part, the frequency to the design.** `electrical.oscillator.programming` says how f_SW is set (`fixed` / `resistor` / `capacitor` / `resistorCapacitor` / `variable`). A `fixed` part states `fixedFrequency` (a `dimensionWithTolerance`); an R/C-programmed part records the datasheet's own f_SW-vs-R_T (or C_T) table as a PEAS `curve` in `frequencyCurve` (never a fitted constant) plus the `programmingPin`, and a consumer reads f_SW at the circuit's actual R_T, throwing outside the curve; a `variable` part (quasi-resonant, constant on-time) carries neither. The schema enforces these pairings. Where the sheet prints only an EQUATION (TPS40200: f = 1/(0.105·R·C)), it goes in `frequencyEquation`, a closed set of forms with constants as printed (SI) and the sheet's `validRange` (Hz): `inverseRC` f = 1/(k·R·C) and `polynomialRC` 1/R = kFC·f·C + kF2·f² + kF·f + k0 + kC·C + kC2·C² (solved for f) for `resistorCapacitor`, `inverseR` f = k/R, `powerR` f = k·R^(−n), `reciprocalLinearR` f = 1/(a·R + b), `inverseROffset` f = k/(R + r0), `inverseRPlusConstant` f = k/R + f0 and `inverseAffineR` 1/f = a + b·R for `resistor`, `inverseC` f = k/C for `capacitor`. The `validRange` needs at least one bound, or `notPrinted: true` when the sheet prints no range at all; an absent bound is not printed. `frequencyAccuracy` records the printed f_SW minimum / typical / maximum at a stated R_T / C_T. Never a constant fitted to a curve; a form not listed is a schema gap.
 - **Gate-driver input thresholds** are `gateDrive.inputThresholdHigh` / `inputThresholdLow` (V_IH / V_IL, in V) with `inputLogic` (`cmos` / `ttl` fixed thresholds, or `vddReferenced`). For `vddReferenced`, `inputThresholdSupplyVoltage` (the VDD the thresholds were stated at) is required, so a consumer can scale them.
 - **`maxDutyCycle` carries the number; `maxDutyCycleClampType` carries the mechanism** (`toggleFlipFlop` structural 50 % vs `programmable` vs `none`). They are not redundant.
 - **Multi-edge dead times** use `gateDrive.deadTimes[]` (named edges `legAB`/`legCD`/`primaryToSyncRectifier`…); single-edge parts use the scalar `electrical.deadTime`.
 - **Digital-ness is implied** by `digitalInterface.digitalControl`, not by a `modulation = "digital"` value — a digital controller still names its underlying law (e.g. `peakCurrentMode`).
 - **PMBus `READ_*` commands map 1:1 onto `telemetry[]` flags**, so there is no free-string supported-command list.
 - **An LDO's input rail IS its supply rail.** The `linearRegulator` sub-object therefore carries no input-voltage field: the operating input range is the common `electrical.supplyVoltage` (abs-max input: `supplyVoltageAbsoluteMax`), the adjustable part's feedback reference is the common `electrical.referenceVoltage`/`referenceTolerance`, and ground/quiescent current is the common `electrical.quiescentCurrent`. Enable pin → `pins[]` (`enable`); current limit / thermal shutdown → `protections[]` (`ocp`/`otp`). Condition-qualified scalars carry their condition (`dropoutVoltage` + `dropoutVoltageTestCurrent`, `psrr` + `psrrFrequency`, `outputNoise` + `outputNoiseBand`). `dropoutVoltage` is a PEAS `dimensionWithTolerance` (as is the series-reference `voltageReference.dropoutVoltage`): `nominal` = the datasheet typical, `maximum` = the guaranteed maximum, `minimum` = the guaranteed minimum when one is printed — record only what the datasheet prints (TLV75733P: typical 0.3 V, maximum 0.425 V at 1 A, −40…85 °C). Consumers resolve it with `resolve_dimensional_values`; a check that needs the guarantee asks for the `maximum` end explicitly. Field set surveyed from TI TPS7A47 / TLV757P, ADI LT3045, onsemi NCP1117. `linearRegulator` is a switching-frequency-free category: the design seed does NOT require `topology`/`switchingFrequency` for it.
-- **GaN/Si power-stage FET physics are not duplicated** — `integratedPowerStage.semiconductorRef` points at the SAS record. Only when no SAS record exists (a FET that exists only inside the controller) does `integratedPowerStage.onResistancePoints[]` hold its printed R_DS(on), and nothing else: Qg, Coss, VDS stay in SAS, and a part that prints them gets a SAS record.
+- **GaN/Si power-stage FET physics are not duplicated** — `integratedPowerStage.semiconductorRef` points at the SAS record. Only when no SAS record exists (a FET that exists only inside the controller) does `integratedPowerStage.onResistancePoints[]` hold its printed R_DS(on), and nothing else: Qg, Coss, VDS stay in SAS, and a part that prints them gets a SAS record. The one duplication allowed (ruling 216) is per switch: `switches[].onResistancePoints` may stand beside `switches[].semiconductorRef`, because the CTAS converter lowers from the printed rows and may not read SAS; the 25 °C row must equal the SAS `onResistance`.
 - **`ledDriver`** is the category of a part that regulates a current into a string of LEDs (analog and/or PWM dimming). Only that category may carry `electrical.ledDriver`.
 - **A charge pump has no inductor topology.** `chargePump` parts leave `function.intendedTopologies` absent (the PEAS topology enum mirrors MAS's magnetic topologies) and state their conversion ratio(s) in `electrical.chargePump.conversionRatios` instead. Inductor-based buck-boost parts are NOT charge pumps: non-inverting (4-switch / H-bridge) buck-boost is `fourSwitchBuckBoostConverter`, inverting is `invertingBuckBoostConverter`.
 - **Switch categories, by what the part does to the load:** `loadSwitch` connects a load to a rail with controlled inrush and no current limit; `eFuse` protects an input rail (current limit / circuit breaker, integrated FET); `hotSwapController` does the same with an external FET; `highSideSwitch` drives a load (lamp, solenoid, heater) through an integrated protected FET with a current-sense output; `powerMux` picks one of several input rails (`channelCount` = number of inputs); `idealDiodeController` makes a pass FET act as a diode.

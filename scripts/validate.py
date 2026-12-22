@@ -37,6 +37,12 @@ Four gates:
      ideal, part-less model; the retired places (slopeRamp, modeSelect, modeStrap, gateDrive.bootstrap, brownOut,
      thetaJA / thetaJC, inverseAffineR, primarySideRegulated.leadingEdgeBlanking) are refused; new blocks output,
      shutdownCurrent, batteryCharger, supervisor.
+ 12. Alf ruling 216 (2026-12-22): integratedSwitch semiconductorRef may stand beside onResistancePoints and
+     semiconductorDie needs semiconductorRef; role clamp (at most one per channel, peak limits only) and inputPin (a pin
+     of the part, powerStage parts only); constant-on-time rippleSource selectedByModePin (logic modePin whose every
+     level states its rippleSource, openLevel), onTimeLaw.printedPoints, outputOverInput with outputVoltageFrom, form
+     outputOverInputAtSwitchingFrequency; fixed-only oscillator pinSelection; frequencyRange.notPrinted; frequency form
+     inverseRPlusConstant.
 """
 import glob
 import json
@@ -379,10 +385,13 @@ def switch_problems(c):
             problems.append(f"integratedPowerStage.switchCount = {ips['switchCount']} but switches[] has {len(sw)} items")
         channels = dsi.get("function", {}).get("channelCount", 1)
         per = {}
+        category = dsi.get("function", {}).get("category")
         for i, s_ in enumerate(sw):
-            for k in ("drainPin", "sourcePin"):
+            for k in ("drainPin", "sourcePin", "inputPin"):
                 if k in s_:
                     wanted.append((f"electrical.integratedPowerStage.switches[{i}].{k}", s_[k]))
+            if "inputPin" in s_ and category != "powerStage":
+                problems.append(f"switches[{i}].inputPin on a {category!r} part (powerStage parts only)")
             ch = s_.get("converterChannel")
             if channels > 1 and ch is None:
                 problems.append(f"switches[{i}] has no converterChannel on a part with channelCount {channels}")
@@ -394,6 +403,8 @@ def switch_problems(c):
                 problems.append(f"channel {ch}: {roles.count('main')} main switches (exactly one)")
             if roles.count("synchronous") > 1:
                 problems.append(f"channel {ch}: {roles.count('synchronous')} synchronous switches (at most one)")
+            if roles.count("clamp") > 1:
+                problems.append(f"channel {ch}: {roles.count('clamp')} clamp switches (at most one)")
     problems += [f"{where} = {pin!r} is not in datasheetInfo.pins[].name" for where, pin in wanted if pin not in names]
     return problems
 
@@ -715,7 +726,7 @@ def main():
         ("integratedPowerStage", True,  {"switches": [{**sws[0], "converterChannel": 1}, {**sws[0], "converterChannel": 2}]}),
         ("integratedPowerStage", False, {"switches": [{**sws[0], "currentLimits": [va]}]}),    # valley on main
         ("integratedPowerStage", False, {"switches": [sws[0], {**sws[1], "currentLimits": [pk]}]}),  # peak on synchronous
-        ("integratedPowerStage", False, {"switches": [{**sws[0], "semiconductorRef": "X"}]}),  # ref + rows
+        ("integratedPowerStage", True,  {"switches": [{**sws[0], "semiconductorRef": "X"}]}),  # ref + rows: allowed since Alf ruling 216
         ("integratedPowerStage", False, {"switches": [{**sws[0], "role": "highSide"}]}),
         ("integratedPowerStage", True,  {"switches": [{**sws[0], "offStateLeakage": {"current": {"maximum": 1e-6}, "voltage": 42},
                                                        "bodyDiode": {"forwardVoltage": {"nominal": 0.7}, "current": 1}}]}),
@@ -1480,6 +1491,108 @@ def main():
     ch_bad = json.loads(json.dumps(ch_part)); ch_bad["manufacturerInfo"]["datasheetInfo"]["controlLaw"] = pcm_p
     ch_bad2 = json.loads(json.dumps(ch_part)); ch_bad2["manufacturerInfo"]["datasheetInfo"]["electrical"]["softStart"] = ss_r
     cases += [("@root", True, ch_part), ("@root", False, ch_bad), ("@root", False, ch_bad2)]
+    # Alf ruling 216 (2026-12-22, ABT #3049). Numbers are test inputs, not part data.
+    sref = "TAS/data/mosfets.ndjson?partNumber=LMG2610"
+    pk_ls = {"kind": "peak", "current": {"minimum": 5.4, "nominal": 5.9, "maximum": 6.4}}
+    va_s = {"kind": "valley", "current": {"nominal": 2.5}}
+    ls_m = {"role": "main", "drainPin": "SW", "sourcePin": "SL", "inputPin": "INL", "onResistancePoints": [rds], "currentLimits": [pk_ls]}
+    hs_c = {"role": "clamp", "drainPin": "DH", "sourcePin": "SW", "inputPin": "INH", "onResistancePoints": [rds],
+            "currentLimits": [{"kind": "peak", "current": {"minimum": 3, "nominal": 3.5, "maximum": 4}}]}
+    cases += [
+        # proposal 1: SAS link
+        ("integratedPowerStage", True,  {"switches": [{**ls_m, "semiconductorRef": sref, "semiconductorDie": "Low-side"}]}),
+        ("integratedPowerStage", True,  {"switches": [{"role": "main", "drainPin": "D", "sourcePin": "S", "semiconductorRef": sref}]}),
+        ("integratedPowerStage", False, {"switches": [{**ls_m, "semiconductorDie": "Low-side"}]}),            # die without ref
+        ("integratedPowerStage", False, {"switches": [{**ls_m, "semiconductorRef": ""}]}),
+        ("integratedPowerStage", False, {"switches": [{**ls_m, "semiconductorRef": sref, "semiconductorDie": ""}]}),
+        ("integratedPowerStage", False, {"semiconductorRef": sref, "onResistancePoints": [rds]}),              # single-FET form stays exclusive
+        # proposal 2: clamp role, peak on a clamp, inputPin
+        ("integratedPowerStage", True,  {"switchCount": 2, "switches": [ls_m, hs_c]}),
+        ("integratedPowerStage", True,  {"switches": [ls_m, {**hs_c, "currentLimits": [{**pk_ls}]}, sws[1]]}),   # main + clamp + synchronous
+        ("integratedPowerStage", False, {"switches": [ls_m, {**hs_c, "currentLimits": [va_s]}]}),                 # valley on a clamp
+        *(("integratedPowerStage", False, {"switches": [ls_m, {**hs_c, "currentLimits": [{"kind": k, "current": {"nominal": -1}}]}]})
+          for k in ("negative", "zeroCross")),
+        ("integratedPowerStage", False, {"switches": [ls_m, hs_c, hs_c]}),                                       # two clamps
+        ("integratedPowerStage", False, {"switches": [hs_c]}),                                                   # clamp without main
+        ("integratedPowerStage", True,  {"switches": [{**ls_m, "converterChannel": 1}, {**hs_c, "converterChannel": 1}]}),
+        ("integratedPowerStage", False, {"switches": [{**ls_m, "inputPin": ""}]}),
+        ("integratedPowerStage", False, {"switches": [{**ls_m, "role": "activeClamp"}]}),
+    ]
+    fp_lo = {"logicLevel": "low", "lightLoad": "autoLightLoad", "rippleSource": "internalEmulated"}
+    fp_hi = {"logicLevel": "high", "fromVoltage": {"minimum": 3}, "lightLoad": "forcedPwm", "rippleSource": "external"}
+    fpwm = {"pin": "FPWM", "openLevel": "low", "levels": [fp_lo, fp_hi]}
+    cot_m = {**cot_p, "rippleSource": "selectedByModePin"}
+    pts = [{"onTime": {"minimum": 420e-9, "nominal": 540e-9, "maximum": 665e-9}, "inputVoltage": 24, "programmingResistance": 100e3},
+           {"onTime": {"nominal": 270e-9}, "inputVoltage": 48, "programmingResistance": 100e3}]
+    ooi = {"form": "outputOverInput", "k": 450e-9, "inputPin": "VIN"}
+    ofs = {"form": "outputOverInputAtSwitchingFrequency", "inputPin": "VIN"}
+    cases += [
+        # 3a: ripple source selected by the mode-pin level
+        ("@root", True,  on_part(cot_m, modePin=fpwm)),
+        ("@root", False, on_part(cot_m)),                                                                        # no modePin
+        ("@root", False, on_part(cot_m, modePin={**fpwm, "levels": [{k: v for k, v in fp_lo.items() if k != "rippleSource"}, fp_hi]})),
+        ("@root", False, on_part(cot_m, modePin={"pin": "MODE", "sourceCurrent": {"nominal": 1e-5},
+                                                 "levels": [{"fromVoltage": None, "lightLoad": "ccm"}]})),      # strapped pin
+        ("@root", True,  on_part(cot_p, modePin=fpwm)),                                                          # levels may state it anyway
+        ("controlLaw", False, {**cot_p, "rippleSource": "selectedByPin"}),
+        ("modePin", True,  fpwm),
+        ("modePin", False, {**fpwm, "openLevel": "floating"}),
+        ("modePin", False, {**fpwm, "levels": [{**fp_lo, "rippleSource": "selectedByModePin"}, fp_hi]}),        # a level never defers again
+        ("modePin", False, {"pin": "MODE", "openLevel": "low", "sourceCurrent": {"nominal": 1e-5},
+                            "levels": [{"fromVoltage": None, "lightLoad": "ccm"}]}),                             # openLevel: logic form only
+        # 3b: printed points beside the law
+        ("onTimeLaw", True,  {**law, "printedPoints": pts}),
+        ("onTimeLaw", False, {**law, "printedPoints": []}),
+        ("onTimeLaw", False, {**law, "printedPoints": [{"onTime": {"nominal": 270e-9}, "inputVoltage": 48}]}),   # no R_ON
+        ("onTimeLaw", False, {**law, "printedPoints": [{**pts[0], "outputVoltage": 3.3}]}),
+        ("onTimeLaw", False, {**law, "printedPoints": [{**pts[0], "onTime": 540e-9}]}),                         # bare number
+        ("onTimeLaw", True,  {**ooi, "outputPin": "VOS", "printedPoints": [{"onTime": {"nominal": 150e-9}, "inputVoltage": 12, "outputVoltage": 4}]}),
+        ("onTimeLaw", False, {**ooi, "outputPin": "VOS", "printedPoints": [{"onTime": {"nominal": 150e-9}, "inputVoltage": 12}]}),
+        ("onTimeLaw", False, {"form": "fixed", "onTime": {"nominal": 1e-7}, "printedPoints": pts}),
+        # 3c-4: V_OUT from the regulation setpoint
+        ("onTimeLaw", True,  {**ooi, "outputVoltageFrom": "regulationSetpoint"}),
+        ("onTimeLaw", False, ooi),                                                                               # neither
+        ("onTimeLaw", False, {**ooi, "outputPin": "VOS", "outputVoltageFrom": "regulationSetpoint"}),          # both
+        ("onTimeLaw", False, {**ooi, "outputVoltageFrom": "feedbackPin"}),
+        # 3c-5: on-time at the switching frequency
+        ("onTimeLaw", True,  {**ofs, "outputVoltageFrom": "regulationSetpoint"}),
+        ("onTimeLaw", True,  {**ofs, "outputPin": "VOS"}),
+        ("onTimeLaw", False, ofs),
+        ("onTimeLaw", False, {**ofs, "outputPin": "VOS", "k": 1}),
+        # 3c-1: fixed-only pin selection
+        ("oscillator", True,  {"programming": "fixed", "pinSelection": {"pin": "OSC", "settings": [
+            {"logicLevel": "low", "fixedFrequency": {"minimum": 410e3, "nominal": 440e3, "maximum": 470e3}, "threshold": {"maximum": 0.4}},
+            {"logicLevel": "high", "fixedFrequency": {"minimum": 2.06e6, "nominal": 2.2e6, "maximum": 2.34e6}, "threshold": {"minimum": 2.4}}]}}),
+        ("oscillator", False, {"programming": "fixed", "programmingPin": "OSC", "pinSelection": {"pin": "OSC", "settings": [
+            {"logicLevel": "low", "fixedFrequency": {"nominal": 440e3}}, {"logicLevel": "high", "fixedFrequency": {"nominal": 2.2e6}}]}}),
+        ("oscillator", False, {"programming": "fixed", "pinSelection": {"pin": "OSC", "settings": [
+            {"logicLevel": "low", "fixedFrequency": {"nominal": 440e3}},
+            {"logicLevel": "high", "frequencyEquation": {"form": "inverseR", "k": 1e10, "validRange": {"maximum": 2.2e6}}}]}}),
+        ("oscillator", False, {"programming": "fixed", "fixedFrequency": {"nominal": 440e3}, "pinSelection": {"pin": "OSC", "settings": [
+            {"logicLevel": "low", "fixedFrequency": {"nominal": 440e3}}, {"logicLevel": "high", "fixedFrequency": {"nominal": 2.2e6}}]}}),
+        ("oscillator", False, {"programming": "variable", "pinSelection": {"pin": "OSC", "settings": [
+            {"logicLevel": "low", "fixedFrequency": {"nominal": 440e3}}, {"logicLevel": "high", "fixedFrequency": {"nominal": 2.2e6}}]}}),
+        # 3c-2: no printed range
+        ("frequencyRange", True,  {"notPrinted": True}),
+        ("frequencyRange", False, {"notPrinted": False}),
+        ("frequencyRange", False, {"notPrinted": True, "maximum": 1e6}),
+        ("frequencyRange", False, {"notPrinted": True, "minimum": 1e5}),
+        ("oscillator", True,  {"programming": "resistor", "programmingPin": "FRS",
+                               "frequencyEquation": {"form": "inverseR", "k": 1.5e10, "validRange": {"notPrinted": True}},
+                               "frequencyAccuracy": {"frequency": {"minimum": 223e3, "nominal": 248e3, "maximum": 273e3},
+                                                     "conditions": {"timingResistance": 60.4e3}}}),
+        # 3c-3: f = k / R + f0
+        ("oscillator", True,  {"programming": "resistor", "programmingPin": "RT",
+                               "frequencyEquation": {"form": "inverseRPlusConstant", "k": 3.738e10, "f0": 26.17e3, "validRange": {"maximum": 2.2e6}}}),
+        ("oscillator", False, {"programming": "resistor", "programmingPin": "RT",
+                               "frequencyEquation": {"form": "inverseRPlusConstant", "k": 3.738e10, "validRange": {"maximum": 2.2e6}}}),  # f0 missing
+        ("oscillator", False, {"programming": "capacitor", "programmingPin": "CT",
+                               "frequencyEquation": {"form": "inverseRPlusConstant", "k": 3.738e10, "f0": 26.17e3, "validRange": {"maximum": 2.2e6}}}),
+        ("oscillator", True,  {"programming": "resistor", "programmingPin": "RT", "pinSelection": {"pin": "OSC", "settings": [
+            {"logicLevel": "low", "fixedFrequency": {"nominal": 440e3}, "programmingWindow": {"maximum": 9e4},
+             "frequencyEquation": {"form": "inverseRPlusConstant", "k": 3.738e10, "f0": 26.17e3, "validRange": {"maximum": 2.2e6}}},
+            {"logicLevel": "high", "fixedFrequency": {"nominal": 2.2e6}}]}}),
+    ]
     for name, ok, inst in cases:
         ref = "https://psma.com/ctas/controller.json" if name == "@root" else C + name
         v = Draft202012Validator({"$ref": ref}, registry=registry)
@@ -1725,6 +1838,25 @@ def main():
         (False, mkg(law={"controlScheme": "voltageModePWM", "lineDutyLimiter": {"pin": "UVLO", "points": [{"voltage": 2.92}, {"voltage": 1.3}]}})),
         (False, mkg(law={"controlScheme": "voltageModePWM", "lineDutyLimiter": {"pin": "UVLOX", "points": [{"voltage": 1.3}, {"voltage": 2.92}]}})),
         (True,  mkg(law=cfl)),
+    ]
+    # Alf ruling 216: clamp count per channel and switches[].inputPin (a pin of the part, powerStage parts only)
+    hpins = [{"pin": str(i + 1), "name": n, "function": f} for i, (n, f) in enumerate([
+        ("SW", "switchNode"), ("SL", "ground"), ("DH", "vin"), ("INL", "logicInput"), ("INH", "logicInput")])]
+    def mkh(switches, category="powerStage", channels=None):
+        c = mk(hpins, {"integratedPowerStage": {"switches": switches}})
+        c["manufacturerInfo"]["datasheetInfo"]["function"] = {"category": category, **({"channelCount": channels} if channels else {})}
+        return c
+    hm = {"role": "main", "drainPin": "SW", "sourcePin": "SL", "inputPin": "INL"}
+    hc = {"role": "clamp", "drainPin": "DH", "sourcePin": "SW", "inputPin": "INH"}
+    pin_cases += [
+        (True,  mkh([hm, hc])),
+        (False, mkh([hm, {**hc, "inputPin": "INX"}])),                                        # inputPin not listed
+        (False, mkh([hm, hc], category="pwmController")),                                     # inputPin on a converter IC
+        (True,  mkh([{k: v for k, v in s_.items() if k != "inputPin"} for s_ in (hm, hc)], category="pwmController")),
+        (True,  mkh([{**hm, "converterChannel": 1}, {**hc, "converterChannel": 1},
+                     {**hm, "converterChannel": 2}, {**hc, "converterChannel": 2}], channels=2)),
+        (False, mkh([{**hm, "converterChannel": 1}, {**hc, "converterChannel": 1}, {**hc, "converterChannel": 1},
+                     {**hm, "converterChannel": 2}], channels=2)),                             # two clamps on channel 1
     ]
     pin_cases += [(False, mkg(law={**cfl, blk: {**cfl[blk], k: "NOPE"}})) for blk, k in (
         ("cascodeDrive", "sourceDrivePin"), ("cascodeDrive", "gateBiasPin"), ("peakCurrent", "programmingPin"), ("feedback", "pin"), ("valley", "pin"))]

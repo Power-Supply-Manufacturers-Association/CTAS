@@ -1,0 +1,227 @@
+{
+    "inputs": {
+        "designRequirements": {
+            "name": "Constant-on-time synchronous buck, FPWM pin choosing the light-load mode and the ripple source",
+            "category": "pwmController",
+            "topology": "buckConverter",
+            "modulation": "constantOnTime",
+            "switchingFrequency": {
+                "nominal": 300000.0
+            }
+        }
+    },
+    "controller": {
+        "manufacturerInfo": {
+            "name": "Texas Instruments",
+            "reference": "LM5161-Q1",
+            "status": "production",
+            "datasheetUrl": "https://www.ti.com/lit/ds/symlink/lm5161-q1.pdf",
+            "datasheetInfo": {
+                "part": {
+                    "deviceType": "controller",
+                    "partNumber": "LM5161-Q1"
+                },
+                "function": {
+                    "category": "pwmController",
+                    "intendedTopologies": [
+                        "buckConverter"
+                    ],
+                    "modulation": "constantOnTime",
+                    "channelCount": 1
+                },
+                "electrical": {
+                    "referenceVoltage": {
+                        "minimum": 1.975,
+                        "nominal": 2.0,
+                        "maximum": 2.015
+                    },
+                    "modePin": {
+                        "pin": "FPWM",
+                        "openLevel": "low",
+                        "levels": [
+                            {
+                                "logicLevel": "low",
+                                "lightLoad": "autoLightLoad",
+                                "rippleSource": "internalEmulated"
+                            },
+                            {
+                                "logicLevel": "high",
+                                "fromVoltage": {
+                                    "minimum": 3.0
+                                },
+                                "lightLoad": "forcedPwm",
+                                "rippleSource": "external"
+                            }
+                        ]
+                    },
+                    "integratedPowerStage": {
+                        "switchCount": 2,
+                        "switches": [
+                            {
+                                "role": "main",
+                                "drainPin": "VIN",
+                                "sourcePin": "SW",
+                                "onResistancePoints": [
+                                    {
+                                        "onResistance": {
+                                            "nominal": 0.58
+                                        },
+                                        "junctionTemperature": 25,
+                                        "gateDriveVoltage": 7,
+                                        "drainCurrent": 0.5
+                                    }
+                                ],
+                                "currentLimits": [
+                                    {
+                                        "kind": "peak",
+                                        "current": {
+                                            "minimum": 1.3,
+                                            "nominal": 1.61,
+                                            "maximum": 1.9
+                                        }
+                                    }
+                                ]
+                            },
+                            {
+                                "role": "synchronous",
+                                "drainPin": "SW",
+                                "sourcePin": "PGND",
+                                "onResistancePoints": [
+                                    {
+                                        "onResistance": {
+                                            "nominal": 0.24
+                                        },
+                                        "junctionTemperature": 25,
+                                        "drainCurrent": 0.5
+                                    }
+                                ]
+                            }
+                        ]
+                    }
+                },
+                "controlLaw": {
+                    "controlScheme": "constantOnTime",
+                    "onTimeLaw": {
+                        "form": "inverseInput",
+                        "k": 1.008e-10,
+                        "programmingPin": "RON",
+                        "inputPin": "VIN",
+                        "printedPoints": [
+                            {
+                                "onTime": {
+                                    "minimum": 4.2e-07,
+                                    "nominal": 5.4e-07,
+                                    "maximum": 6.65e-07
+                                },
+                                "inputVoltage": 24,
+                                "programmingResistance": 100000.0
+                            },
+                            {
+                                "onTime": {
+                                    "nominal": 2.7e-07
+                                },
+                                "inputVoltage": 48,
+                                "programmingResistance": 100000.0
+                            },
+                            {
+                                "onTime": {
+                                    "minimum": 1.15e-06,
+                                    "nominal": 1.325e-06,
+                                    "maximum": 1.5e-06
+                                },
+                                "inputVoltage": 8,
+                                "programmingResistance": 100000.0
+                            },
+                            {
+                                "onTime": {
+                                    "nominal": 2.85e-07
+                                },
+                                "inputVoltage": 72,
+                                "programmingResistance": 150000.0
+                            }
+                        ]
+                    },
+                    "rippleSource": "selectedByModePin"
+                },
+                "pins": [
+                    {
+                        "pin": "1",
+                        "name": "AGND",
+                        "function": "agnd"
+                    },
+                    {
+                        "pin": "2",
+                        "name": "PGND",
+                        "function": "pgnd"
+                    },
+                    {
+                        "pin": "3",
+                        "name": "VIN",
+                        "function": "vin"
+                    },
+                    {
+                        "pin": "4",
+                        "name": "EN/UVLO",
+                        "function": "enable"
+                    },
+                    {
+                        "pin": "5",
+                        "name": "RON",
+                        "function": "frequencySet"
+                    },
+                    {
+                        "pin": "6",
+                        "name": "SS",
+                        "function": "softStart"
+                    },
+                    {
+                        "pin": "7",
+                        "name": "NC",
+                        "function": "noConnect"
+                    },
+                    {
+                        "pin": "8",
+                        "name": "FPWM",
+                        "function": "modeSelect"
+                    },
+                    {
+                        "pin": "9",
+                        "name": "FB",
+                        "function": "feedback"
+                    },
+                    {
+                        "pin": "10",
+                        "name": "VCC",
+                        "function": "vcc"
+                    },
+                    {
+                        "pin": "11",
+                        "name": "BST",
+                        "function": "bootstrap"
+                    },
+                    {
+                        "pin": "12",
+                        "name": "SW",
+                        "function": "switchNode"
+                    },
+                    {
+                        "pin": "13",
+                        "name": "SW",
+                        "function": "switchNode"
+                    },
+                    {
+                        "pin": "14",
+                        "name": "NC",
+                        "function": "noConnect"
+                    },
+                    {
+                        "pin": "EP",
+                        "name": "EP",
+                        "function": "thermalPad"
+                    }
+                ]
+            }
+        }
+    },
+    "outputs": []
+}

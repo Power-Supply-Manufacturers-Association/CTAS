@@ -95,7 +95,45 @@
                         "form": "inverseInput",
                         "k": 1e-10,
                         "programmingPin": "RON",
-                        "inputPin": "VIN"
+                        "inputPin": "VIN",
+                        "printedPoints": [
+                            {
+                                "onTime": {
+                                    "minimum": 2.7e-07,
+                                    "nominal": 3.5e-07,
+                                    "maximum": 4.6e-07
+                                },
+                                "inputVoltage": 32,
+                                "programmingResistance": 100000.0
+                            },
+                            {
+                                "onTime": {
+                                    "minimum": 1.88e-07,
+                                    "nominal": 2.5e-07,
+                                    "maximum": 3.36e-07
+                                },
+                                "inputVoltage": 48,
+                                "programmingResistance": 100000.0
+                            },
+                            {
+                                "onTime": {
+                                    "minimum": 2.5e-07,
+                                    "nominal": 3.7e-07,
+                                    "maximum": 5e-07
+                                },
+                                "inputVoltage": 75,
+                                "programmingResistance": 250000.0
+                            },
+                            {
+                                "onTime": {
+                                    "minimum": 1.88e-06,
+                                    "nominal": 3.2e-06,
+                                    "maximum": 4.425e-06
+                                },
+                                "inputVoltage": 10,
+                                "programmingResistance": 250000.0
+                            }
+                        ]
                     },
                     "feedbackReference": "internal",
                     "rippleSource": "external"

@@ -63,6 +63,10 @@ examples/
   tps60403-q1-charge-pump-inverter.json 60 mA unregulated inverting charge pump (the chargePump capability sub-object)
   tps23753a-poe-pd-flyback.json      IEEE 802.3at Type 1 PoE PD with an on-die flyback controller (the poePd capability sub-object)
   tps2513-usb-charge-port.json       two-port USB dedicated-charging-port controller (the usbChargePort capability sub-object)
+  lmg3624-gan-power-stage.json       700 V GaN FET + driver power stage (integratedPowerStage switch with inputPin and semiconductorRef)
+  lmg2610-acf-half-bridge.json       650 V GaN half bridge for active-clamp flyback (main + clamp switches, per-switch SAS die link)
+  lm5161-q1-cot-fpwm-ripple.json     constant-on-time buck whose FPWM pin selects the ripple source; printed on-time points
+  lm5140-q1-fixed-pin-selected.json  dual buck controller, OSC pin selects one of two fixed frequencies
 docs/
   schema.md                structure diagram + field reference
 scripts/

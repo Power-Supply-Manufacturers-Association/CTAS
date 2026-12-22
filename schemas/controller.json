@@ -461,9 +461,9 @@
                             "enum": [ "internal", "errorAmplifierOutput" ]
                         },
                         "rippleSource": {
-                            "description": "Where the comparator's ripple comes from: 'external' = the design's injection network on FB supplies it (an R-C from SW, or output-capacitor ESR); 'internalEmulated' = the part synthesises it internally (TI DCS-Control 'AC loop', TPS62125 SLVSAQ5E p9).",
+                            "description": "Where the comparator's ripple comes from: 'external' = the design's injection network on FB supplies it (an R-C from SW, or output-capacitor ESR); 'internalEmulated' = the part synthesises it internally (TI DCS-Control 'AC loop', TPS62125 SLVSAQ5E p9); 'selectedByModePin' = the level the circuit ties electrical.modePin to selects it, and each level states its own rippleSource (LM5161-Q1 SNVSAF9A p14, p16 Table 2: FPWM low or floating = internal ripple injection, FPWM = VCC = external ripple needed).",
                             "type": "string",
-                            "enum": [ "external", "internalEmulated" ]
+                            "anyOf": [ { "$ref": "#/$defs/rippleSourceKind" }, { "const": "selectedByModePin" } ]
                         }
                     },
                     "required": [ "controlScheme", "onTimeLaw" ]
@@ -1247,18 +1247,53 @@
                   "properties": { "form": { "const": "inverseInput" },
                                   "k": { "description": "Printed constant, in C (s V / ohm).", "type": "number", "exclusiveMinimum": 0 },
                                   "programmingPin": { "description": "Pin the on-time resistor connects to (RON), as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 },
-                                  "inputPin": { "description": "Pin whose voltage is V_IN in the law, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 } } },
-                { "description": "outputOverInput: t_ON = k x V(outputPin) / V(inputPin). TI DCS-Control: TPS62160-Q1 SLVSCK6B p9 Eq 1 k = 420 ns, TPS62175 SLVSB35C p10 Eq 1 k = 1 us.",
-                  "additionalProperties": false, "required": [ "form", "k", "inputPin", "outputPin" ],
+                                  "inputPin": { "description": "Pin whose voltage is V_IN in the law, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 },
+                                  "printedPoints": { "description": "The sheet's electrical-characteristics on-time rows, as printed, each at its stated V_IN and R_ON. Stored beside the law, never fitted into k. A consumer simulates with the law; the points carry the part's spread and let the referential pass report a law that leaves a point's printed range (LM5161-Q1 SNVSAF9A p6 vs Eq. 3).", "type": "array", "minItems": 1,
+                                                     "items": { "allOf": [ { "$ref": "#/$defs/onTimePoint" }, { "required": [ "programmingResistance" ], "not": { "required": [ "outputVoltage" ] } } ] } } } },
+                { "description": "outputOverInput: t_ON = k x V_OUT / V(inputPin), V_OUT the voltage of outputPin or, on a part with no output-sense pin, the value outputVoltageFrom names. TI DCS-Control: TPS62160-Q1 SLVSCK6B p9 Eq 1 k = 420 ns, TPS62175 SLVSB35C p10 Eq 1 k = 1 us; TPS62821 p9 Eq 1 k = 450 ns (FB only, no VOS pin).",
+                  "additionalProperties": false, "required": [ "form", "k", "inputPin" ],
+                  "oneOf": [ { "required": [ "outputPin" ] }, { "required": [ "outputVoltageFrom" ] } ],
                   "properties": { "form": { "const": "outputOverInput" },
                                   "k": { "description": "Printed constant, in s.", "type": "number", "exclusiveMinimum": 0 },
                                   "inputPin": { "description": "Pin whose voltage is V_IN in the law.", "type": "string", "minLength": 1 },
-                                  "outputPin": { "description": "Pin whose voltage is V_OUT in the law (VOS on DCS parts).", "type": "string", "minLength": 1 } } },
+                                  "outputPin": { "description": "Pin whose voltage is V_OUT in the law (VOS on DCS parts). Exclusive with outputVoltageFrom.", "type": "string", "minLength": 1 },
+                                  "outputVoltageFrom": { "$ref": "#/$defs/outputVoltageFrom" },
+                                  "printedPoints": { "description": "As in inverseInput: the printed on-time rows, each at its stated V_IN and V_OUT. Stored beside the law, never fitted into k; a consumer simulates with the law.", "type": "array", "minItems": 1,
+                                                     "items": { "allOf": [ { "$ref": "#/$defs/onTimePoint" }, { "required": [ "outputVoltage" ], "not": { "required": [ "programmingResistance" ] } } ] } } } },
+                { "description": "outputOverInputAtSwitchingFrequency: t_ON = V_OUT / (V(inputPin) x f_SW), f_SW the part's own switching frequency: electrical.oscillator.fixedFrequency, or the fixedFrequency of the electrical.oscillator.pinSelection setting the circuit selects (TPS62903 / TPS629210-Q1: 2.5 or 1 MHz selected on MODE/S-CONF, p1, p14 7.3.1). V_OUT is the voltage of outputPin or the value outputVoltageFrom names.",
+                  "additionalProperties": false, "required": [ "form", "inputPin" ],
+                  "oneOf": [ { "required": [ "outputPin" ] }, { "required": [ "outputVoltageFrom" ] } ],
+                  "properties": { "form": { "const": "outputOverInputAtSwitchingFrequency" },
+                                  "inputPin": { "description": "Pin whose voltage is V_IN in the law.", "type": "string", "minLength": 1 },
+                                  "outputPin": { "description": "Pin whose voltage is V_OUT in the law. Exclusive with outputVoltageFrom.", "type": "string", "minLength": 1 },
+                                  "outputVoltageFrom": { "$ref": "#/$defs/outputVoltageFrom" } } },
                 { "description": "fixed: one printed on-time.",
                   "additionalProperties": false, "required": [ "form", "onTime" ],
                   "properties": { "form": { "const": "fixed" },
                                   "onTime": { "description": "Printed on-time, in s.", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" } } }
             ]
+        },
+        "onTimePoint": {
+            "description": "One printed on-time row of a constant-on-time part: the printed min / typ / max at its test conditions (onTimeLaw.printedPoints).",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [ "onTime", "inputVoltage" ],
+            "properties": {
+                "onTime": { "description": "Printed on-time, in s (typical in nominal; an unprinted bound is left out).", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" },
+                "inputVoltage": { "description": "V_IN of the row, in V.", "type": "number", "exclusiveMinimum": 0 },
+                "programmingResistance": { "description": "R_ON of the row, in ohm (inverseInput).", "type": "number", "exclusiveMinimum": 0 },
+                "outputVoltage": { "description": "V_OUT of the row, in V (outputOverInput).", "type": "number", "exclusiveMinimum": 0 }
+            }
+        },
+        "outputVoltageFrom": {
+            "description": "Where an on-time law's V_OUT comes from when the part has no output-sense pin: 'regulationSetpoint' = the output the circuit regulates (V_ref x the FB divider), evaluated by the consumer from the design (TPS62821 p9 Eq. 1). Exclusive with outputPin. A one-value enum on purpose: a typed statement that a later value can join.",
+            "type": "string",
+            "enum": [ "regulationSetpoint" ]
+        },
+        "rippleSourceKind": {
+            "description": "A constant-on-time comparator's ripple source: 'external' = the design's injection network on FB supplies it; 'internalEmulated' = the part synthesises it internally.",
+            "type": "string",
+            "enum": [ "external", "internalEmulated" ]
         },
         "manufacturerInfo": {
             "description": "Identity of the resolved real part plus its parametric catalog block (datasheetInfo). Mirrors the CAS / CONAS nesting (datasheetInfo lives under manufacturerInfo).",
@@ -1413,6 +1448,11 @@
                     "description": "A peakCurrentMode part that senses its own integrated switch states its ramp: no outside part can add one.",
                     "if": { "required": [ "controlLaw" ], "properties": { "controlLaw": { "required": [ "controlScheme", "currentSense" ], "properties": { "controlScheme": { "const": "peakCurrentMode" }, "currentSense": { "required": [ "switch" ] } } } } },
                     "then": { "required": [ "electrical" ], "properties": { "electrical": { "required": [ "slopeCompensation" ], "properties": { "slopeCompensation": { "required": [ "ramp" ] } } } } }
+                },
+                {
+                    "description": "A ripple source selected by the mode pin needs a logic mode pin whose every level states it (LM5161-Q1 SNVSAF9A p16 Table 2).",
+                    "if": { "required": [ "controlLaw" ], "properties": { "controlLaw": { "required": [ "rippleSource" ], "properties": { "rippleSource": { "const": "selectedByModePin" } } } } },
+                    "then": { "required": [ "electrical" ], "properties": { "electrical": { "required": [ "modePin" ], "properties": { "modePin": { "not": { "required": [ "sourceCurrent" ] }, "properties": { "levels": { "items": { "required": [ "rippleSource" ] } } } } } } } }
                 },
                 {
                     "description": "Per-channel laws (channels) replace the part-wide law and the per-channel blocks.",
@@ -2090,6 +2130,8 @@
                           "properties": { "form": { "const": "reciprocalLinearR" }, "a": { "description": "Printed slope a, in s/ohm.", "type": "number", "exclusiveMinimum": 0 }, "b": { "description": "Printed offset b, in s.", "type": "number", "minimum": 0 }, "validRange": { "$ref": "#/$defs/frequencyRange" } } },
                         { "description": "f = k / (R + r0) (2026-12-10 ruling; LM5117 SNVS698F Eq.3 RT = 5.2e9/fSW - 948: k = 5.2e9, r0 = 948; LM3481 Eq.16 RFA[kohm] = 22e3/fS[kHz] - 5.74: k = 2.2e10, r0 = 5740). A simulator refuses when R + r0 <= 0.", "additionalProperties": false, "required": [ "form", "k", "r0", "validRange" ],
                           "properties": { "form": { "const": "inverseROffset" }, "k": { "description": "Printed constant k, in Hz*ohm.", "type": "number", "exclusiveMinimum": 0 }, "r0": { "description": "Printed resistance offset r0, in ohm, signed as in f = k / (R + r0) (the sheet's RT = k/f - r0 gives r0 > 0).", "type": "number" }, "validRange": { "$ref": "#/$defs/frequencyRange" } } },
+                        { "description": "f = k / R + f0 (LM73605-Q1 SNVSB12B p20 Eq.13: RT[kohm] = 1 / (fSW[kHz] x 2.675e-5 - 0.0007): k = 3.738e10 Hz*ohm, f0 = +26.17e3 Hz; at 115 kohm f = 351 kHz, Table 8-1 prints 350). A simulator refuses when f <= 0.", "additionalProperties": false, "required": [ "form", "k", "f0", "validRange" ],
+                          "properties": { "form": { "const": "inverseRPlusConstant" }, "k": { "description": "Printed constant k, in Hz*ohm.", "type": "number", "exclusiveMinimum": 0 }, "f0": { "description": "Printed frequency offset f0, in Hz, signed as in f = k / R + f0.", "type": "number" }, "validRange": { "$ref": "#/$defs/frequencyRange" } } },
                         { "description": "1/R = kFC * f * C + kF2 * f^2 + kF * f + k0 + kC * C + kC2 * C^2, the printed timing resistor for a wanted f and C, all six coefficients signed as printed (2026-12-12 ruling; TPS40210 SLUS772G Eq.14 p.16, printed for R in kohm, f in kHz, C in pF: 5.8e-8, 8e-10, 1.4e-7, -1.5e-4, 1.7e-6, -4e-9; stored in SI: kFC = 0.058, kF2 = 8e-19, kF = 1.4e-13, k0 = -1.5e-7, kC = 1700, kC2 = -4e12). A simulator solves it for f > 0 at the circuit's R and C and refuses when no f solves it, when none of the solutions lies in validRange and when several do.", "additionalProperties": false, "required": [ "form", "kFC", "kF2", "kF", "k0", "kC", "kC2", "validRange" ],
                           "properties": { "form": { "const": "polynomialRC" }, "kFC": { "description": "Printed coefficient of f * C, in S/(Hz*F) (dimensionless), signed.", "type": "number" }, "kF2": { "description": "Printed coefficient of f^2, in S/Hz^2, signed.", "type": "number" }, "kF": { "description": "Printed coefficient of f, in S/Hz, signed.", "type": "number" }, "k0": { "description": "Printed constant term, in S, signed.", "type": "number" }, "kC": { "description": "Printed coefficient of C, in S/F, signed.", "type": "number" }, "kC2": { "description": "Printed coefficient of C^2, in S/F^2, signed.", "type": "number" }, "validRange": { "$ref": "#/$defs/frequencyRange" } } },
                         { "description": "DRAFT (gap 8): on-time and off-time each set by its own resistor, the period their sum: t_on = onTime.slope x R(onTime.pin) + onTime.offset, t_off = offTime.slope x R(offTime.pin) + offTime.offset, f = 1 / (t_on + t_off); the maximum duty cycle of the clock is t_on / (t_on + t_off). outputDelay (added / subtracted) adds or subtracts the activeClamp delay of electrical.gateDrive.outputArrangement where the sheet's equation contains it (UCC2897A SLUS829G p13 Eq.2-5: t_ON = 36.1e-12 x RON - t_DEL, t_OFF = 15e-12 x ROFF + t_DEL + 170e-9; LM25037 SNVS572E p15 Eq.1-2: maximum on-time 0.162e-9 x RT1, dead time 5.0e-12 x RT2, oscillator frequency = 1 / their sum, each output at half of it). Only with programming resistorPair; the two pins differ and are pins of the part (checked outside the schema).",
@@ -2101,7 +2143,7 @@
                     ]
                 },
                 "pinSelection": {
-                    "description": "An oscillator whose frequency law is selected by the logic level the circuit ties a pin to (LM5141 SNVSAU0 p3, p6, p8, p13; LM5140-Q1 SNVSA02A: OSC to VDDA = the 2.2 MHz law, OSC to AGND = the 440 kHz law; R_T trims within each). The law of each level lives in its setting; with pinSelection the top-level fixedFrequency, frequencyCurve, frequencyEquation and frequencyAccuracy are absent, and programming / programmingPin at the top apply to every setting. settings is exactly [ low, high ].",
+                    "description": "An oscillator whose frequency law is selected by the logic level the circuit ties a pin to (LM5141 SNVSAU0 p3, p6, p8, p13; LM5140-Q1 SNVSA02A: OSC to VDDA = the 2.2 MHz law, OSC to AGND = the 440 kHz law; R_T trims within each). The law of each level lives in its setting; with pinSelection the top-level fixedFrequency, frequencyCurve, frequencyEquation and frequencyAccuracy are absent, and programming / programmingPin at the top apply to every setting. A part whose pin level alone fixes the frequency (no programming component: LM5140-Q1 OSC = VDDA 2.2 MHz, OSC = AGND 440 kHz) is programming 'fixed' with a fixedFrequency in every setting and no programmingPin. settings is exactly [ low, high ].",
                     "type": "object",
                     "additionalProperties": false,
                     "required": [ "pin", "settings" ],
@@ -2141,7 +2183,7 @@
             "required": [ "programming" ],
             "allOf": [
                 {
-                    "if": { "properties": { "programming": { "const": "fixed" } } },
+                    "if": { "properties": { "programming": { "const": "fixed" } }, "not": { "required": [ "pinSelection" ] } },
                     "then": { "required": [ "fixedFrequency" ], "not": { "anyOf": [ { "required": [ "frequencyCurve" ] }, { "required": [ "frequencyAccuracy" ] } ] } }
                 },
                 {
@@ -2162,20 +2204,22 @@
                     "if": { "required": [ "frequencyEquation" ] },
                     "then": { "anyOf": [
                         { "properties": { "programming": { "const": "resistorCapacitor" }, "frequencyEquation": { "properties": { "form": { "enum": [ "inverseRC", "polynomialRC" ] } } } } },
-                        { "properties": { "programming": { "const": "resistor" }, "frequencyEquation": { "properties": { "form": { "enum": [ "inverseR", "powerR", "reciprocalLinearR", "inverseROffset" ] } } } } },
+                        { "properties": { "programming": { "const": "resistor" }, "frequencyEquation": { "properties": { "form": { "enum": [ "inverseR", "powerR", "reciprocalLinearR", "inverseROffset", "inverseRPlusConstant" ] } } } } },
                         { "properties": { "programming": { "const": "capacitor" }, "frequencyEquation": { "properties": { "form": { "const": "inverseC" } } } } },
                         { "properties": { "programming": { "const": "resistorPair" }, "frequencyEquation": { "properties": { "form": { "const": "onOffTimeR" } } } } }
                     ] }
                 },
                 {
-                    "description": "With pinSelection the laws live in the settings: no top-level law, a programmed part (the settings' equations obey the same form rule), never fixed-only or variable.",
+                    "description": "With pinSelection the laws live in the settings: no top-level law; either a programmed part (the settings' equations obey the same form rule) or a fixed-only one (programming fixed: every setting a printed fixedFrequency and nothing else, no programmingPin); never variable.",
                     "if": { "required": [ "pinSelection" ] },
                     "then": {
                         "not": { "anyOf": [ { "required": [ "fixedFrequency" ] }, { "required": [ "frequencyCurve" ] }, { "required": [ "frequencyEquation" ] }, { "required": [ "frequencyAccuracy" ] } ] },
                         "anyOf": [
                             { "properties": { "programming": { "const": "resistorCapacitor" }, "pinSelection": { "properties": { "settings": { "items": { "properties": { "frequencyEquation": { "properties": { "form": { "enum": [ "inverseRC", "polynomialRC" ] } } } } } } } } } },
-                            { "properties": { "programming": { "const": "resistor" }, "pinSelection": { "properties": { "settings": { "items": { "properties": { "frequencyEquation": { "properties": { "form": { "enum": [ "inverseR", "powerR", "reciprocalLinearR", "inverseROffset" ] } } } } } } } } } },
-                            { "properties": { "programming": { "const": "capacitor" }, "pinSelection": { "properties": { "settings": { "items": { "properties": { "frequencyEquation": { "properties": { "form": { "const": "inverseC" } } } } } } } } } }
+                            { "properties": { "programming": { "const": "resistor" }, "pinSelection": { "properties": { "settings": { "items": { "properties": { "frequencyEquation": { "properties": { "form": { "enum": [ "inverseR", "powerR", "reciprocalLinearR", "inverseROffset", "inverseRPlusConstant" ] } } } } } } } } } },
+                            { "properties": { "programming": { "const": "capacitor" }, "pinSelection": { "properties": { "settings": { "items": { "properties": { "frequencyEquation": { "properties": { "form": { "const": "inverseC" } } } } } } } } } },
+                            { "properties": { "programming": { "const": "fixed" }, "pinSelection": { "properties": { "settings": { "items": { "required": [ "fixedFrequency" ], "not": { "anyOf": [ { "required": [ "frequencyEquation" ] }, { "required": [ "frequencyCurve" ] }, { "required": [ "programmingWindow" ] }, { "required": [ "frequencyAccuracy" ] } ] } } } } } },
+                              "not": { "required": [ "programmingPin" ] } }
                         ]
                     }
                 }
@@ -2308,13 +2352,15 @@
             }
         },
         "frequencyRange": {
-            "description": "The switching-frequency range over which the printed equation holds (the sheet's stated f_SW range), in Hz. A consumer throws outside it, except within the part's own printed tolerance (frequencyAccuracy). At least one bound; an absent bound means NOT PRINTED (LM5121 'up to 1 MHz': maximum only), never a test condition put in its place, and a consumer checks only the stated bounds (2026-12-10 ruling).",
+            "description": "The switching-frequency range over which the printed equation holds (the sheet's stated f_SW range), in Hz. A consumer throws outside it, except within the part's own printed tolerance (frequencyAccuracy). At least one bound; an absent bound means NOT PRINTED (LM5121 'up to 1 MHz': maximum only), never a test condition put in its place, and a consumer checks only the stated bounds (2026-12-10 ruling). A sheet that prints the equation but no range at all states notPrinted instead of a bound (TPS23730).",
             "type": "object",
             "additionalProperties": false,
-            "anyOf": [ { "required": [ "minimum" ] }, { "required": [ "maximum" ] } ],
+            "anyOf": [ { "required": [ "minimum" ] }, { "required": [ "maximum" ] }, { "required": [ "notPrinted" ] } ],
+            "dependentSchemas": { "notPrinted": { "not": { "anyOf": [ { "required": [ "minimum" ] }, { "required": [ "maximum" ] } ] } } },
             "properties": {
                 "minimum": { "type": "number", "exclusiveMinimum": 0 },
-                "maximum": { "type": "number", "exclusiveMinimum": 0 }
+                "maximum": { "type": "number", "exclusiveMinimum": 0 },
+                "notPrinted": { "description": "The sheet prints the equation but no frequency range at all (TPS23730 SLVSE09 p25: RFRS[kohm] = 15000 / fSW[kHz], no f_SW range). A typed marker, not an absent field: a consumer computes the frequency and labels the result with a typed 'range not printed' note (Alf ruling 216), never inventing a bound.", "const": true }
             }
         },
         "gateDrive": {
@@ -2600,8 +2646,10 @@
             "properties": {
                 "pin": { "description": "As in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 },
                 "sourceCurrent": { "description": "Strapped form: current the pin sources, in A.", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" },
-                "levels": { "type": "array" }
+                "levels": { "type": "array" },
+                "openLevel": { "description": "Logic form only: the level an unconnected (floating) pin reads as, where the sheet prints it (LM5161-Q1 SNVSAF9A p16 Table 2: 'GND or Floating (High Z)' = 0, so 'low'). Absent = not printed; a consumer then refuses an open pin.", "type": "string", "enum": [ "low", "high" ] }
             },
+            "dependentSchemas": { "openLevel": { "not": { "required": [ "sourceCurrent" ] } } },
             "if": { "required": [ "sourceCurrent" ] },
             "then": { "properties": { "levels": { "minItems": 1, "prefixItems": [ { "$ref": "#/$defs/modePinStrapLevel" } ], "items": { "$ref": "#/$defs/modePinStrapLevel", "properties": { "fromVoltage": { "type": "object" } } } } } },
             "else": { "properties": { "levels": { "minItems": 2, "maxItems": 2, "prefixItems": [
@@ -2616,7 +2664,8 @@
             "properties": {
                 "logicLevel": { "type": "string", "enum": [ "low", "high" ] },
                 "fromVoltage": { "description": "Printed pin voltage above which the pin reads high, in V (LM5122: 1.24 V). On the high level only. Absent = not recorded.", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" },
-                "lightLoad": { "$ref": "#/$defs/lightLoadOperatingMode" }
+                "lightLoad": { "$ref": "#/$defs/lightLoadOperatingMode" },
+                "rippleSource": { "description": "The constant-on-time comparator's ripple source at this level, where the level selects it (controlLaw.rippleSource 'selectedByModePin'; LM5161-Q1 SNVSAF9A p16 Table 2). Absent = this level does not change it.", "$ref": "#/$defs/rippleSourceKind" }
             }
         },
         "modePinStrapLevel": {
@@ -3096,7 +3145,7 @@
             }
         },
         "integratedPowerStage": {
-            "description": "The integrated power FET(s) of a power-stage IC (driver + FET). CTAS owns only the driver/protection half; the FET physics (RDS(on), VDS, Coss, Qg, avalanche) live in SAS and are referenced, never duplicated. When no SAS record exists for a FET that exists only inside the controller, onResistancePoints carries its printed R_DS(on) and nothing else (Qg, Coss, VDS stay in SAS: a part that prints them gets a SAS record). semiconductorRef and onResistancePoints are mutually exclusive.",
+            "description": "The integrated power FET(s) of a power-stage IC (driver + FET). CTAS owns the driver/protection half; the FET physics (VDS, Coss, Qoss, switching times, avalanche, thermal) live in a SAS mosfet record with part.gateInterface 'integratedDriver', referenced per switch (switches[].semiconductorRef). The printed R_DS(on) rows stay in CTAS (switches[].onResistancePoints) because the CTAS converter lowers from them and must not read another module; when both are present the 25 C row equals the SAS onResistance (a referential check, outside the schema). When no SAS record exists for a FET that exists only inside the controller, onResistancePoints carries its printed R_DS(on) and nothing else. The single-FET top-level form keeps semiconductorRef and onResistancePoints mutually exclusive.",
             "type": "object",
             "additionalProperties": false,
             "properties": {
@@ -3118,7 +3167,7 @@
                     }
                 },
                 "switches": {
-                    "description": "Each integrated power switch of a converter IC with its pins, role and limits (ABT #3541, Alf 2026-12-10). switchCount equals the number of items (a validator check: JSON Schema cannot express it). Exactly one main and at most one synchronous switch per regulation channel: enforced here for a part with no converterChannel on its switches, by the validator for a multi-channel part.",
+                    "description": "Each integrated power switch of a converter IC with its pins, role and limits (ABT #3541, Alf 2026-12-10). switchCount equals the number of items (a validator check: JSON Schema cannot express it). Exactly one main, at most one synchronous and at most one clamp switch per regulation channel: enforced here for a part with no converterChannel on its switches, by the validator for a multi-channel part.",
                     "type": "array",
                     "minItems": 1,
                     "items": {
@@ -3128,7 +3177,8 @@
                     "then": {
                         "allOf": [
                             { "contains": { "properties": { "role": { "const": "main" } } }, "minContains": 1, "maxContains": 1 },
-                            { "contains": { "properties": { "role": { "const": "synchronous" } } }, "minContains": 0, "maxContains": 1 }
+                            { "contains": { "properties": { "role": { "const": "synchronous" } } }, "minContains": 0, "maxContains": 1 },
+                            { "contains": { "properties": { "role": { "const": "clamp" } } }, "minContains": 0, "maxContains": 1 }
                         ]
                     }
                 }
@@ -3171,9 +3221,14 @@
             "required": [ "role", "drainPin", "sourcePin" ],
             "properties": {
                 "role": {
-                    "description": "main = the switch the control law turns on (buck high side, boost / flyback low side). synchronous = the complementary rectifier switch.",
+                    "description": "main = the switch the control law turns on (buck high side, boost / flyback low side). synchronous = the complementary rectifier switch. clamp = the active-clamp switch of an active-clamp flyback or forward stage: off while the main switch is on, on (after the dead time) while it is off, returning the leakage and magnetising energy through the clamp capacitor; it carries current in both directions (LMG2610 SNOSDE2A p1, p7: high side DH to SW, 248 mOhm). The controller-side counterpart is gateDrive.outputArrangement activeClamp clampOutput.",
                     "type": "string",
-                    "enum": [ "main", "synchronous" ]
+                    "enum": [ "main", "synchronous", "clamp" ]
+                },
+                "inputPin": {
+                    "description": "The logic input pin that commands this switch on a powerStage part driven by an external controller, as in datasheetInfo.pins[].name (LMG2610: low side INL, high side INH, SNOSDE2A p4). Absent on a converter IC whose own control law drives the switch. Only on powerStage parts (a validator check).",
+                    "type": "string",
+                    "minLength": 1
                 },
                 "drainPin": { "description": "Pin at the switch's drain end, as in datasheetInfo.pins[].name (buck high side: VIN; buck low side: SW; boost low side: SW; boost rectifier: VOUT).", "type": "string", "minLength": 1 },
                 "sourcePin": { "description": "Pin at the switch's source end, as in datasheetInfo.pins[].name (buck high side: SW; buck low side: PGND; boost low side: GND; boost rectifier: SW).", "type": "string", "minLength": 1 },
@@ -3194,11 +3249,17 @@
                     "items": { "$ref": "#/$defs/onResistancePoint" }
                 },
                 "semiconductorRef": {
-                    "description": "Identifier of a SAS record describing this switch, only when one exists. Mutually exclusive with onResistancePoints.",
-                    "type": "string"
+                    "description": "The SAS mosfet record of this switch, as a TAS data URI in the CIAS component-URI form ('TAS/data/mosfets.ndjson?partNumber=LMG3624'). Only when that record exists; it resolves to exactly one record, whose part.gateInterface is 'integratedDriver' (both checked outside the schema). May stand beside onResistancePoints.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "semiconductorDie": {
+                    "description": "For a multi-die SAS record (datasheetInfo.dies[]), the name of this switch's die as in dies[].name ('Low-side' / 'High-side', LMG2610 SNOSDE2A p7). Only with semiconductorRef.",
+                    "type": "string",
+                    "minLength": 1
                 },
                 "currentLimits": {
-                    "description": "The printed current comparators acting on this switch. peak and the others are pinned to their roles (see the rule below).",
+                    "description": "The printed current comparators acting on this switch. peak (main and clamp) and the others (synchronous) are pinned to their roles (see the rule below).",
                     "type": "array",
                     "minItems": 1,
                     "items": { "$ref": "#/$defs/switchCurrentLimit" }
@@ -3225,14 +3286,14 @@
                 }
             },
             "allOf": [
-                { "not": { "required": [ "semiconductorRef", "onResistancePoints" ] } },
-                { "if": { "properties": { "role": { "const": "main" } } },
+                { "dependentRequired": { "semiconductorDie": [ "semiconductorRef" ] } },
+                { "if": { "properties": { "role": { "enum": [ "main", "clamp" ] } } },
                   "then": { "properties": { "currentLimits": { "items": { "properties": { "kind": { "const": "peak" } } } } } },
                   "else": { "properties": { "currentLimits": { "items": { "properties": { "kind": { "enum": [ "valley", "negative", "zeroCross" ] } } } } } } }
             ]
         },
         "switchCurrentLimit": {
-            "description": "One printed current comparator acting on an integrated switch (ABT #3541). Each kind has one fixed meaning: peak (main switch) ends the on-time cycle by cycle when the current crosses it; valley (synchronous) holds the next on-time off until the current falls below it; negative (synchronous) turns the switch off when its reverse current reaches it (sink limit, a negative value); zeroCross (synchronous) is the diode-emulation turn-off threshold used in light-load operation. current is signed, positive in the switch's normal conduction direction (the direction it carries the inductor current while it conducts in CCM power delivery). Hiccup and other recovery behaviour stay in protections[].",
+            "description": "One printed current comparator acting on an integrated switch (ABT #3541). Each kind has one fixed meaning: peak (main switch) ends the on-time cycle by cycle when the current crosses it; on a clamp switch, peak turns that switch off for the rest of its own input pulse when its current, positive from drainPin to sourcePin, crosses the limit (LMG2610 SNOSDE2A p27 8.3.9); valley (synchronous) holds the next on-time off until the current falls below it; negative (synchronous) turns the switch off when its reverse current reaches it (sink limit, a negative value); zeroCross (synchronous) is the diode-emulation turn-off threshold used in light-load operation. current is signed, positive in the switch's normal conduction direction (the direction it carries the inductor current while it conducts in CCM power delivery). Hiccup and other recovery behaviour stay in protections[].",
             "type": "object",
             "additionalProperties": false,
             "required": [ "kind", "current" ],

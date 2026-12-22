@@ -1,0 +1,265 @@
+{
+    "inputs": {
+        "designRequirements": {
+            "name": "700 V GaN FET with integrated driver, driven by an external flyback controller",
+            "category": "powerStage"
+        }
+    },
+    "controller": {
+        "manufacturerInfo": {
+            "name": "Texas Instruments",
+            "reference": "LMG3624",
+            "status": "production",
+            "datasheetUrl": "https://www.ti.com/lit/ds/symlink/lmg3624.pdf",
+            "datasheetInfo": {
+                "part": {
+                    "deviceType": "controller",
+                    "partNumber": "LMG3624"
+                },
+                "function": {
+                    "category": "powerStage"
+                },
+                "electrical": {
+                    "integratedPowerStage": {
+                        "switchCount": 1,
+                        "switches": [
+                            {
+                                "role": "main",
+                                "drainPin": "D",
+                                "sourcePin": "S",
+                                "inputPin": "IN",
+                                "onResistancePoints": [
+                                    {
+                                        "onResistance": {
+                                            "nominal": 0.155,
+                                            "maximum": 0.22
+                                        },
+                                        "junctionTemperature": 25,
+                                        "drainCurrent": 3
+                                    },
+                                    {
+                                        "onResistance": {
+                                            "nominal": 0.276
+                                        },
+                                        "junctionTemperature": 125,
+                                        "drainCurrent": 3
+                                    }
+                                ],
+                                "currentLimits": [
+                                    {
+                                        "kind": "peak",
+                                        "current": {
+                                            "minimum": 5.4,
+                                            "nominal": 6,
+                                            "maximum": 6.6
+                                        }
+                                    }
+                                ],
+                                "semiconductorRef": "TAS/data/mosfets.ndjson?partNumber=LMG3624"
+                            }
+                        ]
+                    }
+                },
+                "pins": [
+                    {
+                        "pin": "1",
+                        "name": "NC1",
+                        "function": "mechanical"
+                    },
+                    {
+                        "pin": "15",
+                        "name": "NC1",
+                        "function": "mechanical"
+                    },
+                    {
+                        "pin": "2",
+                        "name": "D",
+                        "function": "drain"
+                    },
+                    {
+                        "pin": "3",
+                        "name": "D",
+                        "function": "drain"
+                    },
+                    {
+                        "pin": "4",
+                        "name": "D",
+                        "function": "drain"
+                    },
+                    {
+                        "pin": "5",
+                        "name": "D",
+                        "function": "drain"
+                    },
+                    {
+                        "pin": "6",
+                        "name": "D",
+                        "function": "drain"
+                    },
+                    {
+                        "pin": "7",
+                        "name": "D",
+                        "function": "drain"
+                    },
+                    {
+                        "pin": "8",
+                        "name": "D",
+                        "function": "drain"
+                    },
+                    {
+                        "pin": "9",
+                        "name": "D",
+                        "function": "drain"
+                    },
+                    {
+                        "pin": "10",
+                        "name": "D",
+                        "function": "drain"
+                    },
+                    {
+                        "pin": "11",
+                        "name": "D",
+                        "function": "drain"
+                    },
+                    {
+                        "pin": "12",
+                        "name": "D",
+                        "function": "drain"
+                    },
+                    {
+                        "pin": "13",
+                        "name": "D",
+                        "function": "drain"
+                    },
+                    {
+                        "pin": "14",
+                        "name": "D",
+                        "function": "drain"
+                    },
+                    {
+                        "pin": "16",
+                        "name": "NC2",
+                        "function": "mechanical"
+                    },
+                    {
+                        "pin": "20",
+                        "name": "NC2",
+                        "function": "mechanical"
+                    },
+                    {
+                        "pin": "38",
+                        "name": "NC2",
+                        "function": "mechanical"
+                    },
+                    {
+                        "pin": "17",
+                        "name": "S",
+                        "function": "source"
+                    },
+                    {
+                        "pin": "18",
+                        "name": "S",
+                        "function": "source"
+                    },
+                    {
+                        "pin": "19",
+                        "name": "S",
+                        "function": "source"
+                    },
+                    {
+                        "pin": "21",
+                        "name": "S",
+                        "function": "source"
+                    },
+                    {
+                        "pin": "22",
+                        "name": "S",
+                        "function": "source"
+                    },
+                    {
+                        "pin": "23",
+                        "name": "S",
+                        "function": "source"
+                    },
+                    {
+                        "pin": "24",
+                        "name": "S",
+                        "function": "source"
+                    },
+                    {
+                        "pin": "25",
+                        "name": "S",
+                        "function": "source"
+                    },
+                    {
+                        "pin": "26",
+                        "name": "S",
+                        "function": "source"
+                    },
+                    {
+                        "pin": "27",
+                        "name": "S",
+                        "function": "source"
+                    },
+                    {
+                        "pin": "28",
+                        "name": "S",
+                        "function": "source"
+                    },
+                    {
+                        "pin": "29",
+                        "name": "S",
+                        "function": "source"
+                    },
+                    {
+                        "pin": "30",
+                        "name": "EN",
+                        "function": "enable"
+                    },
+                    {
+                        "pin": "31",
+                        "name": "IN",
+                        "function": "logicInput"
+                    },
+                    {
+                        "pin": "32",
+                        "name": "AGND",
+                        "function": "agnd"
+                    },
+                    {
+                        "pin": "33",
+                        "name": "CS",
+                        "function": "currentSense"
+                    },
+                    {
+                        "pin": "34",
+                        "name": "NC3",
+                        "function": "mechanical"
+                    },
+                    {
+                        "pin": "35",
+                        "name": "FLT",
+                        "function": "fault",
+                        "polarity": "activeLow"
+                    },
+                    {
+                        "pin": "36",
+                        "name": "AUX",
+                        "function": "vdd"
+                    },
+                    {
+                        "pin": "37",
+                        "name": "RDRV",
+                        "function": "other"
+                    },
+                    {
+                        "pin": "PAD",
+                        "name": "PAD",
+                        "function": "thermalPad"
+                    }
+                ]
+            }
+        }
+    },
+    "outputs": []
+}
