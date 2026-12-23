@@ -43,6 +43,12 @@ Four gates:
      level states its rippleSource, openLevel), onTimeLaw.printedPoints, outputOverInput with outputVoltageFrom, form
      outputOverInputAtSwitchingFrequency; fixed-only oscillator pinSelection; frequencyRange.notPrinted; frequency form
      inverseRPlusConstant.
+ 13. Alf ruling 218 (2026-12-23): electrical.configurationPins[] (resistor-strapped configuration tables, one row per
+     printed strap: tiedLow / tiedHigh / resistorToGround / open, each row only what it prints), onTimeLaw form
+     inputOverHeadroom, a row's onTimeLaw needs a part-level controlLaw.onTimeLaw. Referential checks (config_problems):
+     the pin is a pin of the part and not also modePin.pin / oscillator.pinSelection.pin; at most one tiedLow, one
+     tiedHigh and one open row; resistor decode windows (printed range, else nominal x (1 + resistanceTolerance), else
+     the exact nominal) do not overlap and a printed range has minimum < maximum; a row's onTimeLaw pins are pins of the part.
 """
 import glob
 import json
@@ -156,6 +162,70 @@ def pin_problems(c):
     problems += fbb_problems(c)
     problems += psr_problems(c)
     problems += gaps1221_problems(c)
+    problems += config_problems(c)
+    return problems
+
+
+def strap_window(pin_block, strap):
+    """The [low, high] resistance a resistorToGround setting decodes (Alf ruling 218): the printed range when the row
+    prints one, else nominal x (1 + resistanceTolerance.minimum .. maximum), else the exact nominal."""
+    r = strap["resistance"]
+    if "minimum" in r and "maximum" in r:
+        return r["minimum"], r["maximum"]
+    nom = r.get("nominal")
+    if nom is None:
+        return None
+    tol = pin_block.get("resistanceTolerance", {})
+    if "minimum" in tol and "maximum" in tol:
+        return nom * (1 + tol["minimum"]), nom * (1 + tol["maximum"])
+    return nom, nom
+
+
+def config_problems(c):
+    """Alf ruling 218 (2026-12-23): referential rules of electrical.configurationPins. Returns a list of problem strings."""
+    dsi = c.get("manufacturerInfo", {}).get("datasheetInfo", {})
+    names = {p.get("name") for p in dsi.get("pins", [])}
+    el = dsi.get("electrical", {})
+    problems = []
+    other = {}
+    if "pin" in el.get("modePin", {}):
+        other[el["modePin"]["pin"]] = "electrical.modePin.pin"
+    if "pin" in el.get("oscillator", {}).get("pinSelection", {}):
+        other[el["oscillator"]["pinSelection"]["pin"]] = "electrical.oscillator.pinSelection.pin"
+    seen_pins = set()
+    for i, cp in enumerate(el.get("configurationPins", [])):
+        at = f"electrical.configurationPins[{i}]"
+        pin = cp.get("pin")
+        if pin not in names:
+            problems.append(f"{at}.pin = {pin!r} is not in datasheetInfo.pins[].name")
+        if pin in other:
+            problems.append(f"{at}.pin = {pin!r} is also {other[pin]}")
+        if pin in seen_pins:
+            problems.append(f"{at}.pin = {pin!r} is listed twice in configurationPins")
+        seen_pins.add(pin)
+        kinds = [s_.get("strap", {}).get("kind") for s_ in cp.get("settings", [])]
+        for k in ("tiedLow", "tiedHigh", "open"):
+            if kinds.count(k) > 1:
+                problems.append(f"{at}: {kinds.count(k)} {k} settings (at most one)")
+        windows = []
+        for j, s_ in enumerate(cp.get("settings", [])):
+            st = s_.get("strap", {})
+            if st.get("kind") == "resistorToGround" and "resistance" in st:
+                r = st["resistance"]
+                if "minimum" in r and "maximum" in r and not r["minimum"] < r["maximum"]:
+                    problems.append(f"{at}.settings[{j}].strap.resistance: minimum {r['minimum']} >= maximum {r['maximum']}")
+                w = strap_window(cp, st)
+                if w:
+                    windows.append((w[0], w[1], j))
+            law = s_.get("onTimeLaw", {})
+            for k in ("programmingPin", "inputPin", "outputPin"):
+                if k in law and law[k] not in names:
+                    problems.append(f"{at}.settings[{j}].onTimeLaw.{k} = {law[k]!r} is not in datasheetInfo.pins[].name")
+        windows.sort()
+        for (lo1, hi1, j1), (lo2, hi2, j2) in zip(windows, windows[1:]):
+            if lo2 <= hi1:
+                problems.append(f"{at}: settings[{j1}] and settings[{j2}] decode overlapping resistance windows "
+                                f"[{lo1:g}, {hi1:g}] and [{lo2:g}, {hi2:g}]")
     return problems
 
 
@@ -1593,6 +1663,62 @@ def main():
              "frequencyEquation": {"form": "inverseRPlusConstant", "k": 3.738e10, "f0": 26.17e3, "validRange": {"maximum": 2.2e6}}},
             {"logicLevel": "high", "fixedFrequency": {"nominal": 2.2e6}}]}}),
     ]
+    # Alf ruling 218 (2026-12-23, ABT #3049): resistor-strapped configuration pins and the inputOverHeadroom on-time law.
+    sc = json.load(open(os.path.join(HERE, "examples", "tps62903-smartconfig.json")))["controller"]
+    sc_d = sc["manufacturerInfo"]["datasheetInfo"]
+    sc_pin = sc_d["electrical"]["configurationPins"][0]
+    aee = {"form": "inputOverHeadroom", "k": 1e-7, "inputPin": "VIN", "outputPin": "VOS"}
+    r_st = {"kind": "resistorToGround", "resistance": {"nominal": 13.7e3}}
+    row = {"strap": r_st, "switchingFrequency": {"nominal": 1e6}, "lightLoad": "forcedPwm", "outputDischarge": True,
+           "feedbackSource": "externalDivider", "modeChangeWhileRunning": False}
+    def sc_with(fn):
+        d = json.loads(json.dumps(sc)); fn(d["manufacturerInfo"]["datasheetInfo"]); return d
+    cases += [
+        ("configurationStrap", True,  {"kind": "tiedLow"}),
+        ("configurationStrap", True,  {"kind": "tiedLow", "threshold": {"maximum": 0.15}}),
+        ("configurationStrap", True,  {"kind": "tiedHigh", "threshold": {"minimum": 1.0}}),
+        ("configurationStrap", True,  r_st),
+        ("configurationStrap", True,  {"kind": "resistorToGround", "resistance": {"minimum": 3.6e3, "nominal": 4.02e3, "maximum": 4.4e3}}),
+        ("configurationStrap", True,  {"kind": "open"}),
+        ("configurationStrap", False, {"kind": "resistorToGround"}),                                    # no resistance
+        ("configurationStrap", False, {**r_st, "extra": 1}),                                            # closed
+        ("configurationStrap", False, {"kind": "open", "threshold": {"minimum": 1.0}}),
+        ("configurationStrap", False, {"kind": "tiedHigh", "resistance": {"nominal": 1e4}}),
+        ("configurationStrap", False, {"kind": "floating"}),
+        ("configurationStrap", False, {"kind": "resistorToGround", "resistance": 13.7e3}),              # bare number
+        ("configurationSetting", True,  row),
+        ("configurationSetting", True,  {"strap": {"kind": "tiedLow"}, "switchingFrequency": {"maximum": 2.5e6}, "onTimeLaw": aee}),
+        ("configurationSetting", False, {"strap": {"kind": "open"}}),                                   # strap only
+        ("configurationSetting", False, {"switchingFrequency": {"nominal": 1e6}, "lightLoad": "forcedPwm"}),  # no strap
+        ("configurationSetting", False, {**row, "lightLoad": "pfm"}),
+        ("configurationSetting", False, {**row, "feedbackSource": "vset"}),
+        ("configurationSetting", False, {**row, "switchingFrequency": 1e6}),
+        ("configurationSetting", False, {**row, "outputDischarge": "yes"}),
+        ("configurationSetting", False, {**row, "outputVoltage": 3.3}),                                 # not an attribute yet
+        ("configurationSetting", False, {**row, "onTimeLaw": {"form": "inputOverHeadroom", "k": 1e-7, "inputPin": "VIN"}}),
+        ("configurationPin", True,  sc_pin),
+        ("configurationPin", True,  {"pin": "MODE", "settings": [{"strap": {"kind": "tiedLow"}, "lightLoad": "autoLightLoad"}, row]}),
+        ("configurationPin", False, {**sc_pin, "settings": sc_pin["settings"][:1]}),                     # one setting
+        ("configurationPin", False, {"settings": sc_pin["settings"]}),                                   # no pin
+        ("configurationPin", False, {**sc_pin, "pin": ""}),
+        ("configurationPin", False, {**sc_pin, "recommendedResistorTolerance": 1}),
+        ("configurationPin", False, {**sc_pin, "recommendedResistorTolerance": 0}),
+        ("configurationPin", False, {**sc_pin, "resistanceTolerance": 0.04}),
+        ("configurationPin", False, {**sc_pin, "openLevel": "low"}),
+        ("electrical", False, {"configurationPins": []}),
+        ("onTimeLaw", True,  aee),
+        ("onTimeLaw", True,  {**{k: v for k, v in aee.items() if k != "outputPin"}, "outputVoltageFrom": "regulationSetpoint"}),
+        ("onTimeLaw", False, {k: v for k, v in aee.items() if k != "outputPin"}),                        # neither
+        ("onTimeLaw", False, {**aee, "outputVoltageFrom": "regulationSetpoint"}),                       # both
+        ("onTimeLaw", False, {k: v for k, v in aee.items() if k != "k"}),                                # no k
+        ("onTimeLaw", False, {**aee, "k": 0}),
+        ("onTimeLaw", False, {**aee, "programmingPin": "RON"}),
+        ("@root", True,  sc),
+        ("@root", False, sc_with(lambda d: d.pop("controlLaw"))),                                       # AEE row, no part law
+        ("@root", True,  sc_with(lambda d: [s_.pop("onTimeLaw", None) for s_ in d["electrical"]["configurationPins"][0]["settings"]]
+                                  and d.pop("controlLaw"))),                                            # no row law: no part law needed
+        ("@root", True,  sc_with(lambda d: d["controlLaw"].update({"onTimeLaw": aee}))),                # part-level inputOverHeadroom
+    ]
     for name, ok, inst in cases:
         ref = "https://psma.com/ctas/controller.json" if name == "@root" else C + name
         v = Draft202012Validator({"$ref": ref}, registry=registry)
@@ -1860,6 +1986,25 @@ def main():
     ]
     pin_cases += [(False, mkg(law={**cfl, blk: {**cfl[blk], k: "NOPE"}})) for blk, k in (
         ("cascodeDrive", "sourceDrivePin"), ("cascodeDrive", "gateBiasPin"), ("peakCurrent", "programmingPin"), ("feedback", "pin"), ("valley", "pin"))]
+    # Alf ruling 218: configuration pins (config_problems)
+    def sc_pin_case(fn):
+        d = json.loads(json.dumps(sc)); fn(d["manufacturerInfo"]["datasheetInfo"]); return d
+    def sset(j, **kw):
+        return lambda d: d["electrical"]["configurationPins"][0]["settings"][j].update(kw)
+    pin_cases += [
+        (True,  sc),
+        (False, sc_pin_case(lambda d: d["electrical"]["configurationPins"][0].update({"pin": "MODE"}))),       # not a pin
+        (False, sc_pin_case(lambda d: d["electrical"].update({"modePin": {"pin": "MODE/S-CONF", "levels": [
+            {"logicLevel": "low", "lightLoad": "autoLightLoad"}, {"logicLevel": "high", "lightLoad": "forcedPwm"}]}}))),  # also modePin
+        (False, sc_pin_case(lambda d: d["electrical"].update({"configurationPins": d["electrical"]["configurationPins"] * 2}))),
+        (False, sc_pin_case(sset(1, strap={"kind": "tiedLow"}))),                                             # two tiedLow
+        (False, sc_pin_case(sset(3, strap={"kind": "resistorToGround", "resistance": {"nominal": 7.4e3}}))),  # 7.15k+4 % overlaps 7.4k-4 %
+        (True,  sc_pin_case(sset(3, strap={"kind": "resistorToGround", "resistance": {"nominal": 7.8e3}}))),   # 7.436k < 7.488k: apart
+        (False, sc_pin_case(sset(3, strap={"kind": "resistorToGround", "resistance": {"minimum": 9e3, "nominal": 8.87e3, "maximum": 8e3}}))),
+        (False, sc_pin_case(lambda d: [d["electrical"]["configurationPins"][0].pop("resistanceTolerance"),
+                                       sset(3, strap={"kind": "resistorToGround", "resistance": {"nominal": 7.15e3}})(d)])),  # exact duplicate
+        (False, sc_pin_case(sset(0, onTimeLaw={**aee, "outputPin": "VOUT"}))),                                # law pin not a pin
+    ]
     for ok, c in pin_cases:
         got = not pin_problems(c)
         if got != ok:

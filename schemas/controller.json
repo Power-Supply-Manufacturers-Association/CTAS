@@ -1260,10 +1260,18 @@
                                   "outputVoltageFrom": { "$ref": "#/$defs/outputVoltageFrom" },
                                   "printedPoints": { "description": "As in inverseInput: the printed on-time rows, each at its stated V_IN and V_OUT. Stored beside the law, never fitted into k; a consumer simulates with the law.", "type": "array", "minItems": 1,
                                                      "items": { "allOf": [ { "$ref": "#/$defs/onTimePoint" }, { "required": [ "outputVoltage" ], "not": { "required": [ "programmingResistance" ] } } ] } } } },
-                { "description": "outputOverInputAtSwitchingFrequency: t_ON = V_OUT / (V(inputPin) x f_SW), f_SW the part's own switching frequency: electrical.oscillator.fixedFrequency, or the fixedFrequency of the electrical.oscillator.pinSelection setting the circuit selects (TPS62903 / TPS629210-Q1: 2.5 or 1 MHz selected on MODE/S-CONF, p1, p14 7.3.1). V_OUT is the voltage of outputPin or the value outputVoltageFrom names.",
+                { "description": "outputOverInputAtSwitchingFrequency: t_ON = V_OUT / (V(inputPin) x f_SW), f_SW the part's own switching frequency: electrical.oscillator.fixedFrequency, or the fixedFrequency of the electrical.oscillator.pinSelection setting the circuit selects, or the switchingFrequency of the electrical.configurationPins setting the circuit selects (TPS62903 / TPS629210-Q1: 2.5 or 1 MHz selected on MODE/S-CONF, SLVSES3A p10 Table 7-1, p14 7.4.1). V_OUT is the voltage of outputPin or the value outputVoltageFrom names.",
                   "additionalProperties": false, "required": [ "form", "inputPin" ],
                   "oneOf": [ { "required": [ "outputPin" ] }, { "required": [ "outputVoltageFrom" ] } ],
                   "properties": { "form": { "const": "outputOverInputAtSwitchingFrequency" },
+                                  "inputPin": { "description": "Pin whose voltage is V_IN in the law.", "type": "string", "minLength": 1 },
+                                  "outputPin": { "description": "Pin whose voltage is V_OUT in the law. Exclusive with outputVoltageFrom.", "type": "string", "minLength": 1 },
+                                  "outputVoltageFrom": { "$ref": "#/$defs/outputVoltageFrom" } } },
+                { "description": "inputOverHeadroom: t_ON = k x V(inputPin) / (V(inputPin) - V_OUT), V_OUT the voltage of outputPin or the value outputVoltageFrom names (TPS62903 SLVSES3A p14 Eq. 5 and TPS629210-Q1 SLVSFS6C p17 Eq. 5: k = 100 ns, the AEE law; equal to t_ON = V_OUT / (V_IN f_SW) at the printed AEE frequency Eq. 4 / Eq. 8). A simulator refuses V_OUT >= V_IN.",
+                  "additionalProperties": false, "required": [ "form", "k", "inputPin" ],
+                  "oneOf": [ { "required": [ "outputPin" ] }, { "required": [ "outputVoltageFrom" ] } ],
+                  "properties": { "form": { "const": "inputOverHeadroom" },
+                                  "k": { "description": "Printed constant, in s.", "type": "number", "exclusiveMinimum": 0 },
                                   "inputPin": { "description": "Pin whose voltage is V_IN in the law.", "type": "string", "minLength": 1 },
                                   "outputPin": { "description": "Pin whose voltage is V_OUT in the law. Exclusive with outputVoltageFrom.", "type": "string", "minLength": 1 },
                                   "outputVoltageFrom": { "$ref": "#/$defs/outputVoltageFrom" } } },
@@ -1453,6 +1461,11 @@
                     "description": "A ripple source selected by the mode pin needs a logic mode pin whose every level states it (LM5161-Q1 SNVSAF9A p16 Table 2).",
                     "if": { "required": [ "controlLaw" ], "properties": { "controlLaw": { "required": [ "rippleSource" ], "properties": { "rippleSource": { "const": "selectedByModePin" } } } } },
                     "then": { "required": [ "electrical" ], "properties": { "electrical": { "required": [ "modePin" ], "properties": { "modePin": { "not": { "required": [ "sourceCurrent" ] }, "properties": { "levels": { "items": { "required": [ "rippleSource" ] } } } } } } } }
+                },
+                {
+                    "description": "a configuration row that selects an on-time law replaces the part's constant-on-time law, so the part states one.",
+                    "if": { "required": [ "electrical" ], "properties": { "electrical": { "required": [ "configurationPins" ], "properties": { "configurationPins": { "contains": { "properties": { "settings": { "contains": { "required": [ "onTimeLaw" ] } } } } } } } } },
+                    "then": { "required": [ "controlLaw" ], "properties": { "controlLaw": { "required": [ "onTimeLaw" ] } } }
                 },
                 {
                     "description": "Per-channel laws (channels) replace the part-wide law and the per-channel blocks.",
@@ -1842,6 +1855,12 @@
                 },
                 "modePin": {
                     "$ref": "#/$defs/modePin"
+                },
+                "configurationPins": {
+                    "description": "pins whose strap (tied low, tied high, a resistor to ground, open) selects one row of a printed configuration table; each row sets several properties at once (TPS62903 SLVSES3A p10 Table 7-1, TPS629210-Q1 SLVSFS6C p12 Table 8-1: MODE/S-CONF, 16 rows of f_SW, light-load mode, output discharge, feedback source). A pin listed here is not also electrical.modePin.pin or oscillator.pinSelection.pin (checked outside the schema).",
+                    "type": "array",
+                    "minItems": 1,
+                    "items": { "$ref": "#/$defs/configurationPin" }
                 },
                 "frequencyDither": {
                     "$ref": "#/$defs/frequencyDither"
@@ -2258,7 +2277,7 @@
             "properties": {
                 "logicLevel": { "type": "string", "enum": [ "low", "high" ] },
                 "programmingWindow": {
-                    "description": "DRAFT: the printed range of the programming resistor (oscillator.programmingPin to ground) inside which the resistor sets the frequency through this setting's frequencyEquation / frequencyCurve, in ohm. Outside it, and with the pin open or grounded, the part runs on this setting's fixedFrequency (LM5141 SNVSAU0 p13-p14: > 95 kOhm or < 27 kOhm, both typical, = internal oscillator). At least one bound; an absent bound means NOT PRINTED. minimum < maximum is checked outside the schema. Absent = no window printed. Needs fixedFrequency and a law to fall back from.",
+                    "description": "the printed range of the programming resistor (oscillator.programmingPin to ground) inside which the resistor sets the frequency through this setting's frequencyEquation / frequencyCurve, in ohm. Outside it, and with the pin open or grounded, the part runs on this setting's fixedFrequency (LM5141 SNVSAU0 p13-p14: > 95 kOhm or < 27 kOhm, both typical, = internal oscillator). At least one bound; an absent bound means NOT PRINTED. minimum < maximum is checked outside the schema. Absent = no window printed. Needs fixedFrequency and a law to fall back from.",
                     "type": "object",
                     "additionalProperties": false,
                     "anyOf": [ { "required": [ "minimum" ] }, { "required": [ "maximum" ] } ],
@@ -2678,6 +2697,48 @@
                 "lightLoad": { "type": "string", "enum": [ "ccm", "diodeEmulation" ] },
                 "overload": { "type": "string", "enum": [ "hiccup", "cycleByCycle" ] }
             }
+        },
+        "configurationPin": {
+            "description": "a resistor-strapped configuration pin and its printed table. The design's strap is a circuit value; the consumer finds it in the circuit (the pin's net on the analog ground = tiedLow, on a supply above the high threshold = tiedHigh, one resistor to the analog ground = resistorToGround with its resistance, no connection = open), picks the ONE setting whose strap matches, and refuses when none or several match. A resistor matches a resistorToGround setting when it lies inside the setting's resistance [minimum, maximum] if printed, else inside nominal x (1 + resistanceTolerance.minimum) .. nominal x (1 + resistanceTolerance.maximum); with neither, only an exact nominal matches. An open pin matches only an 'open' setting: a part that forbids a floating pin (TPS62903 p9 'must not be left floating') lists none.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [ "pin", "settings" ],
+            "properties": {
+                "pin": { "description": "As in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 },
+                "resistanceTolerance": { "description": "The printed decode window of a strap resistor, as signed fractions of the table value (TPS62903 SLVSES3A p5 RSET 'S-CONF/VSET Resistor Tolerance' -4 % / +4 %: {\"minimum\": -0.04, \"maximum\": 0.04}). Absent = not printed.", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" },
+                "recommendedResistorTolerance": { "description": "The tolerance the sheet asks of the strap resistor, as a fraction (TPS62903 Table 7-1 note 1: 'E96 Resistor Series, 1% Accuracy' = 0.01). Absent = not printed.", "type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1 },
+                "settings": { "type": "array", "minItems": 2, "items": { "$ref": "#/$defs/configurationSetting" } }
+            }
+        },
+        "configurationSetting": {
+            "description": "one printed row of a configuration table: its strap and what the row sets. Only the properties the row prints are present; an absent one is not changed by this pin.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [ "strap" ],
+            "minProperties": 2,
+            "properties": {
+                "strap": { "$ref": "#/$defs/configurationStrap" },
+                "switchingFrequency": { "description": "The row's f_SW, in Hz (Table 7-1 'FSW (MHz)': 2.5 -> {\"nominal\": 2.5e6}; TPS629210-Q1 'up to 2.5' -> {\"maximum\": 2.5e6}). The f_SW of controlLaw.onTimeLaw outputOverInputAtSwitchingFrequency when this row is selected.", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" },
+                "lightLoad": { "description": "The row's light-load mode ('Forced PWM' = forcedPwm, 'Auto PFM/PWM' = autoLightLoad).", "$ref": "#/$defs/lightLoadOperatingMode" },
+                "onTimeLaw": { "description": "The on-time law this row selects, replacing controlLaw.onTimeLaw while it is selected (TPS62903 'Auto PFM/PWM with AEE': SLVSES3A p14 Eq. 4-5, f_SW = 10 MHz x V_OUT (V_IN - V_OUT) / V_IN^2, i.e. t_ON = 100 ns x V_IN / (V_IN - V_OUT): form inputOverHeadroom). Absent = controlLaw.onTimeLaw applies.", "$ref": "#/$defs/onTimeLaw" },
+                "outputDischarge": { "description": "True when the row enables the output discharge switch.", "type": "boolean" },
+                "feedbackSource": { "description": "Where the row takes feedback from: 'externalDivider' = the design's divider on the FB pin; 'internalDivider' = an internal divider whose ratio a resistor on another pin selects (TPS62903 FB/VSET as VSET, Table 7-2).", "type": "string", "enum": [ "externalDivider", "internalDivider" ] },
+                "modeChangeWhileRunning": { "description": "True when the pin keeps being read after start-up, so a level change switches lightLoad while the part runs (Table 7-1 'Dynamic mode change: active', level rows only); false when the strap is read once at start-up.", "type": "boolean" }
+            }
+        },
+        "configurationStrap": {
+            "description": "what the circuit connects the configuration pin to.",
+            "type": "object",
+            "oneOf": [
+                { "additionalProperties": false, "required": [ "kind" ],
+                  "properties": { "kind": { "const": "tiedLow" }, "threshold": { "description": "Printed highest pin voltage read as low, in V (TPS629210-Q1 SLVSFS6C p6 V_IL,MODE 0.15 V max). Absent = not printed.", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" } } },
+                { "additionalProperties": false, "required": [ "kind" ],
+                  "properties": { "kind": { "const": "tiedHigh" }, "threshold": { "description": "Printed lowest pin voltage read as high, in V (TPS62903 SLVSES3A p5 V_IH,MODE 1.0 V min). Absent = not printed.", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" } } },
+                { "additionalProperties": false, "required": [ "kind", "resistance" ],
+                  "properties": { "kind": { "const": "resistorToGround" }, "resistance": { "description": "The row's resistor from the pin to the analog ground, in ohm: the printed table value in nominal (TPS62903 row 3: 7.15 kOhm), with minimum / maximum only when the sheet prints the row as a range (LMG1208 SNOSDH4 RMODE_HILI 3.6 / 4.02 / 4.4 kOhm).", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" } } },
+                { "additionalProperties": false, "required": [ "kind" ],
+                  "properties": { "kind": { "const": "open" } } }
+            ]
         },
         "frequencyDither": {
             "description": "Printed frequency dither (ABT #3543; LM5175 p7, p17): current charges and discharges the design's capacitor on pin between lowerThreshold and upperThreshold; the triangle modulates the switching frequency by +/- deviation (a fraction of the nominal).",

@@ -1,0 +1,478 @@
+{
+  "inputs": {
+    "designRequirements": {
+      "name": "TPS62903 constant-on-time buck, MODE/S-CONF strapped with 13.7 kOhm to GND: row 6, 1 MHz forced PWM, external FB (SLVSES3A p10 Table 7-1)",
+      "switchingFrequency": {
+        "nominal": 1000000.0
+      },
+      "category": "pwmController",
+      "topology": "buckConverter",
+      "modulation": "constantOnTime"
+    }
+  },
+  "controller": {
+    "manufacturerInfo": {
+      "name": "Texas Instruments",
+      "reference": "TPS62903",
+      "status": "production",
+      "datasheetInfo": {
+        "function": {
+          "category": "pwmController",
+          "intendedTopologies": [
+            "buckConverter"
+          ]
+        },
+        "part": {
+          "deviceType": "controller",
+          "partNumber": "TPS62903",
+          "case": "VQFN-HR"
+        },
+        "electrical": {
+          "supplyVoltage": {
+            "minimum": 3.0,
+            "maximum": 17.0
+          },
+          "quiescentCurrent": 4e-06,
+          "maxDutyCycle": 1.0,
+          "referenceVoltage": {
+            "nominal": 0.6
+          },
+          "minOnTime": 5e-08,
+          "oscillator": {
+            "programming": "variable"
+          },
+          "uvlo": [
+            {
+              "startThreshold": 2.925,
+              "stopThreshold": 2.775,
+              "side": "input"
+            }
+          ],
+          "integratedPowerStage": {
+            "switchCount": 2,
+            "switches": [
+              {
+                "role": "main",
+                "drainPin": "VIN",
+                "sourcePin": "SW",
+                "onResistancePoints": [
+                  {
+                    "onResistance": {
+                      "nominal": 0.062,
+                      "maximum": 0.111
+                    },
+                    "junctionTemperature": 25,
+                    "drainCurrent": 0.5
+                  }
+                ],
+                "currentLimits": [
+                  {
+                    "kind": "peak",
+                    "current": {
+                      "minimum": 4.0,
+                      "nominal": 4.6,
+                      "maximum": 5.5
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "synchronous",
+                "drainPin": "SW",
+                "sourcePin": "GND",
+                "onResistancePoints": [
+                  {
+                    "onResistance": {
+                      "nominal": 0.022,
+                      "maximum": 0.04
+                    },
+                    "junctionTemperature": 25,
+                    "drainCurrent": 0.5
+                  }
+                ],
+                "currentLimits": [
+                  {
+                    "kind": "valley",
+                    "current": {
+                      "minimum": 4.0,
+                      "nominal": 4.4,
+                      "maximum": 5.0
+                    }
+                  },
+                  {
+                    "kind": "negative",
+                    "current": {
+                      "minimum": -2.5,
+                      "nominal": -1.7,
+                      "maximum": -1.3
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "configurationPins": [
+            {
+              "pin": "MODE/S-CONF",
+              "resistanceTolerance": {
+                "minimum": -0.04,
+                "maximum": 0.04
+              },
+              "recommendedResistorTolerance": 0.01,
+              "settings": [
+                {
+                  "strap": {
+                    "kind": "tiedLow"
+                  },
+                  "switchingFrequency": {
+                    "nominal": 2500000.0
+                  },
+                  "lightLoad": "autoLightLoad",
+                  "onTimeLaw": {
+                    "form": "inputOverHeadroom",
+                    "k": 1e-07,
+                    "inputPin": "VIN",
+                    "outputPin": "VOS"
+                  },
+                  "outputDischarge": true,
+                  "feedbackSource": "externalDivider",
+                  "modeChangeWhileRunning": true
+                },
+                {
+                  "strap": {
+                    "kind": "tiedHigh",
+                    "threshold": {
+                      "minimum": 1.0
+                    }
+                  },
+                  "switchingFrequency": {
+                    "nominal": 2500000.0
+                  },
+                  "lightLoad": "forcedPwm",
+                  "outputDischarge": true,
+                  "feedbackSource": "externalDivider",
+                  "modeChangeWhileRunning": true
+                },
+                {
+                  "strap": {
+                    "kind": "resistorToGround",
+                    "resistance": {
+                      "nominal": 7150.0
+                    }
+                  },
+                  "switchingFrequency": {
+                    "nominal": 2500000.0
+                  },
+                  "lightLoad": "autoLightLoad",
+                  "onTimeLaw": {
+                    "form": "inputOverHeadroom",
+                    "k": 1e-07,
+                    "inputPin": "VIN",
+                    "outputPin": "VOS"
+                  },
+                  "outputDischarge": false,
+                  "feedbackSource": "externalDivider",
+                  "modeChangeWhileRunning": false
+                },
+                {
+                  "strap": {
+                    "kind": "resistorToGround",
+                    "resistance": {
+                      "nominal": 8870.0
+                    }
+                  },
+                  "switchingFrequency": {
+                    "nominal": 2500000.0
+                  },
+                  "lightLoad": "forcedPwm",
+                  "outputDischarge": false,
+                  "feedbackSource": "externalDivider",
+                  "modeChangeWhileRunning": false
+                },
+                {
+                  "strap": {
+                    "kind": "resistorToGround",
+                    "resistance": {
+                      "nominal": 11000.0
+                    }
+                  },
+                  "switchingFrequency": {
+                    "nominal": 1000000.0
+                  },
+                  "lightLoad": "autoLightLoad",
+                  "outputDischarge": true,
+                  "feedbackSource": "externalDivider",
+                  "modeChangeWhileRunning": false
+                },
+                {
+                  "strap": {
+                    "kind": "resistorToGround",
+                    "resistance": {
+                      "nominal": 13700.0
+                    }
+                  },
+                  "switchingFrequency": {
+                    "nominal": 1000000.0
+                  },
+                  "lightLoad": "forcedPwm",
+                  "outputDischarge": true,
+                  "feedbackSource": "externalDivider",
+                  "modeChangeWhileRunning": false
+                },
+                {
+                  "strap": {
+                    "kind": "resistorToGround",
+                    "resistance": {
+                      "nominal": 16900.0
+                    }
+                  },
+                  "switchingFrequency": {
+                    "nominal": 1000000.0
+                  },
+                  "lightLoad": "autoLightLoad",
+                  "outputDischarge": false,
+                  "feedbackSource": "externalDivider",
+                  "modeChangeWhileRunning": false
+                },
+                {
+                  "strap": {
+                    "kind": "resistorToGround",
+                    "resistance": {
+                      "nominal": 21000.0
+                    }
+                  },
+                  "switchingFrequency": {
+                    "nominal": 1000000.0
+                  },
+                  "lightLoad": "forcedPwm",
+                  "outputDischarge": false,
+                  "feedbackSource": "externalDivider",
+                  "modeChangeWhileRunning": false
+                },
+                {
+                  "strap": {
+                    "kind": "resistorToGround",
+                    "resistance": {
+                      "nominal": 26100.0
+                    }
+                  },
+                  "switchingFrequency": {
+                    "nominal": 2500000.0
+                  },
+                  "lightLoad": "autoLightLoad",
+                  "onTimeLaw": {
+                    "form": "inputOverHeadroom",
+                    "k": 1e-07,
+                    "inputPin": "VIN",
+                    "outputPin": "VOS"
+                  },
+                  "outputDischarge": true,
+                  "feedbackSource": "internalDivider",
+                  "modeChangeWhileRunning": false
+                },
+                {
+                  "strap": {
+                    "kind": "resistorToGround",
+                    "resistance": {
+                      "nominal": 32400.0
+                    }
+                  },
+                  "switchingFrequency": {
+                    "nominal": 2500000.0
+                  },
+                  "lightLoad": "forcedPwm",
+                  "outputDischarge": true,
+                  "feedbackSource": "internalDivider",
+                  "modeChangeWhileRunning": false
+                },
+                {
+                  "strap": {
+                    "kind": "resistorToGround",
+                    "resistance": {
+                      "nominal": 40200.0
+                    }
+                  },
+                  "switchingFrequency": {
+                    "nominal": 2500000.0
+                  },
+                  "lightLoad": "autoLightLoad",
+                  "onTimeLaw": {
+                    "form": "inputOverHeadroom",
+                    "k": 1e-07,
+                    "inputPin": "VIN",
+                    "outputPin": "VOS"
+                  },
+                  "outputDischarge": false,
+                  "feedbackSource": "internalDivider",
+                  "modeChangeWhileRunning": false
+                },
+                {
+                  "strap": {
+                    "kind": "resistorToGround",
+                    "resistance": {
+                      "nominal": 49900.0
+                    }
+                  },
+                  "switchingFrequency": {
+                    "nominal": 2500000.0
+                  },
+                  "lightLoad": "forcedPwm",
+                  "outputDischarge": false,
+                  "feedbackSource": "internalDivider",
+                  "modeChangeWhileRunning": false
+                },
+                {
+                  "strap": {
+                    "kind": "resistorToGround",
+                    "resistance": {
+                      "nominal": 61900.0
+                    }
+                  },
+                  "switchingFrequency": {
+                    "nominal": 1000000.0
+                  },
+                  "lightLoad": "autoLightLoad",
+                  "outputDischarge": true,
+                  "feedbackSource": "internalDivider",
+                  "modeChangeWhileRunning": false
+                },
+                {
+                  "strap": {
+                    "kind": "resistorToGround",
+                    "resistance": {
+                      "nominal": 76800.0
+                    }
+                  },
+                  "switchingFrequency": {
+                    "nominal": 1000000.0
+                  },
+                  "lightLoad": "forcedPwm",
+                  "outputDischarge": true,
+                  "feedbackSource": "internalDivider",
+                  "modeChangeWhileRunning": false
+                },
+                {
+                  "strap": {
+                    "kind": "resistorToGround",
+                    "resistance": {
+                      "nominal": 95300.0
+                    }
+                  },
+                  "switchingFrequency": {
+                    "nominal": 1000000.0
+                  },
+                  "lightLoad": "autoLightLoad",
+                  "outputDischarge": false,
+                  "feedbackSource": "internalDivider",
+                  "modeChangeWhileRunning": false
+                },
+                {
+                  "strap": {
+                    "kind": "resistorToGround",
+                    "resistance": {
+                      "nominal": 118000.0
+                    }
+                  },
+                  "switchingFrequency": {
+                    "nominal": 1000000.0
+                  },
+                  "lightLoad": "forcedPwm",
+                  "outputDischarge": false,
+                  "feedbackSource": "internalDivider",
+                  "modeChangeWhileRunning": false
+                }
+              ]
+            }
+          ]
+        },
+        "thermal": {
+          "operatingTemperature": {
+            "minimum": -40.0,
+            "maximum": 150.0
+          }
+        },
+        "provenance": [
+          {
+            "source": "manufacturerDatasheet",
+            "sourceName": "Texas Instruments datasheet SLVSES3A",
+            "sourceUrl": "https://www.ti.com/lit/ds/symlink/tps62903.pdf",
+            "retrievedDate": "2026-12-07",
+            "verification": "valuesReadFromSource",
+            "verificationDate": "2026-12-23",
+            "verificationMethod": "Table 7-1 SmartConfig Setting Table p10 (16 rows, note 1 E96 1 %); V_IH,MODE and R_SET p5; f_SW selections p6; Eq. 3 and Eq. 5 p14.",
+            "fields": [
+              "controlLaw",
+              "electrical.configurationPins"
+            ]
+          }
+        ],
+        "pins": [
+          {
+            "pin": "1",
+            "name": "PG",
+            "function": "powerGood"
+          },
+          {
+            "pin": "2",
+            "name": "SW",
+            "function": "switchNode"
+          },
+          {
+            "pin": "3",
+            "name": "VOS",
+            "function": "vSense"
+          },
+          {
+            "pin": "4",
+            "name": "GND",
+            "function": "ground"
+          },
+          {
+            "pin": "5",
+            "name": "EN",
+            "function": "enable"
+          },
+          {
+            "pin": "6",
+            "name": "VIN",
+            "function": "vin"
+          },
+          {
+            "pin": "7",
+            "name": "MODE/S-CONF",
+            "function": "modeSelect"
+          },
+          {
+            "pin": "8",
+            "name": "SS/TR",
+            "function": "softStart"
+          },
+          {
+            "pin": "9",
+            "name": "FB/VSET",
+            "function": "other"
+          }
+        ],
+        "controlLaw": {
+          "controlScheme": "constantOnTime",
+          "onTimeLaw": {
+            "form": "outputOverInputAtSwitchingFrequency",
+            "inputPin": "VIN",
+            "outputPin": "VOS"
+          }
+        }
+      },
+      "description": "3-V to 17-V, 3-A high-efficiency low-IQ buck converter in 1.5-mm × 2-mm QFN package",
+      "orderableCodes": [
+        {
+          "code": "TPS62903RPJR",
+          "package": "VQFN-HR (RPJ)",
+          "status": "production",
+          "packing": "tape-and-reel",
+          "quantity": 3000
+        }
+      ]
+    }
+  },
+  "outputs": []
+}

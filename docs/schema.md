@@ -48,7 +48,7 @@ CTAS  (https://psma.com/ctas/CTAS.json)   { inputs, controller, outputs }
 │   │       │                ledDriver, chargePump, idealDiode, rails[], motorDriver, wirelessPower,
 │   │       │                poePd, poePse, usbChargePort, softStart, averageCurrentLimit, biasRegulator, enable, zeroCrossDetection,
 │   │       │                disconnectSwitchGate, bootstrapChargePump,
-│   │       │                modePin, frequencyDither, batteryCharger, supervisor }
+│   │       │                modePin, configurationPins[], frequencyDither, batteryCharger, supervisor }
 │   │       ├─ controlLaw  { controlScheme*, … }               (the printed control law, one closed form per scheme)
 │   │       ├─ protections[] { kind*, threshold, hysteresis, mode, restartDelay, responseTime, rail, senseVoltage }
 │   │       ├─ pins[]       { pin*, name*, function* }         (slim map for stencil wiring; the shared PEAS pin base — designator is the string `pin`, vocabulary is PEAS `pinFunction`, hoisted from CTAS controllerPinFunction 2026-08)
@@ -245,7 +245,12 @@ pin's `function` is a gate-drive role (`gate`, `pwmOutput`, `gateHighSide`, `gat
     output-sense pin (TPS62821 p9 Eq. 1, k = 450 ns, FB only).
   - New form `{form: outputOverInputAtSwitchingFrequency, inputPin, outputPin | outputVoltageFrom}`: t_ON = V_OUT / (V(inputPin)
     × f_SW), f_SW the part's own frequency (`electrical.oscillator.fixedFrequency`, or the `fixedFrequency` of the
-    `pinSelection` setting the circuit selects). No `k` (TPS62903 / TPS629210-Q1, 2.5 or 1 MHz on MODE/S-CONF).
+    `pinSelection` setting the circuit selects, or the `switchingFrequency` of the `configurationPins` setting the circuit
+    selects). No `k` (TPS62903 / TPS629210-Q1, 2.5 or 1 MHz on MODE/S-CONF).
+- Form `{form: inputOverHeadroom, k, inputPin, outputPin | outputVoltageFrom}` (Alf ruling 218, 2026-12-23): t_ON = k ×
+  V(inputPin) / (V(inputPin) − V_OUT), k in s. TPS62903 SLVSES3A p14 Eq. 5 and TPS629210-Q1 SLVSFS6C p17 Eq. 5: k = 100 ns, the
+  AEE on-time. It equals V_OUT / (V_IN f_SW) at the printed AEE frequency f_SW = 10 MHz × V_OUT (V_IN − V_OUT) / V_IN² (Eq. 4 /
+  Eq. 8), so the two printed laws agree. A consumer refuses V_OUT ≥ V_IN.
 - Examples: `lm5161-q1-cot-fpwm-ripple.json` (FPWM `openLevel` low; low = `autoLightLoad` + `internalEmulated`, high = `fromVoltage`
   3 V min + `forcedPwm` + `external`; k = 1.008e-10 with the four p6 rows) and `lm5017-cot-integrated-switches.json` (four
   SNVS783K p5 rows beside k = 1e-10).
@@ -520,6 +525,52 @@ Pin rules marked (v) are checked by `validate.py` (`gaps1221_problems`), not by 
 
 Examples: `tps40210-current-mode-boost.json` (disable, resistive soft-start, senseVoltage OCP), `lm5141-pin-strapped-oscillator.json`,
 `lm5026-active-clamp-forward.json`, `lm25037-push-pull.json`.
+
+## Configuration pins: resistor-strapped tables (Alf ruling 218, 2026-12-23)
+
+Some parts read one pin at start-up and select a whole configuration from a printed table: tied low, tied high, or one of
+several resistors to ground, each row setting several properties at once. TPS62903 SLVSES3A p10 Table 7-1 and TPS629210-Q1
+SLVSFS6C p12 Table 8-1 (MODE/S-CONF, 16 rows): switching frequency, light-load mode (with or without AEE), output discharge,
+feedback source (external FB divider or internal VSET) and whether the mode may change while running.
+
+- **`electrical.configurationPins[]`** (`$defs/configurationPin`): `{pin*, resistanceTolerance, recommendedResistorTolerance,
+  settings* [≥ 2]}`.
+  - `resistanceTolerance` (PEAS `dimensionWithTolerance`, signed fractions of the table value): the printed decode window
+    (TPS62903 p5 R_SET −4 / +4 % → `{minimum: -0.04, maximum: 0.04}`). Absent = not printed (SLVSFS6C prints none).
+  - `recommendedResistorTolerance` (fraction): what the sheet asks of the strap resistor (Table 7-1 note 1, E96 1 % → 0.01).
+- **`$defs/configurationSetting`**: ONE printed row: `strap*` and only what the row prints (`minProperties: 2`); an absent
+  property is not set by this pin.
+  - `switchingFrequency` (dWT, Hz): 2.5 → `{nominal: 2.5e6}`; TPS629210-Q1 "up to 2.5" (note 2) → `{maximum: 2.5e6}`. It is the
+    f_SW of `outputOverInputAtSwitchingFrequency` while the row is selected.
+  - `lightLoad` (`$defs/lightLoadOperatingMode`): Forced PWM = `forcedPwm`, Auto PFM/PWM (with or without AEE) = `autoLightLoad`.
+  - `onTimeLaw` (`$defs/onTimeLaw`): replaces `controlLaw.onTimeLaw` while the row is selected (the AEE rows:
+    `inputOverHeadroom` k = 100 ns). **Rule:** a part with any row stating `onTimeLaw` must state `controlLaw.onTimeLaw`.
+  - `outputDischarge` (boolean), `feedbackSource` `externalDivider` | `internalDivider` (VSET: an internal divider chosen by a
+    resistor on another pin), `modeChangeWhileRunning` (boolean; Table 7-1 "Dynamic mode change: active" = the level rows).
+  - Further row attributes (sense voltage, dithering, input mode, boot V_OUT, …) are added per part as parts are ingested.
+- **`$defs/configurationStrap`**, a closed `oneOf` on `kind`: `{kind: tiedLow, threshold}` (highest pin voltage read low, V;
+  TPS629210-Q1 p6 V_IL,MODE 0.15 V max), `{kind: tiedHigh, threshold}` (lowest pin voltage read high; V_IH,MODE 1.0 V min on
+  both parts — for TPS629210-Q1 the characterised p6 value, not the table's "HIGH (> 1.8 V)"), `{kind: resistorToGround,
+  resistance*}` (the table value in `nominal`; `minimum` / `maximum` only when the sheet prints the row as a range, e.g. LMG1208
+  RMODE 3.6 / 4.02 / 4.4 kΩ), `{kind: open}` (only for a part that lists a floating pin as a setting; TPS62903 p9 "must not be
+  left floating" lists none).
+- **Matching** (the consumer, from the circuit): the pin's net on the analog ground = `tiedLow`; on a supply at or above the
+  `tiedHigh` threshold = `tiedHigh`; exactly one resistor to the analog ground = `resistorToGround` with that resistor's
+  **nominal** value; no connection = `open`. A resistor matches a setting when it lies inside the row's printed
+  `[minimum, maximum]`, else inside `nominal × (1 + resistanceTolerance.minimum) … nominal × (1 + resistanceTolerance.maximum)`,
+  else only at the exact nominal. Exactly one row must match.
+- **CTAS converter** (`CtasContext::configurationStraps`, keyed by pin name): `selected_configuration_setting` returns the one
+  matching row, else throws `MissingCircuitValue` (no strap for the pin), `StrapNotListed` (nothing matches: an open TPS62903
+  pin, 30 kΩ between the 26.1k and 32.4k windows) or `AmbiguousStrap` (several match). A selected `feedbackSource:
+  internalDivider` (VSET) row is `Unsupported` until a design needs it. The row's `switchingFrequency` feeds the
+  `outputOverInputAtSwitchingFrequency` law (a `{maximum}`-only frequency is never an operating frequency:
+  `MissingDatasheetField`), its `onTimeLaw` replaces the part's, and its `lightLoad` must agree with `context.lightLoadMode`
+  when both are given (`InvalidCircuitValue`). `outputDischarge` acts only while disabled and is not lowered.
+- (v) `validate.py` (`config_problems`): the pin is a pin of the part and not also `modePin.pin` / `oscillator.pinSelection.pin`
+  or listed twice; at most one `tiedLow`, one `tiedHigh` and one `open` row; resistor decode windows do not overlap (an exact
+  duplicate nominal counts); a printed range has minimum < maximum; a row's `onTimeLaw` pins are pins of the part.
+
+Example: `tps62903-smartconfig.json` (all 16 rows of Table 7-1; the design straps 13.7 kΩ = row 6, 1 MHz forced PWM).
 
 ## Which capability sub-object belongs to which category
 
