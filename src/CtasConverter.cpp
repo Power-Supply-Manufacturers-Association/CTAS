@@ -4862,7 +4862,176 @@ std::optional<std::string> fixed_output_sense_pin(const json& peas) {
     return fo.at("sensePin").get<std::string>();
 }
 
+// ── configuration pins (electrical.configurationPins, Alf ruling 218, 2026-12-23) ──
 namespace {
+const std::string kCfg = kDs + "electrical.configurationPins";
+
+std::string strap_key(const std::string& pin) { return "context.configurationStraps[" + pin + "]"; }
+
+const char* strap_kind_name(ConfigurationStrap::Kind k) {
+    switch (k) {
+    case ConfigurationStrap::Kind::TiedLow: return "tiedLow";
+    case ConfigurationStrap::Kind::TiedHigh: return "tiedHigh";
+    case ConfigurationStrap::Kind::ResistorToGround: return "resistorToGround";
+    case ConfigurationStrap::Kind::Open: return "open";
+    }
+    return "";
+}
+
+const json* configuration_pins_block(const json& peas) {
+    const json* el = electrical_of(controller_of(peas));
+    if (!el || !el->contains("configurationPins")) return nullptr;
+    if (!el->at("configurationPins").is_array())
+        fail(CtasConversionReason::InvalidDatasheetValue, {kCfg}, "electrical.configurationPins is not an array");
+    return &el->at("configurationPins");
+}
+}  // namespace
+
+std::vector<std::string> configuration_pins(const json& peas) {
+    std::vector<std::string> out;
+    const json* cps = configuration_pins_block(peas);
+    if (!cps) return out;
+    for (size_t i = 0; i < cps->size(); ++i)
+        out.push_back(law_str(cps->at(i), "pin", kCfg + "[" + std::to_string(i) + "]"));
+    return out;
+}
+
+ConfigurationSelection selected_configuration_setting(const json& peas, const CtasContext& ctx, const std::string& pin) {
+    const json* cps = configuration_pins_block(peas);
+    if (!cps)
+        fail(CtasConversionReason::MissingDatasheetField, {kCfg}, "the record states no electrical.configurationPins");
+    std::optional<size_t> pi;
+    for (size_t i = 0; i < cps->size(); ++i) {
+        if (cps->at(i).value("pin", json()) != pin) continue;
+        if (pi)
+            fail(CtasConversionReason::InvalidDatasheetValue, {kCfg + "[" + std::to_string(*pi) + "].pin",
+                                                               kCfg + "[" + std::to_string(i) + "].pin"},
+                 "configuration pin '" + pin + "' is listed twice");
+        pi = i;
+    }
+    if (!pi)
+        fail(CtasConversionReason::MissingDatasheetField, {kCfg + "[pin=" + pin + "]"},
+             "electrical.configurationPins lists no pin '" + pin + "'");
+    const std::string pp = kCfg + "[" + std::to_string(*pi) + "]";
+    const json& block = cps->at(*pi);
+    const auto it = ctx.configurationStraps.find(pin);
+    if (it == ctx.configurationStraps.end())
+        fail(CtasConversionReason::MissingCircuitValue, {strap_key(pin)},
+             "configuration pin '" + pin + "' selects a printed row by its strap, and the circuit gave none");
+    const ConfigurationStrap& s = it->second;
+    const bool resistor = s.kind == ConfigurationStrap::Kind::ResistorToGround;
+    if (resistor && !s.resistance)
+        fail(CtasConversionReason::MissingCircuitValue, {strap_key(pin) + ".resistance"},
+             "the strap of '" + pin + "' is a resistor to ground, and the circuit gave no resistance");
+    if (resistor && !(*s.resistance > 0.0 && std::isfinite(*s.resistance)))
+        fail(CtasConversionReason::InvalidCircuitValue, {strap_key(pin) + ".resistance"},
+             "the strap resistor of '" + pin + "' must be > 0 ohm, is " + num(*s.resistance));
+    if (!resistor && s.resistance)
+        fail(CtasConversionReason::InvalidCircuitValue, {strap_key(pin) + ".resistance"},
+             "the strap of '" + pin + "' is not a resistor, and the circuit gave it a resistance");
+    if (!block.contains("settings") || !block.at("settings").is_array())
+        fail(CtasConversionReason::MissingDatasheetField, {pp + ".settings"}, pp + " states no settings");
+    const json& settings = block.at("settings");
+    std::vector<size_t> hits;
+    for (size_t j = 0; j < settings.size(); ++j) {
+        const std::string sp = pp + ".settings[" + std::to_string(j) + "].strap";
+        const json& row = settings.at(j);
+        if (!row.contains("strap") || !row.at("strap").is_object())
+            fail(CtasConversionReason::MissingDatasheetField, {sp}, sp + " is absent");
+        const json& st = row.at("strap");
+        if (law_str(st, "kind", sp) != strap_kind_name(s.kind)) continue;
+        if (!resistor) { hits.push_back(j); continue; }
+        if (!st.contains("resistance") || !st.at("resistance").is_object())
+            fail(CtasConversionReason::MissingDatasheetField, {sp + ".resistance"}, sp + " states no resistance");
+        const json& r = st.at("resistance");
+        double lo = 0.0, hi = 0.0;
+        if (r.contains("minimum") && r.contains("maximum")) {
+            lo = r.at("minimum").get<double>();
+            hi = r.at("maximum").get<double>();
+        } else if (r.contains("nominal")) {
+            const double nom = r.at("nominal").get<double>();
+            lo = hi = nom;
+            if (block.contains("resistanceTolerance")) {
+                const json& tol = block.at("resistanceTolerance");
+                for (const char* k : {"minimum", "maximum"})
+                    if (!tol.contains(k) || !tol.at(k).is_number())
+                        fail(CtasConversionReason::MissingDatasheetField, {pp + ".resistanceTolerance." + k},
+                             "the decode window of '" + pin + "' needs both bounds of resistanceTolerance");
+                lo = nom * (1.0 + tol.at("minimum").get<double>());
+                hi = nom * (1.0 + tol.at("maximum").get<double>());
+            }
+        } else {
+            fail(CtasConversionReason::MissingDatasheetField, {sp + ".resistance.nominal"},
+                 sp + ".resistance states neither a nominal nor a printed range");
+        }
+        if (!(lo <= hi))
+            fail(CtasConversionReason::InvalidDatasheetValue, {sp + ".resistance"}, sp + " decodes an empty window");
+        if (*s.resistance >= lo && *s.resistance <= hi) hits.push_back(j);
+    }
+    if (hits.empty())
+        fail(CtasConversionReason::StrapNotListed, {strap_key(pin), pp + ".settings"},
+             "the strap of '" + pin + "' (" + strap_kind_name(s.kind) + (resistor ? " " + num(*s.resistance) + " ohm" : "") +
+                 ") matches no printed row");
+    if (hits.size() > 1) {
+        std::vector<std::string> m;
+        for (size_t j : hits) m.push_back(pp + ".settings[" + std::to_string(j) + "].strap");
+        fail(CtasConversionReason::AmbiguousStrap, m, "the strap of '" + pin + "' matches " +
+                                                          std::to_string(hits.size()) + " printed rows");
+    }
+    return ConfigurationSelection{*pi, hits.front()};
+}
+
+namespace {
+// What the selected rows of all configuration pins set, for the attributes the lowering reads. Each attribute is set by
+// at most one pin (Unsupported when two rows of different pins state it). A VSET row (feedbackSource internalDivider)
+// is Unsupported until a design needs it (ruling 218). Empty when the record states no configuration pins.
+struct ConfiguredAttribute { std::string pin, rowPath; const json* value = nullptr; };
+struct SelectedConfiguration {
+    std::optional<ConfiguredAttribute> switchingFrequency, onTimeLaw, lightLoad;
+};
+SelectedConfiguration selected_configuration(const json& peas, const CtasContext& ctx) {
+    SelectedConfiguration out;
+    const std::vector<std::string> pins = configuration_pins(peas);
+    for (const auto& [k, strap] : ctx.configurationStraps)
+        if (std::find(pins.begin(), pins.end(), k) == pins.end())
+            fail(CtasConversionReason::InvalidCircuitValue, {strap_key(k)},
+                 "the context straps '" + k + "', which is not a configuration pin of the record");
+    for (const auto& pin : pins) {
+        const ConfigurationSelection sel = selected_configuration_setting(peas, ctx, pin);
+        const std::string rp = kCfg + "[" + std::to_string(sel.pin) + "].settings[" + std::to_string(sel.setting) + "]";
+        const json& row = configuration_pins_block(peas)->at(sel.pin).at("settings").at(sel.setting);
+        if (row.contains("feedbackSource") && row.at("feedbackSource") != "externalDivider")
+            fail(CtasConversionReason::Unsupported, {rp + ".feedbackSource"},
+                 "the strap of '" + pin + "' selects feedback from an internal divider (VSET), which is not modelled");
+        for (auto [key, slot] : {std::pair<const char*, std::optional<ConfiguredAttribute>*>{"switchingFrequency", &out.switchingFrequency},
+                                 {"onTimeLaw", &out.onTimeLaw}, {"lightLoad", &out.lightLoad}}) {
+            if (!row.contains(key)) continue;
+            if (*slot)
+                fail(CtasConversionReason::Unsupported, {(*slot)->rowPath + "." + key, rp + "." + key},
+                     "two configuration pins set " + std::string(key));
+            *slot = ConfiguredAttribute{pin, rp, &row.at(key)};
+        }
+    }
+    return out;
+}
+
+// The on-time law in force: the selected row's onTimeLaw when it states one, else controlLaw.onTimeLaw. A row's law
+// must read the same pins as the part's (the leaf's tonIn / tonOut ports are bound from the part law by
+// integrated_pin_ports): Unsupported otherwise.
+struct OnTimeLawInForce { const json* law; std::string path; };
+OnTimeLawInForce on_time_law_in_force(const Law& b, const SelectedConfiguration& cfg) {
+    if (!cfg.onTimeLaw) return {&b.at("onTimeLaw"), b.field("onTimeLaw")};
+    const json& row = *cfg.onTimeLaw->value;
+    const json& part = b.at("onTimeLaw");
+    const std::string rp = cfg.onTimeLaw->rowPath + ".onTimeLaw";
+    for (const char* k : {"inputPin", "outputPin", "programmingPin", "outputVoltageFrom"})
+        if (row.value(k, json()) != part.value(k, json()))
+            fail(CtasConversionReason::Unsupported, {rp + "." + k, b.field(std::string("onTimeLaw.") + k)},
+                 "the selected configuration row's on-time law reads " + std::string(k) +
+                     " differently from the part's law, whose pins the leaf's ports are bound to");
+    return {&row, rp};
+}
+
 double law_resistance(const CtasContext& ctx, const std::string& law) {
     if (!ctx.lawProgrammingResistance)
         fail(CtasConversionReason::MissingCircuitValue, {"context.lawProgrammingResistance"},
@@ -4897,10 +5066,29 @@ std::optional<double> law_output_setpoint(const json& l, const std::string& lp, 
 
 // f_SW of an outputOverInputAtSwitchingFrequency law (ruling 216): the part's fixed oscillator, i.e.
 // electrical.oscillator.fixedFrequency or the fixedFrequency of the pinSelection setting context.oscillatorSelectTie
-// selects. MissingDatasheetField without an oscillator; Unsupported for one that is not 'fixed'.
-double law_clock_frequency(const json& peas, const CtasContext& ctx, const std::string& lp) {
+// selects; or the switchingFrequency of the selected configuration row (ruling 218). MissingDatasheetField without an
+// oscillator; Unsupported for one that is not 'fixed'.
+double law_clock_frequency(const json& peas, const CtasContext& ctx, const std::string& lp,
+                           const SelectedConfiguration& cfg) {
     const json* ds = datasheet_of(controller_of(peas));
     const std::string op = kDs + "electrical.oscillator";
+    if (cfg.switchingFrequency) {
+        // The selected configuration row's printed f_SW (ruling 218). "Up to" (a maximum only) is never an operating
+        // frequency: such a row needs its own onTimeLaw.
+        const std::string fp = cfg.switchingFrequency->rowPath + ".switchingFrequency";
+        const json& f = *cfg.switchingFrequency->value;
+        if (ds && ds->contains("electrical") && ds->at("electrical").contains("oscillator") &&
+            ds->at("electrical").at("oscillator").value("programming", json()) == "fixed")
+            fail(CtasConversionReason::InvalidDatasheetValue, {op + ".programming", fp},
+                 "both a fixed oscillator and the selected configuration row state the switching frequency");
+        if (!f.is_object() || !(f.contains("nominal") || (f.contains("minimum") && f.contains("maximum"))))
+            fail(CtasConversionReason::MissingDatasheetField, {cfg.switchingFrequency->rowPath + ".onTimeLaw"},
+                 lp + " runs at the selected row's f_SW, which is printed only as a bound; the row states no on-time law");
+        const double fsw = PEAS::resolve_dimensional_values(f);
+        if (!(fsw > 0.0))
+            fail(CtasConversionReason::InvalidDatasheetValue, {fp}, "the selected row's switching frequency must be > 0");
+        return fsw;
+    }
     if (!ds || !ds->contains("electrical") || !ds->at("electrical").contains("oscillator"))
         fail(CtasConversionReason::MissingDatasheetField, {op},
              lp + " runs at the part's switching frequency, and the record states no electrical.oscillator");
@@ -4931,20 +5119,23 @@ std::optional<double> steady_state_switching_frequency(const json& peas, const C
         if (!(vout < vin))
             fail(CtasConversionReason::InvalidCircuitValue, {"inputVoltage", "outputVoltage"},
                  "a constant-on-time buck needs V_out < V_in (" + num(vout) + " V, " + num(vin) + " V)");
-        const json& l = b->at("onTimeLaw");
-        const std::string form = law_str(l, "form", b->field("onTimeLaw"));
+        const SelectedConfiguration cfg = selected_configuration(peas, ctx);
+        const OnTimeLawInForce in = on_time_law_in_force(*b, cfg);
+        const json& l = *in.law;
+        const std::string& lp = in.path;
+        const std::string form = law_str(l, "form", lp);
         if (form == "inverseInput")
-            return vout / (law_positive(l, "k", b->field("onTimeLaw")) * law_resistance(ctx, b->field("onTimeLaw")));
-        if (form == "outputOverInput") return 1.0 / law_positive(l, "k", b->field("onTimeLaw"));
-        if (form == "outputOverInputAtSwitchingFrequency") return law_clock_frequency(peas, ctx, b->field("onTimeLaw"));
+            return vout / (law_positive(l, "k", lp) * law_resistance(ctx, lp));
+        if (form == "outputOverInput") return 1.0 / law_positive(l, "k", lp);
+        if (form == "outputOverInputAtSwitchingFrequency") return law_clock_frequency(peas, ctx, lp, cfg);
+        if (form == "inputOverHeadroom") return vout * (vin - vout) / (law_positive(l, "k", lp) * vin * vin);
         if (form == "fixed") {
             const double ton = PEAS::resolve_dimensional_values(l.at("onTime"));
             if (!(ton > 0.0))
-                fail(CtasConversionReason::InvalidBehavioralValue, {b->field("onTimeLaw.onTime")},
-                     b->path + ".onTimeLaw.onTime must be > 0, is " + num(ton));
+                fail(CtasConversionReason::InvalidBehavioralValue, {lp + ".onTime"}, lp + ".onTime must be > 0, is " + num(ton));
             return vout / (vin * ton);
         }
-        fail(CtasConversionReason::Unsupported, {b->field("onTimeLaw.form")}, "unknown onTimeLaw form '" + form + "'");
+        fail(CtasConversionReason::Unsupported, {lp + ".form"}, "unknown onTimeLaw form '" + form + "'");
     }
     if (!(vout > vin))
         fail(CtasConversionReason::InvalidCircuitValue, {"inputVoltage", "outputVoltage"},
@@ -5002,7 +5193,8 @@ json timer_state_atom() { return capacitor_atom(1.0); }
 // Returns whether the peak (net "pk") and valley (net "vly") comparators exist.
 struct SwitchStage { bool peak = false, valley = false; std::vector<std::string> ports; };
 SwitchStage add_switch_stage(IcLeafNets& L, const std::vector<IntegratedSwitchModel>& sws, const json& el,
-                             const CtasContext& ctx, double w) {
+                             const CtasContext& ctx, double w,
+                             std::optional<CtasContext::LightLoadMode> configuredLightLoad = std::nullopt) {
     SwitchStage st;
     const IntegratedSwitchModel* main = nullptr;
     const IntegratedSwitchModel* sync = nullptr;
@@ -5018,8 +5210,14 @@ SwitchStage add_switch_stage(IcLeafNets& L, const std::vector<IntegratedSwitchMo
     // Diode-emulation / negative-limit threshold of the synchronous switch, signed in its conduction direction.
     std::optional<double> thr;
     if (sync) {
-        if (el.contains("modePin") && is_logic_mode_pin(el.at("modePin"))) {
-            if (selected_light_load(el, ctx) == CtasContext::LightLoadMode::AutoLightLoad) {
+        // A configuration row's lightLoad (ruling 218) selects the mode as a logic mode pin's level does.
+        const bool logicPin = el.contains("modePin") && is_logic_mode_pin(el.at("modePin"));
+        if (configuredLightLoad && el.contains("modePin"))
+            fail(CtasConversionReason::Unsupported, {kDs + "electrical.modePin", kCfg},
+                 "both electrical.modePin and a configuration pin select the light-load mode");
+        if (configuredLightLoad || logicPin) {
+            const CtasContext::LightLoadMode mode = configuredLightLoad ? *configuredLightLoad : selected_light_load(el, ctx);
+            if (mode == CtasContext::LightLoadMode::AutoLightLoad) {
                 if (!sync->zeroCross)
                     fail(CtasConversionReason::MissingDatasheetField,
                          {kDs + kSwPath + "[synchronous].currentLimits[zeroCross]"},
@@ -5127,6 +5325,8 @@ void add_q_latch(IcLeafNets& L) {
 //   inverseInput    rate V(tonIn) / (k R), end 1         -> t_on = k R / V_in
 //   outputOverInput rate V(tonIn) / k,     end V(tonOut) -> t_on = k V_out / V_in
 //   outputOverInputAtSwitchingFrequency rate V(tonIn) f_SW, end V(tonOut) -> t_on = V_out / (V_in f_SW)
+//   inputOverHeadroom rate max(V(tonIn) - V(tonOut), 0), end k V(tonIn) -> t_on = k V_in / (V_in - V_out)
+//   (with electrical.configurationPins the selected row's onTimeLaw / switchingFrequency / lightLoad apply, ruling 218)
 //   (either V_OUT form with outputVoltageFrom 'regulationSetpoint': end = context.regulatedOutputVoltage, no tonOut)
 //   fixed           rate 1 / t_on,         end 1
 // The minimum off-time is a falling-edge one-shot on q that masks the request; during it ts decays to w of its end
@@ -5136,6 +5336,19 @@ void add_q_latch(IcLeafNets& L) {
 json lower_cot_integrated(const json& peas, const json& ctrl, const Law& b, const std::string& name, const CtasContext& ctx,
                           const std::vector<IntegratedSwitchModel>& sws, double w) {
     const json& el = *electrical_of(ctrl);
+    // The rows the configuration straps select (ruling 218): first, so a strap that matches no row is refused as such.
+    const SelectedConfiguration cfg = selected_configuration(peas, ctx);
+    std::optional<CtasContext::LightLoadMode> configuredLightLoad;
+    if (cfg.lightLoad) {
+        const std::string llp = cfg.lightLoad->rowPath + ".lightLoad";
+        const std::string ll = cfg.lightLoad->value->is_string() ? cfg.lightLoad->value->get<std::string>() : "";
+        if (ll == "forcedPwm") configuredLightLoad = CtasContext::LightLoadMode::ForcedPwm;
+        else if (ll == "autoLightLoad") configuredLightLoad = CtasContext::LightLoadMode::AutoLightLoad;
+        else fail(CtasConversionReason::Unsupported, {llp}, "unknown lightLoad '" + ll + "'");
+        if (ctx.lightLoadMode && *ctx.lightLoadMode != *configuredLightLoad)
+            fail(CtasConversionReason::InvalidCircuitValue, {"context.lightLoadMode", strap_key(cfg.lightLoad->pin)},
+                 "the context's light-load mode and the light-load mode of the selected configuration row disagree");
+    }
     if (!b.contains("feedbackReference"))
         fail(CtasConversionReason::MissingBehavioralField, {b.field("feedbackReference")},
              "a constant-on-time part form states no feedbackReference");
@@ -5171,20 +5384,32 @@ json lower_cot_integrated(const json& peas, const json& ctrl, const Law& b, cons
     const double minOff = printed_time(el, "minOffTime");
     const std::optional<double> minOn = el.contains("minOnTime") ? std::optional<double>(printed_time(el, "minOnTime"))
                                                                  : std::nullopt;
-    const json& l = b.at("onTimeLaw");
-    const std::string lp = b.field("onTimeLaw");
+    const OnTimeLawInForce in = on_time_law_in_force(b, cfg);
+    const json& l = *in.law;
+    const std::string lp = in.path;
     const std::string form = law_str(l, "form", lp);
     std::string rate, end = "1";
     bool tonOut = false;
+    bool rateReadsVout = false, endReadsVin = false;   // inputOverHeadroom: the rate reads V_OUT, the end level V_IN
     // printedPoints (ruling 216) are the sheet's rows beside the law: never read for simulation.
     if (form == "inverseInput") {
         rate = "v(vi,vr)/(" + num(law_positive(l, "k", lp) * law_resistance(ctx, lp)) + ")";
     } else if (form == "outputOverInput" || form == "outputOverInputAtSwitchingFrequency") {
         rate = form == "outputOverInput" ? "v(vi,vr)/(" + num(law_positive(l, "k", lp)) + ")"
-                                         : "v(vi,vr)*(" + num(law_clock_frequency(peas, ctx, lp)) + ")";
+                                         : "v(vi,vr)*(" + num(law_clock_frequency(peas, ctx, lp, cfg)) + ")";
         const std::optional<double> vout = law_output_setpoint(l, lp, ctx);
         if (vout) end = "(" + num(*vout) + ")";
         else { end = "v(vo,vr)"; tonOut = true; }
+    } else if (form == "inputOverHeadroom") {
+        // t_on = k V_in / (V_in - V_out): the state ramps at V_in - V_out to k V_in. The ramp stops (rate 0, never
+        // negative) while V_out >= V_in, as the part's timer cannot run backwards: the on-time then ends only on the
+        // peak limit (100 % duty, dropout).
+        const double k = law_positive(l, "k", lp);
+        const std::optional<double> vout = law_output_setpoint(l, lp, ctx);
+        rate = "max(v(vi,vr)-" + (vout ? "(" + num(*vout) + ")" : std::string("v(vo,vr)")) + ",0)";
+        end = "(" + num(k) + ")*v(vi,vr)";
+        endReadsVin = true;
+        if (!vout) { tonOut = true; rateReadsVout = true; }
     } else if (form == "fixed") {
         const double ton = PEAS::resolve_dimensional_values(l.at("onTime"));
         if (!(ton > 0.0))
@@ -5212,7 +5437,11 @@ json lower_cot_integrated(const json& peas, const json& ctrl, const Law& b, cons
     if (readsVin) { L.port("tonIn"); L.link("tonIn", "Ton", "vi"); L.link("ampRef", "Ton", "vr"); }
     L.link("ts", "Tst", "1"); L.link("0", "Tst", "2");
     L.link("ts", "Tend", "ts"); L.link("te", "Tend", "out"); L.link("0", "Tend", "ref");
-    if (tonOut) { L.port("tonOut"); L.link("tonOut", "Tend", "vo"); L.link("ampRef", "Tend", "vr"); }
+    if (tonOut) L.port("tonOut");
+    if (rateReadsVout) L.link("tonOut", "Ton", "vo");
+    if (tonOut && !rateReadsVout) L.link("tonOut", "Tend", "vo");
+    if (endReadsVin) L.link("tonIn", "Tend", "vi");
+    if ((tonOut && !rateReadsVout) || endReadsVin) L.link("ampRef", "Tend", "vr");
     L.add("Blank", monostable_atom(1.0, 0.0, 0.5, "fallingEdge", minOff));
     L.link("q", "Blank", "trgPlus"); L.link("0", "Blank", "trgMinus");
     L.link("blk", "Blank", "outPlus"); L.link("0", "Blank", "outMinus");
@@ -5221,7 +5450,7 @@ json lower_cot_integrated(const json& peas, const json& ctrl, const Law& b, cons
         L.link("q", "Mon", "trgPlus"); L.link("0", "Mon", "trgMinus");
         L.link("mn", "Mon", "outPlus"); L.link("0", "Mon", "outMinus");
     }
-    const SwitchStage st = add_switch_stage(L, sws, el, ctx, w);
+    const SwitchStage st = add_switch_stage(L, sws, el, ctx, w, configuredLightLoad);
     L.add("SetL", controlled_v_atom(std::string("v(r,ref)*(1-v(b,ref))") + (st.valley ? "*(1-v(y,ref))" : "")));
     L.link("req", "SetL", "r"); L.link("blk", "SetL", "b"); L.link("set", "SetL", "out"); L.link("0", "SetL", "ref");
     if (st.valley) L.link("vly", "SetL", "y");
@@ -5719,6 +5948,11 @@ static json lower_scheme(const json& peas, const std::string& name, const CtasCo
              "a part with one control law per channel (datasheetInfo.channels) is not lowered yet");
     // Converter ICs (ABT #3541): integrated switches, the internal sense, the constant-on-time part form and the
     // unclocked part schemes are lowered (or refused) as a whole by lower_converter_ic.
+    // Configuration pins (ruling 218) are read by the constant-on-time part lowering only; elsewhere their rows would be
+    // ignored, so they are refused.
+    if (!configuration_pins(peas).empty() && !is_cot_part_form(b))
+        fail(CtasConversionReason::Unsupported, {kDs + "electrical.configurationPins"},
+             "configuration pins are lowered for the constant-on-time part form only, and the law is '" + scheme + "'");
     if (has_integrated_switches(peas) || uses_internal_sense(b) || is_cot_part_form(b) || is_unclocked_part_scheme(b))
         return lower_converter_ic(peas, ctrl, b, scheme, name, context, logicDrive);
     // Part form (controlLaw.currentSense): the clock is the part's oscillator at the circuit's

@@ -156,9 +156,14 @@ enum class CtasConversionReason {
                                // the circuit's R_T / C_T. (Solutions all further outside it: OutOfCurveRange.)
     AmbiguousFrequencySolution,// several f inside validRange solve that equation: the sheet does not say which one
                                // the part runs at
-    UnprintedBehaviour         // the part's behaviour at the operating point is only drawn, not printed, and no ruling
+    UnprintedBehaviour,        // the part's behaviour at the operating point is only drawn, not printed, and no ruling
                                // says how to read the drawing (UCC28610 t_S and V_CL between the printed corners,
                                // Alf ruling 206); missing() names the fields
+    StrapNotListed,            // the circuit's strap on a configuration pin (electrical.configurationPins, Alf ruling 218)
+                               // matches no printed row: an open pin the table does not list (TPS62903 must not float), a
+                               // resistor between two decode windows; missing() names the context strap and the settings
+    AmbiguousStrap             // the circuit's strap matches more than one printed row (overlapping decode windows);
+                               // missing() names the strap of every matching row
 };
 
 class CtasConversionError : public std::runtime_error {
@@ -173,6 +178,15 @@ public:
 private:
     CtasConversionReason reason_;
     std::vector<std::string> missing_;
+};
+
+// What the circuit connects a configuration pin (electrical.configurationPins[].pin, Alf ruling 218) to, as the caller
+// reads it from the circuit: the analog ground (TiedLow), a rail at or above the printed high threshold (TiedHigh),
+// exactly one resistor to the analog ground (ResistorToGround, its NOMINAL value in ohm), nothing (Open).
+struct ConfigurationStrap {
+    enum class Kind { TiedLow, TiedHigh, ResistorToGround, Open };
+    Kind kind = Kind::TiedLow;
+    std::optional<double> resistance;   // ohm, ResistorToGround only
 };
 
 // Values the controller's record cannot carry because they belong to the circuit around it.
@@ -269,6 +283,11 @@ struct CtasContext {
     // outputVoltageFrom 'regulationSetpoint' (ruling 216; TPS62821 has no output-sense pin). MissingCircuitValue
     // 'context.regulatedOutputVoltage' when such a law needs it and it is absent; InvalidCircuitValue when <= 0.
     std::optional<double> regulatedOutputVoltage;
+    // The strap on each configuration pin, keyed by electrical.configurationPins[].pin (Alf ruling 218). Read by the
+    // constant-on-time lowering (and steady_state_switching_frequency) for every configuration pin of the record:
+    // MissingCircuitValue 'context.configurationStraps[<pin>]' for a pin without one; InvalidCircuitValue for a key that
+    // names no configuration pin, a ResistorToGround without a resistance > 0 or a resistance on another kind.
+    std::map<std::string, ConfigurationStrap> configurationStraps;
     // Values read from the vendor's own PLAIN-TEXT simulation model for quantities the datasheet does not print, keyed
     // '<record path>#<quantity>' exactly as VendorModelValueNotStored names them (e.g.
     // 'electrical.integratedPowerStage.switches[0]#offStateResistance', ohm). Staged out of the record until PEAS
@@ -344,6 +363,20 @@ std::vector<IntegratedSwitchModel> integrated_switches(const nlohmann::json& pea
 // CtasConversionError MissingDatasheetField / MissingBehavioralField for an absent pin field.
 std::vector<std::pair<std::string, std::string>> integrated_pin_ports(const nlohmann::json& peas);
 
+// The pins of electrical.configurationPins in record order: the straps the caller reads from the circuit into
+// CtasContext::configurationStraps. Empty when the record states none.
+std::vector<std::string> configuration_pins(const nlohmann::json& peas);
+
+// The printed row of a configuration pin the circuit's strap selects (Alf ruling 218): configurationPins[pin].settings
+// [setting]. A strap matches a row of the same kind; a resistor matches a resistorToGround row when its nominal lies in
+// the row's printed [minimum, maximum], else in nominal x (1 + resistanceTolerance.minimum .. maximum), else only at
+// the exact nominal. Exactly one row must match: StrapNotListed when none does, AmbiguousStrap when several do;
+// MissingCircuitValue 'context.configurationStraps[<pin>]' without a strap; MissingDatasheetField when the record lists
+// no such pin. The row's attributes are not checked here (the lowering reads them).
+struct ConfigurationSelection { size_t pin = 0, setting = 0; };
+ConfigurationSelection selected_configuration_setting(const nlohmann::json& peas, const CtasContext& context,
+                                                      const std::string& pin);
+
 // The resistor the part's timing law reads from the circuit (CtasContext::lawProgrammingResistance): the pin it sits
 // on, and the pin its far end must reach (onTimeLaw inverseInput: the law's inputPin, as t_ON = k R / V_IN assumes R
 // is fed from V_IN; empty when the law does not tie it). nullopt when the law reads no resistor.
@@ -374,7 +407,11 @@ std::optional<std::string> fixed_output_sense_pin(const nlohmann::json& peas);
 //                             outputVoltageFrom 'regulationSetpoint': the same f)
 //   onTimeLaw outputOverInputAtSwitchingFrequency t_ON = V_out / (V_in f_SW) -> f = f_SW, the part's fixed oscillator
 //                             (oscillator.fixedFrequency, or the pinSelection setting context.oscillatorSelectTie selects)
+//                             or the switchingFrequency of the selected configuration row (configurationPins)
+//   onTimeLaw inputOverHeadroom t_ON = k V_in / (V_in - V_out)               -> f = V_out (V_in - V_out) / (k V_in^2)
 //   onTimeLaw fixed           t_ON printed                                   -> f = V_out / (V_in t_ON)
+// With electrical.configurationPins the row each strap selects applies (Alf ruling 218): its onTimeLaw replaces the
+// part's, its switchingFrequency is the f_SW above; a VSET row (feedbackSource internalDivider) is Unsupported.
 //   offTimeLaw boostFrequencyResistor t_OFF = (C R / k) V_in / V_out + delay, 1 - D = V_in / V_out -> f = (V_in / V_out) / t_OFF
 // It never sets the leaf's timing (the leaf runs the law cycle by cycle). nullopt for a law with a clock or none.
 // Throws as the law's lowering (MissingCircuitValue for the programming resistor, InvalidCircuitValue for a

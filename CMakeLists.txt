@@ -39,7 +39,7 @@ if (CTAS_BUILD_TESTS AND NOT EMSCRIPTEN)
     set(CIAS_BUILD_TESTS OFF CACHE BOOL "" FORCE)
     add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../CIAS" cias)
     add_executable(ctas_tests tests/test_ctas.cpp tests/test_ctas_datasheet.cpp tests/test_ctas_synchronous.cpp
-                   tests/test_ctas_ruling216.cpp)
+                   tests/test_ctas_ruling216.cpp tests/test_ctas_ruling218.cpp)
     target_link_libraries(ctas_tests PRIVATE CTAS CIAS Catch2::Catch2WithMain)
     # Real catalogue records (TAS/data/controllers.ndjson, exact-MPN copies) used as test inputs.
     target_compile_definitions(ctas_tests PRIVATE
