@@ -205,7 +205,7 @@ TEST_CASE("voltageModePWM lowers to ramp + comparator; the ramp rides on errM", 
     CHECK(leaf.at("ports").size() == 3);        // errP / errM / gate
     const std::string net = emit_checked(leaf);
     // Sawtooth at fsw with rampAmplitude span, returned to the errM net (floating ramp).
-    CHECK_THAT(net, ContainsSubstring("VRamp ramp errM PULSE(0 1 0 9.99e-06 1e-08 0 1e-05)"));
+    CHECK_THAT(net, ContainsSubstring("VRamp ramp errM PULSE(0 1 0 9.990000000000001e-06 1e-08 0 1e-05)"));  // full-precision PULSE times since CIAS f9b4346
     // Comparator: errP vs ramp, drive rails 12/0, ideal (Vt=0 Vh=0).
     CHECK_THAT(net, ContainsSubstring("SCmp gate Cmp__vh errP ramp CMP_Cmp"));
     CHECK_THAT(net, ContainsSubstring(".model CMP_Cmp SW(Vt=0 Vh=0 Ron=1 Roff=1e9)"));
@@ -249,7 +249,7 @@ TEST_CASE("peakCurrentMode lowers to clock + sense gain + comparator + reset-dom
     CHECK(leaf.at("ports").size() == 5);        // errP / errM / isenseP / isenseM / gate
     const std::string net = emit_checked(leaf);
     // Square clock, duty 0.05, grounded return, sets the latch.
-    CHECK_THAT(net, ContainsSubstring("VClk clk 0 PULSE(0 1 0 1e-08 1e-08 5e-07 1e-05)"));
+    CHECK_THAT(net, ContainsSubstring("VClk clk 0 PULSE(0 1 0 1e-08 1e-08 5.000000000000001e-07 1e-05)"));  // full-precision PULSE times since CIAS f9b4346
     // Ri gain block: linear VCVS shortcut -> native E element (sense rides on errM).
     CHECK_THAT(net, ContainsSubstring("ESense sense errM isenseP isenseM 0.05"));
     // PWM latch (0/1): reset-dominant, the RESET comparison is the OUTER ternary. Its set is the clock EDGE
@@ -310,7 +310,7 @@ TEST_CASE("peakCurrentMode slope compensation and max-duty clamp add their sub-n
     CHECK(leaf.at("components").size() == 12);  // + Slope / RampD / CmpD / OrR
     const std::string net = emit_checked(leaf);
     // Slope ramp amplitude = slopeCompensation * T = 5e5 / 1e5 = 5 V, grounded return.
-    CHECK_THAT(net, ContainsSubstring("VSlope slopeP 0 PULSE(0 5 0 9.99e-06 1e-08 0 1e-05)"));
+    CHECK_THAT(net, ContainsSubstring("VSlope slopeP 0 PULSE(0 5 0 9.990000000000001e-06 1e-08 0 1e-05)"));  // full-precision PULSE times since CIAS f9b4346
     // The sense signal becomes Ri*isense + slope ramp (behavioral B, no linear shortcut).
     CHECK_THAT(net, ContainsSubstring(
         "BSense sense errM V=(0.05)*V(isenseP,isenseM)+V(slopeP,0)"));
@@ -452,7 +452,7 @@ TEST_CASE("pfcAverageCurrentMode lowers to multiplier -> current error -> integr
     // Integrator current error amp: gain 2*pi*fsw/10 (crossover a decade below fsw).
     CHECK_THAT(net, ContainsSubstring("I=62831.85307*(V(ierr)-(0))"));
     // PWM comparator of the error-amp output against the unit sawtooth.
-    CHECK_THAT(net, ContainsSubstring("VRamp ramp 0 PULSE(0 1 0 9.99e-06 1e-08 0 1e-05)"));
+    CHECK_THAT(net, ContainsSubstring("VRamp ramp 0 PULSE(0 1 0 9.990000000000001e-06 1e-08 0 1e-05)"));  // full-precision PULSE times since CIAS f9b4346
     CHECK_THAT(net, ContainsSubstring("SCmp gate Cmp__vh vca ramp CMP_Cmp"));
 }
 

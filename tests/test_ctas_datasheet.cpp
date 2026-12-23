@@ -346,7 +346,7 @@ TEST_CASE("part-form peakCurrentMode: clock from the oscillator at R_T, internal
     CHECK_THAT(*CTAS::lowered_switching_frequency(d, ctx), WithinRel(300e3, 1e-12));
     CHECK_THAT(*CTAS::current_sense_gain(d, ctx), WithinRel(0.15, 1e-12));   // 3 x 50 mohm
     const std::string net = emit(CTAS::ctas_to_cias(d, ds_fid(), "U1", ctx));
-    CHECK_THAT(net, ContainsSubstring("VClk clk 0 PULSE(0 1 0 3.333333333e-09 3.333333333e-09 1.666666667e-07 3.333333333e-06)"));
+    CHECK_THAT(net, ContainsSubstring("VClk clk 0 PULSE(0 1 0 3.3333333333333346e-09 3.3333333333333346e-09 1.6666666666666673e-07 3.3333333333333346e-06)"));  // full-precision PULSE times since CIAS f9b4346
     // Gain 3, then the printed ramp, referred to COMP: offset 1.48 / 1.08 = 1.37037037 V (10 digits) plus the sum / 1.08.
     CHECK_THAT(net, ContainsSubstring("BSense sense errM V=(1.37037037)+((3)*V(isenseP,isenseM)+V(slopeP,0))/(1.08)\n"));
 }
@@ -404,7 +404,7 @@ TEST_CASE("part-form quasiResonant needs no clock; pfcAverageCurrentMode takes b
     const json pfc = lm3478_part_form("pfcAverageCurrentMode");
     const std::string net = emit(CTAS::ctas_to_cias(pfc, ds_fid(), "U1", circuit(40e3, 0.05)));
     CHECK_THAT(net, ContainsSubstring("BErr ierr 0 V=V(iref,0)-(1)*V(isenseP,isenseM)"));
-    CHECK_THAT(net, ContainsSubstring("VRamp ramp 0 PULSE(0 1 0 3.33e-06 3.333333333e-09 0 3.333333333e-06)"));
+    CHECK_THAT(net, ContainsSubstring("VRamp ramp 0 PULSE(0 1 0 3.330000000000001e-06 3.3333333333333346e-09 0 3.3333333333333346e-06)"));  // full-precision PULSE times since CIAS f9b4346
 }
 
 TEST_CASE("part form on a controller that is not a part, or on another scheme, is Unsupported",
@@ -607,7 +607,7 @@ TEST_CASE("frequencyAccuracy: PMP20183's LM3481 at 215 kohm, 99.7 kHz, is taken 
     CHECK(l->frequency == c->frequency);
     CHECK(*l->rangeStatus == FrequencyRangeStatus::OutsideRecommendedRange);
     CHECK(*CTAS::lowered_switching_frequency(d, part) == c->frequency);
-    CHECK_THAT(emit(CTAS::ctas_to_cias(d, ds_fid(), "U1", part)), ContainsSubstring(" 1.003363636e-05)"));   // the leaf's period
+    CHECK_THAT(emit(CTAS::ctas_to_cias(d, ds_fid(), "U1", part)), ContainsSubstring(" 1.0033636363636364e-05)"));   // the leaf's period; full-precision PULSE times since CIAS f9b4346
 }
 
 TEST_CASE("frequencyAccuracy: each side uses its own printed bound; the gap must be smaller than tolerance x limit",
@@ -735,7 +735,7 @@ TEST_CASE("voltageModePWM part form, inputFeedForward: clock from the equation, 
     CHECK(ports == std::vector<std::string>{"errP", "errM", "gate", "rampInP", "rampInM"});
     const std::string net = emit(leaf);
     CHECK_THAT(net, ContainsSubstring("BRamp ramp errM V=(0.1)*V(rampInP,rampInM)*V(saw,0)"));
-    CHECK_THAT(net, ContainsSubstring("VSaw saw 0 PULSE(0 1 0 3.357374265e-06 3.360735e-09 0 3.360735e-06)"));
+    CHECK_THAT(net, ContainsSubstring("VSaw saw 0 PULSE(0 1 0 3.3573742650000004e-06 3.360735e-09 0 3.360735e-06)"));  // full-precision PULSE times since CIAS f9b4346
     // The printed duty clamp tracks the input like the ramp.
     json c = d;
     control_law(c)["maximumDutyCycle"] = 0.9;   // test input
@@ -755,7 +755,7 @@ TEST_CASE("voltageModePWM part form: the catalogue record without drive rails is
     control_law(f)["ramp"] = {{"kind", "fixed"}, {"amplitude", 1.8}};   // test input
     const json leaf = CTAS::ctas_to_cias(f, ds_fid(), "U1", rc_rails(68.1e3, 470e-12));
     CHECK(leaf.at("ports").size() == 3);
-    CHECK_THAT(emit(leaf), ContainsSubstring("VRamp ramp errM PULSE(0 1.8 0 3.357374265e-06 3.360735e-09 0 3.360735e-06)"));
+    CHECK_THAT(emit(leaf), ContainsSubstring("VRamp ramp errM PULSE(0 1.8 0 3.3573742650000004e-06 3.360735e-09 0 3.360735e-06)"));  // full-precision PULSE times since CIAS f9b4346
     for (const char* key : {"switchingFrequency", "rampAmplitude"}) {
         json d = fixture("tps40200.json");
         control_law(d)[key] = 1.0;
@@ -1317,7 +1317,7 @@ TEST_CASE("sync input: synchronizedFrequency is the programmed oscillator's cloc
     CHECK(*CTAS::lowered_switching_frequency(d, ctx) == 230e3);
     ctx.timingResistance.reset();                    // the pin carries the sync signal, no R_T
     CHECK(*CTAS::oscillator_frequency(d, ctx) == 230e3);
-    CHECK_THAT(emit(CTAS::ctas_to_cias(d, ds_fid(), "U1", ctx)), ContainsSubstring(" 4.347826087e-06)"));
+    CHECK_THAT(emit(CTAS::ctas_to_cias(d, ds_fid(), "U1", ctx)), ContainsSubstring(" 4.347826086956521e-06)"));  // full-precision PULSE times since CIAS f9b4346
     for (const double bad : {0.0, -1.0}) {
         ctx.synchronizedFrequency = bad;
         const auto e = typed_error([&] { CTAS::oscillator_frequency(d, ctx); });
@@ -1343,11 +1343,11 @@ TEST_CASE("clockPhaseDelay starts every clock source of the leaf that much later
     CHECK(plain.dump().find("phase") == std::string::npos);
     ctx.clockPhaseDelay = 90.0;                      // a quarter period: 833.3 ns
     const std::string net = emit(CTAS::ctas_to_cias(d, ds_fid(), "U1", ctx));
-    CHECK_THAT(net, ContainsSubstring("VClk clk 0 PULSE(0 1 8.333333333e-07 "));
+    CHECK_THAT(net, ContainsSubstring("VClk clk 0 PULSE(0 1 8.333333333333336e-07 "));  // full-precision PULSE times since CIAS f9b4346
     size_t pulses = 0, delayed = 0;
     for (size_t p = net.find("PULSE("); p != std::string::npos; p = net.find("PULSE(", p + 1)) {
         ++pulses;
-        if (net.find(" 8.333333333e-07 ", p) < net.find(')', p)) ++delayed;
+        if (net.find(" 8.333333333333336e-07 ", p) < net.find(')', p)) ++delayed;  // full-precision PULSE times since CIAS f9b4346
     }
     CHECK(pulses == 3);                              // clock, slope ramp, duty ramp
     CHECK(delayed == 3);
@@ -1663,7 +1663,7 @@ TEST_CASE("slope ramp: pinCurrentAmplitude is a current from the controller's gr
     // It starts with the clock of a delayed leaf too: 90 degrees of 3.333 us.
     ctx.clockPhaseDelay = 90.0;
     CHECK_THAT(emit(CTAS::ctas_to_cias(with_slope({{"ramp", ramp}}), ds_fid(), "U1", ctx)),
-               ContainsSubstring("VSlope slopeP 0 PULSE(0 0.092 8.333333333e-07 "));
+               ContainsSubstring("VSlope slopeP 0 PULSE(0 0.092 8.333333333333336e-07 "));  // full-precision PULSE times since CIAS f9b4346
 }
 
 TEST_CASE("slope ramp: a part that senses its own switch takes the same kinds, and has no pin for a ramp current",
