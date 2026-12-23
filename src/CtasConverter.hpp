@@ -255,8 +255,20 @@ struct CtasContext {
     // needs their recharge and regulator modelled (Alf 2026-12-10 ruling 13); the lowering reads this set to know.
     std::vector<std::string> wiredPins;
     // The light-load mode the circuit selects through a logic electrical.modePin (the pin's level), when the part has one.
+    // With modePinLevel also set, the two must name the same level's lightLoad (InvalidCircuitValue otherwise); with
+    // modePinLevel alone, the selected level's lightLoad is used.
     enum class LightLoadMode { ForcedPwm, AutoLightLoad };
     std::optional<LightLoadMode> lightLoadMode;
+    // The level the circuit puts on a logic electrical.modePin (ruling 216): tied low, tied high, or left open. An open pin
+    // reads as the record's modePin.openLevel (MissingDatasheetField naming it when the sheet does not print one). Read
+    // where a level selects more than the light-load mode: controlLaw.rippleSource 'selectedByModePin' needs it
+    // (MissingCircuitValue 'context.modePinLevel' when absent).
+    enum class ModePinLevel { Low, High, Open };
+    std::optional<ModePinLevel> modePinLevel;
+    // V, > 0: the output voltage the circuit regulates (V_ref x the FB divider), for an on-time law whose V_OUT is
+    // outputVoltageFrom 'regulationSetpoint' (ruling 216; TPS62821 has no output-sense pin). MissingCircuitValue
+    // 'context.regulatedOutputVoltage' when such a law needs it and it is absent; InvalidCircuitValue when <= 0.
+    std::optional<double> regulatedOutputVoltage;
     // Values read from the vendor's own PLAIN-TEXT simulation model for quantities the datasheet does not print, keyed
     // '<record path>#<quantity>' exactly as VendorModelValueNotStored names them (e.g.
     // 'electrical.integratedPowerStage.switches[0]#offStateResistance', ohm). Staged out of the record until PEAS
@@ -274,6 +286,7 @@ struct CtasContext {
     // analog ground, ohm (UCC2897A RON / ROFF, LM25037 RT1 / RT2).
     std::optional<double> onTimeResistance, offTimeResistance;
     // oscillator.pinSelection: the selection pin tied to the analog ground (logic low) or the bias supply (logic high).
+    // Read for every pinSelection, including the fixed-only one (LM5140-Q1 OSC: each setting a printed fixedFrequency).
     std::optional<StrapTie> oscillatorSelectTie;
     // oscillator.pinSelection with a programmingWindow: the programming pin is open or grounded (the setting's
     // fixedFrequency). Exclusive with timingResistance.
@@ -296,8 +309,13 @@ struct CtasContext {
 // positive in the switch's normal conduction direction: drain -> source for 'main', source -> drain for 'synchronous'
 // (the direction it carries the inductor current in CCM power delivery, CTAS switchCurrentLimit).
 struct IntegratedSwitchModel {
-    enum class Role { Main, Synchronous } role = Role::Main;
+    // Clamp (ruling 216: the active-clamp switch of an ACF half bridge, LMG2610 high side) is parsed but not lowered yet:
+    // integrated_switches refuses it with Unsupported naming the switch's .role until a clamp leaf exists.
+    enum class Role { Main, Synchronous, Clamp } role = Role::Main;
     std::string drainPin, sourcePin;
+    // The logic input pin that commands this switch on a powerStage part driven by an external controller
+    // (switches[].inputPin, e.g. LMG2610 INL / INH); empty when the record states none (the part's own law drives it).
+    std::string inputPin;
     double onResistance = 0.0;    // ohm, the row at CtasContext::junctionTemperature, resolved nominal first
     double offResistance = 0.0;   // ohm, V / I of the printed offStateLeakage, else the staged vendor-model value
     std::string offResistanceSource;   // "offStateLeakage" | "vendorModel"
@@ -309,8 +327,10 @@ struct IntegratedSwitchModel {
 // True when the record lists electrical.integratedPowerStage.switches.
 bool has_integrated_switches(const nlohmann::json& peas);
 
-// The switches as the lowering realises them. Throws CtasConversionError: MissingDatasheetField (no switches[], a
-// switch without onResistancePoints - a semiconductorRef switch is Unsupported), MissingCircuitValue
+// The switches as the lowering realises them, lowered from each switch's printed onResistancePoints; a semiconductorRef
+// beside them is not read (ruling 216). Throws CtasConversionError: MissingDatasheetField (no switches[], a switch
+// without onResistancePoints - a semiconductorRef switch without them is Unsupported), Unsupported (role 'clamp', named
+// by '<switch>.role', until a clamp leaf exists), MissingCircuitValue
 // (context.junctionTemperature when the rows need it), OutOfCurveRange (Tj outside the printed rows), InvalidDatasheetValue
 // (non-positive R_DS(on) / leakage), VendorModelValueNotStored (no offStateLeakage and no staged off-state resistance:
 // every such switch is named in one refusal).
@@ -318,7 +338,8 @@ std::vector<IntegratedSwitchModel> integrated_switches(const nlohmann::json& pea
 
 // The (datasheet pin, leaf port) pairs a converter IC with integrated switches exposes, for the caller to wire:
 // every switch's drainPin -> sw<i>D and sourcePin -> sw<i>S; the constant-on-time part form's onTimeLaw.inputPin ->
-// tonIn and (outputOverInput) outputPin -> tonOut; constantOffTime's offTimeLaw.inputPin -> offIn and outputPin ->
+// tonIn and (outputOverInput / outputOverInputAtSwitchingFrequency with an outputPin) outputPin -> tonOut (a law whose
+// V_OUT is outputVoltageFrom 'regulationSetpoint' has no tonOut: context.regulatedOutputVoltage); constantOffTime's offTimeLaw.inputPin -> offIn and outputPin ->
 // offOut. One pin may carry several ports (SW = sw0S and sw1D). Empty for a part without switches[]. Throws
 // CtasConversionError MissingDatasheetField / MissingBehavioralField for an absent pin field.
 std::vector<std::pair<std::string, std::string>> integrated_pin_ports(const nlohmann::json& peas);
@@ -349,7 +370,10 @@ std::optional<std::string> fixed_output_sense_pin(const nlohmann::json& peas);
 // voltages (the caller's operating point and output requirement), for sizing the simulation window and the frequency
 // the deck's capacitors are lowered at (Alf 2026-12-10 ruling 20). It is the printed law solved for its own period:
 //   onTimeLaw inverseInput    t_ON = k R / V_in, D = V_out / V_in            -> f = V_out / (k R)
-//   onTimeLaw outputOverInput t_ON = k V_out / V_in                          -> f = 1 / k
+//   onTimeLaw outputOverInput t_ON = k V_out / V_in                          -> f = 1 / k  (V_out from outputPin or
+//                             outputVoltageFrom 'regulationSetpoint': the same f)
+//   onTimeLaw outputOverInputAtSwitchingFrequency t_ON = V_out / (V_in f_SW) -> f = f_SW, the part's fixed oscillator
+//                             (oscillator.fixedFrequency, or the pinSelection setting context.oscillatorSelectTie selects)
 //   onTimeLaw fixed           t_ON printed                                   -> f = V_out / (V_in t_ON)
 //   offTimeLaw boostFrequencyResistor t_OFF = (C R / k) V_in / V_out + delay, 1 - D = V_in / V_out -> f = (V_in / V_out) / t_OFF
 // It never sets the leaf's timing (the leaf runs the law cycle by cycle). nullopt for a law with a clock or none.
@@ -491,6 +515,7 @@ struct OnOffTimeOscillator {
     struct Term { std::string pin; double slope = 0.0, offset = 0.0; int delaySign = 0; };   // +1 added, -1 subtracted
     Term on, off;
     std::optional<double> minimumFrequency, maximumFrequency;   // validRange, an absent bound not printed
+    bool rangeNotPrinted = false;   // validRange.notPrinted (ruling 216): the clock is labelled FrequencyRangeNotPrinted
 };
 // nullopt when the oscillator is not resistorPair. Throws MissingDatasheetField / InvalidDatasheetValue.
 std::optional<OnOffTimeOscillator> on_off_time_oscillator(const nlohmann::json& peas);
@@ -729,7 +754,9 @@ std::optional<double> oscillator_frequency(const nlohmann::json& peas, const Cta
 // frequency tolerance (electrical.oscillator.frequencyAccuracy) times the violated limit, (typ - min) / typ below the
 // range and (max - typ) / typ above it. Anything further out, or with that tolerance not printed, is OutOfCurveRange.
 // A value off a frequencyCurve has no computed frequency (never extrapolated), so it is never OutsideRecommendedRange.
-enum class FrequencyRangeStatus { Within, OutsideRecommendedRange };
+// FrequencyRangeNotPrinted (ruling 216): the printed equation's validRange is notPrinted (TPS23730), so the computed
+// frequency is used and labelled, never checked against an invented bound.
+enum class FrequencyRangeStatus { Within, OutsideRecommendedRange, FrequencyRangeNotPrinted };
 struct ClockFrequency {
     double frequency = 0.0;                           // Hz
     std::optional<FrequencyRangeStatus> rangeStatus;  // unset: not computed from R_T / C_T (fixed, synchronised, stated)
@@ -739,7 +766,8 @@ struct ClockFrequency {
 std::optional<ClockFrequency> oscillator_clock(const nlohmann::json& peas, const CtasContext& context);
 
 // Oscillator frequency forms: frequencyCurve (log-log, OutOfCurveRange outside the curve) and frequencyEquation
-// (CTAS c9bf2fb: inverseRC f = 1/(k R C), inverseR f = k/R, inverseC f = k/C, powerR f = k R^-n, evaluated at the
+// (CTAS c9bf2fb: inverseRC f = 1/(k R C), inverseR f = k/R, inverseC f = k/C, powerR f = k R^-n, ruling 216
+// inverseRPlusConstant f = k/R + f0 (NoFrequencySolution when f <= 0), evaluated at the
 // context's R_T / C_T; OutOfCurveRange when the result leaves validRange by the printed frequency tolerance or more, see
 // FrequencyRangeStatus). polynomialRC prints R_T as a function of f
 // and C_T, 1/R = kFC f C + kF2 f^2 + kF f + k0 + kC C + kC2 C^2, and is solved for f > 0: NoFrequencySolution when no f

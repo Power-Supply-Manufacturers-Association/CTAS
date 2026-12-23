@@ -1111,6 +1111,17 @@ std::string joined(const std::vector<std::string>& v) {
 }
 
 // manufacturerInfo.datasheetInfo of a bound part, or nullptr for a seed.
+// frequencyRange.notPrinted (ruling 216): true when the sheet prints the equation but no range at all. A marker other than
+// true, or one beside a bound, is InvalidDatasheetValue (the schema forbids both).
+bool range_not_printed(const json& vr, const std::string& ep) {
+    if (!vr.is_object() || !vr.contains("notPrinted")) return false;
+    if (vr.at("notPrinted") != true)
+        fail(CtasConversionReason::InvalidDatasheetValue, {ep + ".validRange.notPrinted"}, "validRange.notPrinted must be true");
+    if (vr.contains("minimum") || vr.contains("maximum"))
+        fail(CtasConversionReason::InvalidDatasheetValue, {ep + ".validRange"}, "validRange states notPrinted and a bound");
+    return true;
+}
+
 const json* datasheet_of(const json& ctrl) {
     if (!ctrl.contains("manufacturerInfo")) return nullptr;
     const json& m = ctrl.at("manufacturerInfo");
@@ -1785,10 +1796,12 @@ std::optional<OnOffTimeOscillator> on_off_time_oscillator(const json& peas) {
     if (out.on.pin == out.off.pin)
         fail(CtasConversionReason::InvalidDatasheetValue, {ep + ".onTime.pin", ep + ".offTime.pin"},
              "the onOffTimeR law programs both times on one pin");
-    if (!eq.contains("validRange") || !(eq.at("validRange").contains("minimum") || eq.at("validRange").contains("maximum")))
+    if (!eq.contains("validRange") || !(eq.at("validRange").contains("minimum") || eq.at("validRange").contains("maximum")
+                                        || range_not_printed(eq.at("validRange"), ep)))
         fail(CtasConversionReason::MissingDatasheetField, {ep + ".validRange.minimum", ep + ".validRange.maximum"},
              "frequencyEquation validRange states neither bound");
     const json& vr = eq.at("validRange");
+    out.rangeNotPrinted = range_not_printed(vr, ep);
     if (vr.contains("minimum")) out.minimumFrequency = vr.at("minimum").get<double>();
     if (vr.contains("maximum")) out.maximumFrequency = vr.at("maximum").get<double>();
     return out;
@@ -1975,7 +1988,7 @@ std::optional<ClockFrequency> oscillator_clock(const json& peas, const CtasConte
         if ((o.minimumFrequency && f < *o.minimumFrequency) || (o.maximumFrequency && f > *o.maximumFrequency))
             fail(CtasConversionReason::OutOfCurveRange, {path + ".frequencyEquation.validRange"},
                  "the onOffTimeR law gives " + num(f) + " Hz at the circuit's resistors, outside its valid range");
-        return ClockFrequency{f, FrequencyRangeStatus::Within};
+        return ClockFrequency{f, o.rangeNotPrinted ? FrequencyRangeStatus::FrequencyRangeNotPrinted : FrequencyRangeStatus::Within};
     }
     if (ctx.synchronizedFrequency) {
         if (!(*ctx.synchronizedFrequency > 0.0) || !std::isfinite(*ctx.synchronizedFrequency))
@@ -2042,6 +2055,7 @@ std::optional<ClockFrequency> oscillator_clock(const json& peas, const CtasConte
     //   inverseRC f = 1/(k R C), inverseR f = k/R, inverseC f = k/C, powerR f = k R^-n          k > 0
     //   reciprocalLinearR (0a77b81, LM5175 eq.5) f = 1/(a R + b)                               a > 0, b >= 0
     //   inverseROffset   (a29af09, LM5117 eq.3)  f = k/(R + r0)                                 k > 0, r0 signed
+    //   inverseRPlusConstant (ruling 216, LM73605-Q1 Eq.13) f = k/R + f0                        k > 0, f0 signed, f > 0
     //   polynomialRC     (TPS40210 eq.14)        1/R = kFC f C + kF2 f^2 + kF f + k0 + kC C + kC2 C^2   all signed
     auto constant = [&](const char* c) -> double {
         if (!eq.contains(c) || !eq.at(c).is_number())
@@ -2057,7 +2071,7 @@ std::optional<ClockFrequency> oscillator_clock(const json& peas, const CtasConte
         return v;
     };
     const bool resistorForm = form == "inverseR" || form == "powerR" || form == "reciprocalLinearR"
-                              || form == "inverseROffset";
+                              || form == "inverseROffset" || form == "inverseRPlusConstant";
     // The form must match the programming (the schema's condition, re-checked: the lowering reads only the values
     // the programming supplies).
     const bool formOk = (form == "inverseRC" && prog == "resistorCapacitor")
@@ -2099,10 +2113,24 @@ std::optional<ClockFrequency> oscillator_clock(const json& peas, const CtasConte
             fail(CtasConversionReason::InvalidCircuitValue, {"context.timingResistance", epath + ".r0"},
                  "f = k/(R_T + r0) needs R_T + r0 > 0; R_T = " + num(*ctx.timingResistance) + ", r0 = " + num(r0));
         f = k / den;
+    } else if (form == "inverseRPlusConstant") {   // ruling 216, LM73605-Q1 Eq.13
+        const double k = positive("k"), f0 = constant("f0");
+        f = k / *ctx.timingResistance + f0;
+        if (!(f > 0.0))
+            fail(CtasConversionReason::NoFrequencySolution, {epath, "context.timingResistance"},
+                 "f = k/R_T + f0 gives " + num(f) + " Hz at R_T = " + num(*ctx.timingResistance) + " ohm (no f > 0)");
     } else
         fail(CtasConversionReason::Unsupported, {epath + ".form"}, "unknown frequencyEquation form '" + form + "'");
-    // validRange: at least one bound (CTAS a29af09); an absent bound is not printed and not checked.
+    // validRange: at least one bound (CTAS a29af09); an absent bound is not printed and not checked. notPrinted (ruling
+    // 216): the sheet prints no range at all; the frequency is computed and labelled FrequencyRangeNotPrinted.
     const json& vr = eq.at("validRange");
+    if (range_not_printed(vr, epath)) {
+        if (solutions.size() > 1)
+            fail(CtasConversionReason::AmbiguousFrequencySolution, {epath},
+                 "the printed equation has two solutions at the circuit's timing components and prints no range to "
+                 "choose between them: " + num(solutions[0]) + " Hz and " + num(solutions[1]) + " Hz");
+        return ClockFrequency{solutions.empty() ? f : solutions.front(), FrequencyRangeStatus::FrequencyRangeNotPrinted};
+    }
     if (!vr.contains("minimum") && !vr.contains("maximum"))
         fail(CtasConversionReason::MissingDatasheetField, {epath + ".validRange.minimum", epath + ".validRange.maximum"},
              "frequencyEquation validRange states neither bound");
@@ -3583,6 +3611,61 @@ bool is_logic_mode_pin(const json& modePin) {
     return false;
 }
 
+// The level object of a logic electrical.modePin the circuit selects (ruling 216): context.modePinLevel, an open pin read as
+// modePin.openLevel. *index is set to its position in levels[]. MissingCircuitValue 'context.modePinLevel' when the
+// context gives no level; MissingDatasheetField for an open pin on a sheet that prints no openLevel, or a level the record
+// does not list; Unsupported for a strapped pin.
+const json& selected_mode_pin_level(const json& el, const CtasContext& ctx, size_t* index) {
+    const std::string mp = kDs + "electrical.modePin";
+    const json& pin = el.at("modePin");
+    if (!is_logic_mode_pin(pin))
+        fail(CtasConversionReason::Unsupported, {mp}, "a strapped mode pin has no logic level to select");
+    if (!ctx.modePinLevel)
+        fail(CtasConversionReason::MissingCircuitValue, {"context.modePinLevel"},
+             "the part's mode pin '" + pin.value("pin", std::string()) + "' selects a level, and the circuit gave none");
+    std::string level;
+    switch (*ctx.modePinLevel) {
+    case CtasContext::ModePinLevel::Low: level = "low"; break;
+    case CtasContext::ModePinLevel::High: level = "high"; break;
+    case CtasContext::ModePinLevel::Open:
+        if (!pin.contains("openLevel") || !pin.at("openLevel").is_string())
+            fail(CtasConversionReason::MissingDatasheetField, {mp + ".openLevel"},
+                 "the circuit leaves the mode pin open, and the record does not print the level an open pin reads as");
+        level = pin.at("openLevel").get<std::string>();
+        if (level != "low" && level != "high")
+            fail(CtasConversionReason::InvalidDatasheetValue, {mp + ".openLevel"}, "modePin.openLevel is not low / high");
+        break;
+    }
+    for (size_t i = 0; i < pin.at("levels").size(); ++i)
+        if (pin.at("levels").at(i).value("logicLevel", json()) == level) { *index = i; return pin.at("levels").at(i); }
+    fail(CtasConversionReason::MissingDatasheetField, {mp + ".levels[logicLevel=" + level + "]"},
+         "electrical.modePin lists no level '" + level + "'");
+}
+
+// The light-load mode the circuit selects on a logic mode pin: context.lightLoadMode, or the lightLoad of the level
+// context.modePinLevel selects; both given must agree (InvalidCircuitValue). Neither: MissingCircuitValue
+// 'context.lightLoadMode'.
+CtasContext::LightLoadMode selected_light_load(const json& el, const CtasContext& ctx) {
+    std::optional<CtasContext::LightLoadMode> fromLevel;
+    if (ctx.modePinLevel) {
+        size_t i = 0;
+        const json& lv = selected_mode_pin_level(el, ctx, &i);
+        const std::string lp = kDs + "electrical.modePin.levels[" + std::to_string(i) + "].lightLoad";
+        const std::string ll = lv.contains("lightLoad") && lv.at("lightLoad").is_string() ? lv.at("lightLoad").get<std::string>() : "";
+        if (ll == "forcedPwm") fromLevel = CtasContext::LightLoadMode::ForcedPwm;
+        else if (ll == "autoLightLoad") fromLevel = CtasContext::LightLoadMode::AutoLightLoad;
+        else if (ll.empty()) fail(CtasConversionReason::MissingDatasheetField, {lp}, "the selected mode-pin level states no lightLoad");
+        else fail(CtasConversionReason::Unsupported, {lp}, "unknown lightLoad '" + ll + "'");
+    }
+    if (ctx.lightLoadMode && fromLevel && *ctx.lightLoadMode != *fromLevel)
+        fail(CtasConversionReason::InvalidCircuitValue, {"context.lightLoadMode", "context.modePinLevel"},
+             "the context's light-load mode and the light-load mode of its mode-pin level disagree");
+    if (ctx.lightLoadMode) return *ctx.lightLoadMode;
+    if (fromLevel) return *fromLevel;
+    fail(CtasConversionReason::MissingCircuitValue, {"context.lightLoadMode"},
+         "the part selects its light-load mode on electrical.modePin.pin, and the context gives no level");
+}
+
 // The light-load mode the part's mode pin (or its record) gives the synchronous rectifier: complementary gates (nullopt), or
 // diode emulation, which turns it off at the printed threshold (electrical.zeroCrossDetection). Anything else is refused.
 std::optional<ZeroCrossDetection> selected_emulation(const json& peas, const CtasContext& context) {
@@ -3592,10 +3675,7 @@ std::optional<ZeroCrossDetection> selected_emulation(const json& peas, const Cta
         if (!is_logic_mode_pin(el.at("modePin")))
             fail(CtasConversionReason::Unsupported, {ep + "modePin"},
                  "a strapped mode pin is lowered for a fourSwitchBuckBoost part only");
-        if (!context.lightLoadMode)
-            fail(CtasConversionReason::MissingCircuitValue, {"context.lightLoadMode"},
-                 "the circuit's mode pin selects the synchronous rectifier's light-load mode, and its level was not supplied");
-        if (*context.lightLoadMode == CtasContext::LightLoadMode::ForcedPwm) return std::nullopt;
+        if (selected_light_load(el, context) == CtasContext::LightLoadMode::ForcedPwm) return std::nullopt;
         const std::optional<ZeroCrossDetection> zc = zero_cross_detection(peas);
         if (!zc)
             fail(CtasConversionReason::MissingDatasheetField, {ep + "zeroCrossDetection"},
@@ -4600,13 +4680,29 @@ std::vector<IntegratedSwitchModel> integrated_switches(const json& peas, const C
         const std::string role = s.contains("role") && s.at("role").is_string() ? s.at("role").get<std::string>() : "";
         if (role == "main") { m.role = IntegratedSwitchModel::Role::Main; ++mains; }
         else if (role == "synchronous") { m.role = IntegratedSwitchModel::Role::Synchronous; ++syncs; }
-        else fail(CtasConversionReason::InvalidDatasheetValue, {fp + ".role"}, "switch role '" + role + "' is not main / synchronous");
+        else if (role == "clamp") m.role = IntegratedSwitchModel::Role::Clamp;
+        else fail(CtasConversionReason::InvalidDatasheetValue, {fp + ".role"},
+                  "switch role '" + role + "' is not main / synchronous / clamp");
+        // Ruling 216: the clamp role is in the schema; its leaf (the clamp switch on its own input pulse, ending it at its
+        // own peak limit) is separate work. Refused, typed, never lowered as a synchronous rectifier.
+        if (m.role == IntegratedSwitchModel::Role::Clamp)
+            fail(CtasConversionReason::Unsupported, {fp + ".role"},
+                 "an active-clamp switch (role 'clamp') is not lowered yet");
         if (s.contains("converterChannel") && !(s.at("converterChannel").is_number_integer() && s.at("converterChannel").get<int>() == 1))
             fail(CtasConversionReason::Unsupported, {fp + ".converterChannel"},
                  "only a single-channel power stage (converterChannel 1) is lowered");
-        if (s.contains("semiconductorRef"))
+        // Ruling 216: a semiconductorRef may stand beside the printed rows; the lowering reads the rows (CTAS never reads
+        // another module's record). A ref with no rows leaves nothing here to lower from.
+        if (s.contains("semiconductorRef")
+            && !(s.contains("onResistancePoints") && s.at("onResistancePoints").is_array() && !s.at("onResistancePoints").empty()))
             fail(CtasConversionReason::Unsupported, {fp + ".semiconductorRef"},
-                 "a switch characterised by a semiconductorRef is not lowered (the SAS record is not read here)");
+                 "a switch characterised only by a semiconductorRef (no onResistancePoints) is not lowered (the SAS "
+                 "record is not read here)");
+        if (s.contains("inputPin")) {
+            if (!s.at("inputPin").is_string() || s.at("inputPin").get<std::string>().empty())
+                fail(CtasConversionReason::InvalidDatasheetValue, {fp + ".inputPin"}, p + ".inputPin is not a pin name");
+            m.inputPin = s.at("inputPin").get<std::string>();
+        }
         for (const char* k : {"drainPin", "sourcePin"})
             if (!s.contains(k) || !s.at(k).is_string())
                 fail(CtasConversionReason::MissingDatasheetField, {fp + "." + k}, p + " states no " + k);
@@ -4648,11 +4744,12 @@ std::vector<IntegratedSwitchModel> integrated_switches(const json& peas, const C
                 if (!seen.insert(kind).second)
                     fail(CtasConversionReason::Unsupported, {cp},
                          "more than one '" + kind + "' current limit on " + p + "; which one applies cannot be told");
-                const bool onMain = m.role == IntegratedSwitchModel::Role::Main;
-                if ((kind == "peak") != onMain)
+                // peak on main (ends the on-time) or clamp (ends that switch's own pulse); the others on synchronous.
+                const bool peakRole = m.role != IntegratedSwitchModel::Role::Synchronous;
+                if ((kind == "peak") != peakRole)
                     fail(CtasConversionReason::InvalidDatasheetValue, {cp + ".kind"},
-                         "a '" + kind + "' limit on a " + role + " switch (peak is on main; valley / negative / zeroCross "
-                         "on synchronous)");
+                         "a '" + kind + "' limit on a " + role + " switch (peak is on main / clamp; valley / negative / "
+                         "zeroCross on synchronous)");
                 const double v = PEAS::resolve_dimensional_values(cl.at("current"));
                 if (kind == "peak") m.peak = v;
                 else if (kind == "valley") m.valley = v;
@@ -4691,9 +4788,12 @@ std::vector<std::pair<std::string, std::string>> integrated_pin_ports(const json
     if (b && b->contains("onTimeLaw")) {
         const json& l = b->at("onTimeLaw");
         const std::string form = law_str(l, "form", b->field("onTimeLaw"));
-        if (form == "inverseInput" || form == "outputOverInput")
+        const bool vOut = form == "outputOverInput" || form == "outputOverInputAtSwitchingFrequency";
+        if (form == "inverseInput" || vOut)
             out.emplace_back(law_str(l, "inputPin", b->field("onTimeLaw")), "tonIn");
-        if (form == "outputOverInput") out.emplace_back(law_str(l, "outputPin", b->field("onTimeLaw")), "tonOut");
+        // outputVoltageFrom 'regulationSetpoint': V_OUT comes from the context, no pin is read (ruling 216).
+        if (vOut && !l.contains("outputVoltageFrom"))
+            out.emplace_back(law_str(l, "outputPin", b->field("onTimeLaw")), "tonOut");
     }
     if (b && b->contains("offTimeLaw")) {
         const json& l = b->at("offTimeLaw");
@@ -4772,6 +4872,47 @@ double law_resistance(const CtasContext& ctx, const std::string& law) {
              "the programming resistor of " + law + " must be > 0 ohm, is " + num(*ctx.lawProgrammingResistance));
     return *ctx.lawProgrammingResistance;
 }
+
+// The V_OUT of an outputOverInput / outputOverInputAtSwitchingFrequency law (ruling 216): nullopt when it is the voltage
+// of the law's outputPin (the leaf reads it on tonOut); the circuit's regulated output (context.regulatedOutputVoltage)
+// for outputVoltageFrom 'regulationSetpoint'.
+std::optional<double> law_output_setpoint(const json& l, const std::string& lp, const CtasContext& ctx) {
+    const bool pin = l.contains("outputPin"), from = l.contains("outputVoltageFrom");
+    if (pin && from)
+        fail(CtasConversionReason::InvalidDatasheetValue, {lp + ".outputPin", lp + ".outputVoltageFrom"},
+             lp + " states both an outputPin and outputVoltageFrom");
+    if (pin) { law_str(l, "outputPin", lp); return std::nullopt; }
+    if (!from) fail(CtasConversionReason::MissingBehavioralField, {lp + ".outputPin"}, lp + " states no outputPin");
+    const std::string src = l.at("outputVoltageFrom").is_string() ? l.at("outputVoltageFrom").get<std::string>() : "";
+    if (src != "regulationSetpoint")
+        fail(CtasConversionReason::Unsupported, {lp + ".outputVoltageFrom"}, "unknown outputVoltageFrom '" + src + "'");
+    if (!ctx.regulatedOutputVoltage)
+        fail(CtasConversionReason::MissingCircuitValue, {"context.regulatedOutputVoltage"},
+             lp + " reads V_OUT from the circuit's regulation setpoint, and the context gives none");
+    if (!(*ctx.regulatedOutputVoltage > 0.0) || !std::isfinite(*ctx.regulatedOutputVoltage))
+        fail(CtasConversionReason::InvalidCircuitValue, {"context.regulatedOutputVoltage"},
+             "the regulated output voltage must be > 0 V, is " + num(*ctx.regulatedOutputVoltage));
+    return *ctx.regulatedOutputVoltage;
+}
+
+// f_SW of an outputOverInputAtSwitchingFrequency law (ruling 216): the part's fixed oscillator, i.e.
+// electrical.oscillator.fixedFrequency or the fixedFrequency of the pinSelection setting context.oscillatorSelectTie
+// selects. MissingDatasheetField without an oscillator; Unsupported for one that is not 'fixed'.
+double law_clock_frequency(const json& peas, const CtasContext& ctx, const std::string& lp) {
+    const json* ds = datasheet_of(controller_of(peas));
+    const std::string op = kDs + "electrical.oscillator";
+    if (!ds || !ds->contains("electrical") || !ds->at("electrical").contains("oscillator"))
+        fail(CtasConversionReason::MissingDatasheetField, {op},
+             lp + " runs at the part's switching frequency, and the record states no electrical.oscillator");
+    const json& osc = ds->at("electrical").at("oscillator");
+    if (osc.value("programming", json()) != "fixed")
+        fail(CtasConversionReason::Unsupported, {op + ".programming"},
+             lp + " runs at a fixed switching frequency; an oscillator programmed otherwise is not lowered with it");
+    const std::optional<ClockFrequency> c = oscillator_clock(peas, ctx);
+    if (!c || !(c->frequency > 0.0))
+        fail(CtasConversionReason::InvalidDatasheetValue, {op + ".fixedFrequency"}, "the fixed switching frequency must be > 0");
+    return c->frequency;
+}
 }  // namespace
 
 std::optional<double> steady_state_switching_frequency(const json& peas, const CtasContext& ctx,
@@ -4795,6 +4936,7 @@ std::optional<double> steady_state_switching_frequency(const json& peas, const C
         if (form == "inverseInput")
             return vout / (law_positive(l, "k", b->field("onTimeLaw")) * law_resistance(ctx, b->field("onTimeLaw")));
         if (form == "outputOverInput") return 1.0 / law_positive(l, "k", b->field("onTimeLaw"));
+        if (form == "outputOverInputAtSwitchingFrequency") return law_clock_frequency(peas, ctx, b->field("onTimeLaw"));
         if (form == "fixed") {
             const double ton = PEAS::resolve_dimensional_values(l.at("onTime"));
             if (!(ton > 0.0))
@@ -4864,15 +5006,20 @@ SwitchStage add_switch_stage(IcLeafNets& L, const std::vector<IntegratedSwitchMo
     SwitchStage st;
     const IntegratedSwitchModel* main = nullptr;
     const IntegratedSwitchModel* sync = nullptr;
-    for (const auto& s : sws) (s.role == IntegratedSwitchModel::Role::Main ? main : sync) = &s;
+    for (const auto& s : sws) {
+        switch (s.role) {
+        case IntegratedSwitchModel::Role::Main: main = &s; break;
+        case IntegratedSwitchModel::Role::Synchronous: sync = &s; break;
+        case IntegratedSwitchModel::Role::Clamp:   // integrated_switches refuses it first; never lowered as a rectifier
+            fail(CtasConversionReason::Unsupported, {kDs + kSwPath + "[clamp].role"},
+                 "an active-clamp switch (role 'clamp') is not lowered yet");
+        }
+    }
     // Diode-emulation / negative-limit threshold of the synchronous switch, signed in its conduction direction.
     std::optional<double> thr;
     if (sync) {
         if (el.contains("modePin") && is_logic_mode_pin(el.at("modePin"))) {
-            if (!ctx.lightLoadMode)
-                fail(CtasConversionReason::MissingCircuitValue, {"context.lightLoadMode"},
-                     "the part selects its light-load mode on electrical.modePin.pin, and the context gives no level");
-            if (*ctx.lightLoadMode == CtasContext::LightLoadMode::AutoLightLoad) {
+            if (selected_light_load(el, ctx) == CtasContext::LightLoadMode::AutoLightLoad) {
                 if (!sync->zeroCross)
                     fail(CtasConversionReason::MissingDatasheetField,
                          {kDs + kSwPath + "[synchronous].currentLimits[zeroCross]"},
@@ -4979,12 +5126,14 @@ void add_q_latch(IcLeafNets& L) {
 // rate while q is high and the on-time ends when it reaches its end level:
 //   inverseInput    rate V(tonIn) / (k R), end 1         -> t_on = k R / V_in
 //   outputOverInput rate V(tonIn) / k,     end V(tonOut) -> t_on = k V_out / V_in
+//   outputOverInputAtSwitchingFrequency rate V(tonIn) f_SW, end V(tonOut) -> t_on = V_out / (V_in f_SW)
+//   (either V_OUT form with outputVoltageFrom 'regulationSetpoint': end = context.regulatedOutputVoltage, no tonOut)
 //   fixed           rate 1 / t_on,         end 1
 // The minimum off-time is a falling-edge one-shot on q that masks the request; during it ts decays to w of its end
 // level (it lasts electrical.minOffTime); electrical.minOnTime (when printed) masks the on-time end. The peak current
 // limit ends the on-time; a valley limit holds the next one off. Ports fb / ampRef (the reference ground), tonIn,
 // [tonOut], the switch ports.
-json lower_cot_integrated(const json& ctrl, const Law& b, const std::string& name, const CtasContext& ctx,
+json lower_cot_integrated(const json& peas, const json& ctrl, const Law& b, const std::string& name, const CtasContext& ctx,
                           const std::vector<IntegratedSwitchModel>& sws, double w) {
     const json& el = *electrical_of(ctrl);
     if (!b.contains("feedbackReference"))
@@ -4993,12 +5142,27 @@ json lower_cot_integrated(const json& ctrl, const Law& b, const std::string& nam
     if (b.at("feedbackReference") != "internal")
         fail(CtasConversionReason::Unsupported, {b.field("feedbackReference")},
              "a constant-on-time part comparing FB with its error amplifier's output is not modelled");
-    if (!b.contains("rippleSource"))
+    if (!b.contains("rippleSource") || !b.at("rippleSource").is_string())
         fail(CtasConversionReason::MissingBehavioralField, {b.field("rippleSource")},
              "a constant-on-time part form states no rippleSource");
-    if (b.at("rippleSource") != "external")
+    std::string ripple = b.at("rippleSource").get<std::string>();
+    if (ripple == "selectedByModePin") {
+        // Ruling 216 (LM5161-Q1 FPWM): the level the circuit ties electrical.modePin to states the ripple source.
+        if (!el.contains("modePin"))
+            fail(CtasConversionReason::MissingDatasheetField, {kDs + "electrical.modePin"},
+                 "rippleSource 'selectedByModePin', and the record states no electrical.modePin");
+        size_t i = 0;
+        const json& lv = selected_mode_pin_level(el, ctx, &i);
+        const std::string rp = kDs + "electrical.modePin.levels[" + std::to_string(i) + "].rippleSource";
+        if (!lv.contains("rippleSource") || !lv.at("rippleSource").is_string())
+            fail(CtasConversionReason::MissingDatasheetField, {rp}, "the selected mode-pin level states no rippleSource");
+        ripple = lv.at("rippleSource").get<std::string>();
+    }
+    if (ripple == "internalEmulated")
         fail(CtasConversionReason::VendorModelValueNotStored, {vendor_key(b, "internalRipple")},
              "the part synthesises its comparator ripple internally, and the datasheet does not print that network");
+    if (ripple != "external")
+        fail(CtasConversionReason::Unsupported, {b.field("rippleSource")}, "unknown rippleSource '" + ripple + "'");
     double vref;
     if (el.contains("fixedOutput")) vref = PEAS::resolve_dimensional_values(el.at("fixedOutput").at("voltage"));
     else if (el.contains("referenceVoltage")) vref = PEAS::resolve_dimensional_values(el.at("referenceVoltage"));
@@ -5012,12 +5176,15 @@ json lower_cot_integrated(const json& ctrl, const Law& b, const std::string& nam
     const std::string form = law_str(l, "form", lp);
     std::string rate, end = "1";
     bool tonOut = false;
+    // printedPoints (ruling 216) are the sheet's rows beside the law: never read for simulation.
     if (form == "inverseInput") {
         rate = "v(vi,vr)/(" + num(law_positive(l, "k", lp) * law_resistance(ctx, lp)) + ")";
-    } else if (form == "outputOverInput") {
-        rate = "v(vi,vr)/(" + num(law_positive(l, "k", lp)) + ")";
-        end = "v(vo,vr)";
-        tonOut = true;
+    } else if (form == "outputOverInput" || form == "outputOverInputAtSwitchingFrequency") {
+        rate = form == "outputOverInput" ? "v(vi,vr)/(" + num(law_positive(l, "k", lp)) + ")"
+                                         : "v(vi,vr)*(" + num(law_clock_frequency(peas, ctx, lp)) + ")";
+        const std::optional<double> vout = law_output_setpoint(l, lp, ctx);
+        if (vout) end = "(" + num(*vout) + ")";
+        else { end = "v(vo,vr)"; tonOut = true; }
     } else if (form == "fixed") {
         const double ton = PEAS::resolve_dimensional_values(l.at("onTime"));
         if (!(ton > 0.0))
@@ -5260,7 +5427,7 @@ json lower_converter_ic(const json& peas, const json& ctrl, const Law& b, const 
              "electrical.integratedPowerStage.switches");
     const std::vector<IntegratedSwitchModel> sws = integrated_switches(peas, ctx);
     const double w = solver_voltage_tolerance(ctx);
-    if (is_cot_part_form(b)) return lower_cot_integrated(ctrl, b, name, ctx, sws, w);
+    if (is_cot_part_form(b)) return lower_cot_integrated(peas, ctrl, b, name, ctx, sws, w);
     if (scheme == "constantOffTime") return lower_constant_off_time(ctrl, b, name, ctx, sws, w);
     if (scheme == "peakCurrentMode" && uses_internal_sense(b))
         return lower_pcm_internal(ctrl, b, name, ctx, sws, *lowered_switching_frequency(peas, ctx), w);
