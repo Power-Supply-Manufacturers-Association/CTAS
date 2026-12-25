@@ -56,7 +56,8 @@ CTAS  (https://psma.com/ctas/CTAS.json)   { inputs, controller, outputs }
 │   │       ├─ digitalInterface { kind, maxClock, revision, address{}, configurableViaNvm,
 │   │       │                     nonvolatileConfig{}, telemetry[], vidDac{}, digitalControl{} }
 │   │       ├─ thermal     → datasheetInfoThermal + {maximumJunctionTemperature, thermalResistanceJunctionAmbient,
-│   │       │                thermalResistanceJunctionCase}
+│   │       │                thermalResistanceJunctionCase}   (the two R_th are PEAS dimensionWithTolerance via
+│   │       │                $ref to PEAS datasheetInfoThermalSemiconductor since ruling 231: {"nominal": 40}, never 40)
 │   │       ├─ mechanical  → datasheetInfoMechanical (no shapeType, no pinout) + {packageType}
 │   │       └─ compliance  { aecQGrade, moistureSensitivityLevel, rohsCompliant, reachCompliant,
 │   │                        complianceTargets[] }

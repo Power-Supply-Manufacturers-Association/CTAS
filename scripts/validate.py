@@ -1453,7 +1453,11 @@ def main():
     cases += [("@root", True,  cat("batteryCharger", batteryCharger=bc)), ("@root", False, cat("pwmController", batteryCharger=bc)),
               ("@root", True,  cat("supervisor", supervisor=sv)), ("@root", False, cat("pwmController", supervisor=sv))]
     th = lambda **k: (lambda d: (d["manufacturerInfo"]["datasheetInfo"].__setitem__("thermal", k), d)[1])(on_part(None))
-    cases += [("@root", True, th(thermalResistanceJunctionAmbient=40, thermalResistanceJunctionCase=10)),
+    # R_th JC / JA are PEAS dimensionWithTolerance since ruling 231 (2026-12-26): a bare number is refused.
+    cases += [("@root", True, th(thermalResistanceJunctionAmbient={"nominal": 40}, thermalResistanceJunctionCase={"nominal": 10})),
+              ("@root", True, th(thermalResistanceJunctionAmbient={"nominal": 40, "maximum": 50})),
+              ("@root", False, th(thermalResistanceJunctionAmbient=40)), ("@root", False, th(thermalResistanceJunctionCase=10)),
+              ("@root", False, th(thermalResistanceJunctionAmbient={})),
               ("@root", False, th(thetaJA=40)), ("@root", False, th(thetaJC=10))]
     # DRAFT 2026-12-21 (ruling 205 (2)/(4)): CTAS gaps 1-8, every new def accepted AND refused
     D = lambda n, mn=None, mx=None: {k: v for k, v in (("minimum", mn), ("nominal", n), ("maximum", mx)) if v is not None}

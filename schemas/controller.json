@@ -4026,12 +4026,10 @@
                             "type": "number"
                         },
                         "thermalResistanceJunctionAmbient": {
-                            "$ref": "https://psma.com/peas/utils.json#/$defs/datasheetInfoThermalSemiconductor/properties/thermalResistanceJunctionAmbient",
-                            "minimum": 0
+                            "$ref": "https://psma.com/peas/utils.json#/$defs/datasheetInfoThermalSemiconductor/properties/thermalResistanceJunctionAmbient"
                         },
                         "thermalResistanceJunctionCase": {
-                            "$ref": "https://psma.com/peas/utils.json#/$defs/datasheetInfoThermalSemiconductor/properties/thermalResistanceJunctionCase",
-                            "minimum": 0
+                            "$ref": "https://psma.com/peas/utils.json#/$defs/datasheetInfoThermalSemiconductor/properties/thermalResistanceJunctionCase"
                         }
                     }
                 }

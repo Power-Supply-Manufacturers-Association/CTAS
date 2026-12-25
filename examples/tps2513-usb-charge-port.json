@@ -54,7 +54,7 @@
                         "minimum": -40.0,
                         "maximum": 125.0
                     },
-                    "thermalResistanceJunctionAmbient": 179.9
+                    "thermalResistanceJunctionAmbient": {"nominal": 179.9}
                 },
                 "provenance": [
                     {

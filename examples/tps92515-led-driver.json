@@ -165,8 +165,8 @@
                         "maximum": 125
                     },
                     "maximumJunctionTemperature": 150,
-                    "thermalResistanceJunctionAmbient": 56.2,
-                    "thermalResistanceJunctionCase": 44.7
+                    "thermalResistanceJunctionAmbient": {"nominal": 56.2},
+                    "thermalResistanceJunctionCase": {"nominal": 44.7}
                 },
                 "mechanical": {
                     "packageType": "HVSSOP-10",
