@@ -267,10 +267,11 @@ TEST_CASE("internal supply and soft start: ports appear only when the circuit wi
     CHECK_THAT(emit(soft), ContainsSubstring("BIss"));
     c.internalSupply = false;
     emit(lower(d, c));   // a soft start without the modelled supply is not held back by its lockout
-    for (const char* k : {"clampVoltage", "referenceOffset"}) {
+    for (const char* k : {"clampVoltage", "referenceOffset"}) {   // not printed: lowered without them (Alf ruling 225)
         json x = d;
         lm5122_electrical(x)["softStart"].erase(k);
-        check_refusal(typed_error([&] { lower(x, c); }), CtasConversionReason::MissingDatasheetField, {kEl + "softStart." + k});
+        INFO(k);
+        CHECK(has(lower(x, c), "ss"));
     }
     json x = d;
     lm5122_electrical(x).erase("softStart");
@@ -657,4 +658,81 @@ TEST_CASE("bootstrap charge pump, LM5121's third condition: the disconnect switc
     x = d;
     lm5122_electrical(x)["disconnectSwitchGate"]["gateSourceDetection"].erase("threshold");
     check_refusal(typed_error([&] { lower(x, c); }), CtasConversionReason::MissingDatasheetField, {gs + ".threshold"});
+}
+
+// Alf ruling 225 (2026-12-25): a soft start whose sheet prints no clamp and no reference offset. LM5117 SNVS698 and LM25117
+// 7.3.6: "regulates the FB pin to the SS pin voltage or the internal 0.8-V reference, whichever is lower. The internal 10-uA
+// soft-start current source gradually increases the voltage on an external soft-start capacitor connected to the SS pin."
+// The pin is charged at the full printed current with no clamp, and the amplifier regulates to min(V_ref, V(SS)).
+TEST_CASE("soft start without a printed clamp or offset (LM5117 / LM25117 form): unclamped ramp, the lower of SS and the "
+          "reference wins", "[ctas][ruling225][softstart]") {
+    auto expression = [](const json& leaf, const std::string& name) -> std::string {
+        for (const auto& k : leaf.at("components"))
+            if (k.at("name") == name) return k.at("data").at("behavioral").at("output").at("expression").get<std::string>();
+        FAIL("the leaf has no component " + name);
+        return {};
+    };
+    auto amplifier = [&](const json& leaf) {
+        for (const auto& k : leaf.at("components"))
+            if (k.at("name") == "EaGm" || k.at("name") == "EaIn") return expression(leaf, k.at("name").get<std::string>());
+        FAIL("the leaf has no internal error amplifier");
+        return std::string();
+    };
+    // The LM5122 row with the softStart block of the LM5117 / LM25117 catalogue rows (TAS/data/controllers.ndjson): 7 / 10 /
+    // 12 uA into SS, reference lowerOfSoftStartAndReference, no clampVoltage, no referenceOffset.
+    const json clamped = lm5122_supplied();
+    json d = clamped;
+    lm5122_electrical(d)["softStart"] = {{"pin", "SS"}, {"chargeCurrent", {{"minimum", 7e-6}, {"nominal", 10e-6}, {"maximum", 12e-6}}},
+                                         {"reference", "lowerOfSoftStartAndReference"}};
+    CTAS::CtasContext c = lm5122_circuit();
+    c.softStart = c.internalErrorAmplifier = true;
+
+    const std::optional<CTAS::SoftStartModel> m = CTAS::soft_start(d);
+    REQUIRE(m);
+    CHECK_FALSE(m->clampVoltage);
+    CHECK_FALSE(m->referenceOffset);
+    CHECK_THAT(m->chargeCurrent, WithinRel(10e-6, 1e-12));
+
+    const json leaf = lower(d, c);
+    CHECK(has_port(leaf, "ss"));
+    // The charge is the printed current and nothing else: no clamp term in the law.
+    const std::string iss = expression(leaf, "Iss");
+    REQUIRE(iss.size() > 2);
+    CHECK(iss.front() == '(');
+    CHECK(iss.back() == ')');
+    CHECK_THAT(std::stod(iss.substr(1, iss.size() - 2)), WithinRel(10e-6, 1e-12));
+    // The amplifier's error is min(V_ref, V(ss)) - V(fb): no offset added to V(ss).
+    const std::string ea = amplifier(leaf);
+    CHECK_THAT(ea, ContainsSubstring(",v(ss,ref))-v(fb,ref))"));
+    CHECK_THAT(ea, !ContainsSubstring("v(ss,ref)+("));
+    emit(leaf);
+
+    // With the internal supply the same unclamped charge flows only once its lockout allows the part to run.
+    c.internalSupply = true;
+    const std::string held = expression(lower(d, c), "Iss");
+    CHECK(held == "v(u,ref)*(" + iss + ")");
+    c.internalSupply = false;
+
+    // The record with a printed clamp and offset keeps both: the clamp in the charge law, the offset in the amplifier.
+    const json withClamp = lower(clamped, c);
+    CHECK(expression(withClamp, "Iss") != iss);
+    CHECK_THAT(amplifier(withClamp), ContainsSubstring("v(ss,ref)+("));
+
+    // Only one of the two absent: each is read where printed.
+    json onlyOffset = d;
+    lm5122_electrical(onlyOffset)["softStart"]["referenceOffset"] = -0.015;
+    CHECK_THAT(amplifier(lower(onlyOffset, c)), ContainsSubstring("v(ss,ref)+("));
+    CHECK(expression(lower(onlyOffset, c), "Iss") == iss);
+
+    // A two-stage charge without a printed clamp lowers; its initial stage still needs a voltage above 0.
+    json twoStage = d;
+    lm5122_electrical(twoStage)["softStart"]["initialStage"] = {{"chargeCurrent", 52e-6}, {"untilVoltage", 0.5}};   // test input
+    emit(lower(twoStage, c));
+    lm5122_electrical(twoStage)["softStart"]["initialStage"]["untilVoltage"] = 0.0;
+    check_refusal(typed_error([&] { lower(twoStage, c); }), CtasConversionReason::InvalidDatasheetValue, {kEl + "softStart.initialStage"});
+
+    // Forced diode emulation is read against the pin's clamp: without one it is still refused (unchanged by ruling 225).
+    json forced = lm5122_zero_cross(d);
+    lm5122_electrical(forced)["softStart"]["diodeEmulationBelow"] = 0.8;   // test input
+    check_refusal(typed_error([&] { lower(forced, c); }), CtasConversionReason::MissingDatasheetField, {kEl + "softStart.clampVoltage"});
 }

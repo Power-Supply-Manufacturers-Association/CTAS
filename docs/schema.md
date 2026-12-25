@@ -297,7 +297,11 @@ pin's `function` is a gate-drive role (`gate`, `pwmOutput`, `gateHighSide`, `gat
   diodeEmulationBelow}`: the amplifier regulates to min(referenceVoltage, V(SS) + referenceOffset) (LM5175 5.65 µA, 1.27 V,
   −15 mV, p6). `diodeEmulationBelow` (number, V, > 0): while the soft-start pin is below this voltage the part forces diode
   emulation of the synchronous rectifier, whatever its mode pin selects (LM5122 1.2 V, SNVS954H p23); the turn-off threshold is
-  `zeroCrossDetection`.
+  `zeroCrossDetection`. A sheet that prints neither `clampVoltage` nor `referenceOffset` (LM5117 / LM25117 7.3.6: "regulates
+  the FB pin to the SS pin voltage or the internal 0.8-V reference, whichever is lower") leaves them absent; the converter
+  then charges the pin at `chargeCurrent` with no clamp and regulates to min(referenceVoltage, V(SS)) (Alf ruling 225). Such a
+  pin has no DC operating point of its own, so a run starts from initial conditions. `diodeEmulationBelow` is still read
+  against `clampVoltage` and needs it.
 - `electrical.enable` `{pin*, startThreshold*, stopThreshold | hysteresisVoltage, standbyThreshold, hysteresisCurrent}` (dWT; V, A;
   the shared shape `$defs/pinThreshold`, a falling level or the printed difference but not both): the enable / programmable
   line-UVLO pin the design's divider drives (LM5122 `UVLO` 1.17/1.2/1.23 V, 0.3/0.4/0.5 V, 7/10/13 µA, p7). `electrical.uvlo`

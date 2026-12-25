@@ -504,8 +504,8 @@ struct InternalSupply {
 // (currentLimit, dropoutResistance, the uvlo thresholds, a pgnd pin), InvalidDatasheetValue for a pin not in pins[].
 std::optional<InternalSupply> internal_supply(const nlohmann::json& peas);
 
-// The printed soft start (electrical.softStart): chargeCurrent into the pin's capacitor up to clampVoltage; the error
-// amplifier regulates to the lower of the reference and V(pin) + referenceOffset. While V(pin) is below diodeEmulationBelow
+// The printed soft start (electrical.softStart): chargeCurrent into the pin's capacitor up to clampVoltage (where printed);
+// the error amplifier regulates to the lower of the reference and V(pin) + referenceOffset (where printed). While V(pin) is below diodeEmulationBelow
 // the part runs its synchronous rectifier in diode emulation whatever its mode pin says (LM5122 SNVS954H p.23); a leaf with
 // CtasContext::softStart then has the ports of zero_cross_detection in either light-load mode, and needs that block. A
 // leaf without softStart has no soft-start phase: there the mode pin alone decides, and the field is not read.
@@ -514,16 +514,22 @@ struct SoftStartModel {
     // One charge form (CTAS 428f8d0): a current source (chargeCurrent > 0, optionally initialCurrent below
     // initialUntil, TPS40170) or an internal resistor chargeResistance from chargeSourcePin, whose voltage it sees
     // clamped at chargeSourceClamp where printed (TPS40200 105 kohm from VDD clamped to 8 V; TPS40210 430 kohm from BP):
-    // leaf port ssSrc. clampVoltage: the pin's own clamp, absent = not printed (only a resistive charge may omit it).
-    double chargeCurrent = 0.0, referenceOffset = 0.0;
+    // leaf port ssSrc. clampVoltage: the pin's own clamp, absent = not printed: the pin then rises without a clamp, and
+    // the amplifier's reference passes from V(pin) to the internal one once V(pin) exceeds it (Alf ruling 225, LM5117
+    // SNVS698 7.3.6, LM25117: "regulates the FB pin to the SS pin voltage or the internal 0.8-V reference, whichever is
+    // lower"). referenceOffset: V(FB) - V(pin) while the soft start is in control, absent = not printed: the amplifier
+    // regulates to min(V_ref, V(pin)), as those sheets state it.
+    double chargeCurrent = 0.0;
+    std::optional<double> referenceOffset;
     std::optional<double> clampVoltage;
     std::optional<double> initialCurrent, initialUntil;               // V
     std::optional<double> chargeResistance, chargeSourceClamp;        // ohm, V
     std::string chargeSourcePin;
     std::optional<double> diodeEmulationBelow;   // V; absent: the record prints no forced diode emulation
 };
-// nullopt when the record states no softStart. Throws MissingDatasheetField for a value it does not print,
-// InvalidDatasheetValue for a diodeEmulationBelow that is not between 0 and clampVoltage.
+// nullopt when the record states no softStart. Throws MissingDatasheetField for a value it does not print (and for
+// clampVoltage when diodeEmulationBelow is stated), InvalidDatasheetValue for a diodeEmulationBelow that is not between 0
+// and clampVoltage.
 std::optional<SoftStartModel> soft_start(const nlohmann::json& peas);
 
 // The printed enable / line-UVLO pin (electrical.enable). The gates are held off until V(pin) exceeds startThreshold and

@@ -2415,19 +2415,21 @@ SoftStartModel parse_soft_start(const json& ds) {
         if (ss.contains("clampVoltage")) m.clampVoltage = printed_number(ss, p, "clampVoltage");
     } else {
         m.chargeCurrent = printed_number(ss, p, "chargeCurrent");
-        m.clampVoltage = printed_number(ss, p, "clampVoltage");
+        // Absent: the sheet prints no clamp, and the pin rises until the internal reference takes over (Alf ruling 225).
+        if (ss.contains("clampVoltage")) m.clampVoltage = printed_number(ss, p, "clampVoltage");
         if (!(m.chargeCurrent > 0.0))
             fail(CtasConversionReason::InvalidDatasheetValue, {p + "chargeCurrent"}, "softStart chargeCurrent must be > 0");
         if (ss.contains("initialStage")) {
             const json& st = ss.at("initialStage");
             m.initialCurrent = printed_number(st, p + "initialStage.", "chargeCurrent");
             m.initialUntil = printed_number(st, p + "initialStage.", "untilVoltage");
-            if (!(*m.initialCurrent > 0.0) || !(*m.initialUntil > 0.0 && *m.initialUntil < *m.clampVoltage))
+            if (!(*m.initialCurrent > 0.0) || !(*m.initialUntil > 0.0) || (m.clampVoltage && !(*m.initialUntil < *m.clampVoltage)))
                 fail(CtasConversionReason::InvalidDatasheetValue, {p + "initialStage"},
                      "softStart initialStage needs a current > 0 and a voltage between 0 and the pin's clamp");
         }
     }
-    m.referenceOffset = printed_number(ss, p, "referenceOffset");
+    // Absent: the amplifier regulates to min(V_ref, V(pin)) (Alf ruling 225; LM5117 / LM25117 7.3.6).
+    if (ss.contains("referenceOffset")) m.referenceOffset = printed_number(ss, p, "referenceOffset");
     if (ss.contains("diodeEmulationBelow")) {
         m.diodeEmulationBelow = printed_number(ss, p, "diodeEmulationBelow");
         if (!m.clampVoltage)
@@ -2490,17 +2492,22 @@ std::string charging_current(double current, const std::string& level) {
 // The soft-start pin's: I_SS up to the clamp.
 // The charge into the soft-start pin s from its reference a. A resistive charge reads the source pin on src (port ssSrc,
 // soft_start_is_resistive), clamped where printed, and the pin's own clamp where printed; a two-stage source runs at
-// initialCurrent below initialUntil (the same kChargeBand-wide transition as the clamp).
+// initialCurrent below initialUntil (the same kChargeBand-wide transition as the clamp). A current source without a printed
+// clamp charges at its full current whatever V(pin) (Alf ruling 225): the pin has no DC operating point of its own, so a run
+// of such a leaf starts from initial conditions.
 std::string soft_start_current(const SoftStartModel& m) {
+    auto clamped = [&](double current) {
+        return m.clampVoltage ? charging_current(current, num(*m.clampVoltage)) : "(" + num(current) + ")";
+    };
     if (m.chargeResistance) {
         const std::string src = m.chargeSourceClamp ? "min(v(src,a)," + num(*m.chargeSourceClamp) + ")" : "v(src,a)";
         std::string i = "(" + src + "-v(s,a))/(" + num(*m.chargeResistance) + ")";
         if (m.clampVoltage) i = "min(" + i + "," + charging_current(1e3, num(*m.clampVoltage)) + ")";
         return i;
     }
-    if (!m.initialCurrent) return charging_current(m.chargeCurrent, num(*m.clampVoltage));
+    if (!m.initialCurrent) return clamped(m.chargeCurrent);
     const std::string first = "min(1,max(0,((" + num(*m.initialUntil) + ")-v(s,a))/(" + num(kChargeBand) + ")))";
-    return first + "*(" + num(*m.initialCurrent) + ")+(1-" + first + ")*(" + charging_current(m.chargeCurrent, num(*m.clampVoltage)) + ")";
+    return first + "*(" + num(*m.initialCurrent) + ")+(1-" + first + ")*(" + clamped(m.chargeCurrent) + ")";
 }
 
 // One electrical.gateDrive.outputLevels entry (CTAS fd30421), index `index`, parsed against the record's pins[]. prefix
@@ -3161,10 +3168,11 @@ static double solver_voltage_tolerance(const CtasContext& context) {
     return *context.solverVoltageTolerance;
 }
 
-// softStartOffset (four-switch buck-boost, electrical.softStart reference lowerOfSoftStartAndReference): the amplifier
-// regulates to min(V_ref, V(ss, ampRef) + referenceOffset), read on the leaf's existing ss port.
+// softStart (electrical.softStart reference lowerOfSoftStartAndReference): the amplifier regulates to
+// min(V_ref, V(ss, ampRef) + referenceOffset), or min(V_ref, V(ss, ampRef)) on a record that prints no offset (Alf ruling
+// 225), read on the leaf's existing ss port.
 void add_error_amplifier(json& leaf, const ErrorAmplifierModel& m, const CtasContext& context,
-                         std::optional<double> softStartOffset = std::nullopt) {
+                         const SoftStartModel* softStart = nullptr) {
     const bool gm = m.type == ErrorAmplifierModel::Type::Transconductance;
     bool sawP = false, sawM = false;
     for (auto& p : leaf.at("ports")) {
@@ -3188,8 +3196,9 @@ void add_error_amplifier(json& leaf, const ErrorAmplifierModel& m, const CtasCon
                 break;
             }
         }
-    const std::string err = softStartOffset
-        ? "(min((" + num(m.referenceVoltage) + "),v(ss,ref)+(" + num(*softStartOffset) + "))-v(fb,ref))"
+    const std::string err = softStart
+        ? "(min((" + num(m.referenceVoltage) + "),v(ss,ref)" +
+              (softStart->referenceOffset ? "+(" + num(*softStart->referenceOffset) + ")" : std::string()) + ")-v(fb,ref))"
         : "((" + num(m.referenceVoltage) + ")-v(fb,ref))";
     // The printed levels relative to ampRef: v(<side>Ref, ref) + level (pins hr / lr of the atom).
     const std::string hi = m.outputHigh ? "(v(hr,ref)+(" + num(m.outputHigh->level) + "))" : "";
@@ -3250,7 +3259,7 @@ void add_error_amplifier(json& leaf, const ErrorAmplifierModel& m, const CtasCon
         leaf["connections"].push_back(cn("fb", {P("fb"), C("EaIn", "fb")}));
         leaf["connections"].push_back(cn("eaA", {C("EaIn", "a"), C("EaPole", "1"), C("EaOut", "a")}));
     }
-    if (softStartOffset) {
+    if (softStart) {
         bool wired = false;
         for (auto& c : leaf.at("connections"))
             for (const auto& ep : c.at("endpoints"))
@@ -4437,7 +4446,7 @@ json lower_four_switch_buck_boost(const json& peas, const std::string& name, con
     rebuild_gate_port(leaf, m.buckL, ctx, "gBuckL", "gBuckL");
     rebuild_gate_port(leaf, m.boostH, ctx, "gBoostH", "gBoostH");
     rebuild_gate_port(leaf, m.boostL, ctx, "gBoostL", "gBoostL");
-    add_error_amplifier(leaf, error_amplifier(peas), ctx, m.ss.referenceOffset);
+    add_error_amplifier(leaf, error_amplifier(peas), ctx, &m.ss);
     return leaf;
 }
 } // namespace
@@ -5859,7 +5868,7 @@ static json lower_leaf(const json& peas, const std::string& name, const CtasCont
             ss = wired_soft_start();
             add_soft_start(leaf, *ss, true, supply || enable, context);
         }
-        add_error_amplifier(leaf, error_amplifier(peas), context, ss ? std::optional<double>(ss->referenceOffset) : std::nullopt);
+        add_error_amplifier(leaf, error_amplifier(peas), context, ss ? &*ss : nullptr);
     } else if (context.softStart && context.errorAmplifierDisabled) {
         if (!error_amplifier_disable(peas))
             fail(CtasConversionReason::MissingDatasheetField, {kDs + "electrical.errorAmplifier.disable"},
