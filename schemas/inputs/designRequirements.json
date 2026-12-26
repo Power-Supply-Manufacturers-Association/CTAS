@@ -133,14 +133,7 @@
                 },
                 "aecQGrade": {
                     "description": "Required AEC-Q100 grade, if automotive.",
-                    "type": "string",
-                    "enum": [
-                        "Q100-G0",
-                        "Q100-G1",
-                        "Q100-G2",
-                        "Q100-G3",
-                        "Q101"
-                    ]
+                    "$ref": "https://psma.com/ctas/controller.json#/$defs/compliance/properties/aecQGrade"
                 },
                 "controlConfigSeed": {
                     "description": "Loop-shaping target for an ideal behavioural simulation of a (usually digital) controller, before a real part is bound. A firmware/configuration target, NOT part data.",
