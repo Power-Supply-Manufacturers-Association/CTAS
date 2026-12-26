@@ -128,7 +128,17 @@ from p13 Eq 2; `source` is `external`, since the part makes no ramp without RSLO
 states them, the `controlLaw` must be `peakCurrentMode` with an external-shunt `currentSense` (`pin`, no `rampPin`) and the
 oscillator must carry an `onOffTimeR` `frequencyEquation`; `scripts/validate.py` also refuses `source: internal` beside
 `programmedByResistor` or `currentRampByResistor`; `examples/ucc2897a-active-clamp-forward.json`, whose design
-requirement's 296 kHz is the onOffTimeR law at PMP9720's R_ON 57.6 kΩ / R_OFF 75 kΩ / R_DEL 10 kΩ), `{kind: adaptiveCapacitor, pin, transconductance,
+requirement's 296 kHz is the onOffTimeR law at PMP9720's R_ON 57.6 kΩ / R_OFF 75 kΩ / R_DEL 10 kΩ), `{kind: pinCurrentPerCycle, pin,
+pinCurrentAmplitude}` (Alf ruling 235: the part adds no voltage; a current flows out of `pin`, a pin of its own that is never
+`controlLaw.currentSense.pin` (a current out of the current-sense pin is `perCycle.pinCurrentAmplitude`), zero at the clock edge
+and reaching `pinCurrentAmplitude` (A, > 0) at the end of every clock (oscillator) period, also when the outputs take the
+cycles in turn, whether or not the output is on (no gate is printed); the design's network on that pin (a resistor to the
+comparator pin, or the current-sense filter) turns it into the ramp voltage, so the rise is pinCurrentAmplitude × f_clock × R.
+LM5045 / LM5046 `SLOPE`, 100 µA typical, SNVS699I p9 / p17 6.3.10 / p23 Eq 5 and SNVS703H p9 / p15 7.3.10 / p23 Eq 5; `source`
+is `external`, since the part makes no ramp without the design's network (SLOPE grounded: none). When the record states the
+`controlLaw`, it must be `peakCurrentMode` with an external-shunt `currentSense` (`pin`, no `rampPin`); `scripts/validate.py`
+also refuses `source: internal` beside it and a `pin` equal to `controlLaw.currentSense.pin`. No example yet: the LM5045 /
+LM5046 records state no control law, oscillator or output arrangement to build one from), `{kind: adaptiveCapacitor, pin, transconductance,
 buckOffsetCurrent, boostOffsetCurrent}` (four-switch parts only), `{kind: none}` (the part adds none; the design may add one
 with its own parts), or `{kind: notPrinted}` (a ramp exists, its size
 is not printed: the simulator refuses, never uses zero). A `source` without a `ramp` says that the ramp's size has not been

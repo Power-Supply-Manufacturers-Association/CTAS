@@ -768,18 +768,24 @@ struct RampSetting {
 
 // The slope ramp a peakCurrentMode catalogue part adds (electrical.slopeCompensation.ramp, as printed). Every ramp starts
 // at the clock edge and acts at the PWM comparator, after the sense gain, except CurrentRampByResistor (Alf ruling 230), which
-// adds no voltage: it is a current out of the current-sense pin that the board's resistance turns into volts.
+// adds no voltage: it is a current out of the current-sense pin that the board's resistance turns into volts, and
+// PinCurrentPerCycle (Alf ruling 235), which adds no voltage either: a current out of a pin of its own (SLOPE), 0 at the clock
+// edge and pinCurrentAmplitude at the end of the clock period, ungated, that the board's network turns into volts.
 struct SlopeRamp {
-    enum class Kind { None, PerCycle, PerCycleFromPin, Slope, ProgrammedByResistor, CurrentRampByResistor } kind = Kind::None;
+    enum class Kind { None, PerCycle, PerCycleFromPin, Slope, ProgrammedByResistor, CurrentRampByResistor,
+                      PinCurrentPerCycle } kind = Kind::None;
     double amplitude = 0.0;                      // PerCycle: V reached per clock period
     std::optional<double> pinCurrentAmplitude;   // PerCycle: A reached per clock period, out of the current-sense pin
+                                                 // PinCurrentPerCycle: A reached per clock period, out of `pin`
     double gain = 0.0;                           // PerCycleFromPin: V per clock period per V on `pin`
     double rate = 0.0;                           // Slope: V/s
     double k = 0.0;                              // ProgrammedByResistor: V ohm / s, the rate is k / context.slopeResistance
                                                  // CurrentRampByResistor: V, the current reaches k / context.slopeResistance
                                                  // at reachedAt
-    std::string pin;                             // PerCycleFromPin / ProgrammedByResistor / CurrentRampByResistor: datasheet
-                                                 // pin name (CurrentRampByResistor: programmingPin, the slope resistor's pin)
+    std::string pin;                             // PerCycleFromPin / ProgrammedByResistor / CurrentRampByResistor /
+                                                 // PinCurrentPerCycle: datasheet pin name (CurrentRampByResistor:
+                                                 // programmingPin, the slope resistor's pin; PinCurrentPerCycle: the pin
+                                                 // the current flows out of)
     // CurrentRampByResistor: when the current reaches k / R. The one value the schema has: the end of the on-time of the part's
     // onOffTimeR oscillator at the circuit's resistors (UCC2897A SLUS829G p13 Eq 2, the t_ON of p32 Eq 27).
     enum class ReachedAt { OscillatorOnTime } reachedAt = ReachedAt::OscillatorOnTime;
@@ -846,7 +852,13 @@ std::optional<ClockFrequency> oscillator_clock(const nlohmann::json& peas, const
 //     only while the main output is on), so it reaches k / R at t_on, the onOffTimeR on-time at context.onTimeResistance
 //     (on_off_times, output delay as the record states). R is context.slopeResistance. MissingCircuitValue without either;
 //     Unsupported when the oscillator is not resistorPair (no on-time); InvalidDatasheetValue beside an emulated or an
-//     internal current sense (no current-sense pin carrying the board's filter). none: no ramp. A record that states no slopeCompensation, states it without a ramp, or says notPrinted is
+//     internal current sense (no current-sense pin carrying the board's filter). pinCurrentPerCycle (Alf ruling 235, LM5045
+//     SNVS699I p9 / p17 6.3.10 / p23 Eq 5): nothing at the comparator; + ports slopeCurrentP / slopeCurrentM (slope_ramp().pin,
+//     the SLOPE pin, and the controller's analog ground), and the PinRamp current out of slopeCurrentP (slopeCurrentM ->
+//     slopeCurrentP) is pinCurrentAmplitude x the unit sawtooth on the clock, ungated (the sheet prints no gate), so it
+//     reaches pinCurrentAmplitude at the end of each clock period; the board's network on the SLOPE pin (R_SLOPE to CS, or
+//     the CS filter) turns it into volts. No circuit value is read. InvalidDatasheetValue beside an emulated or an internal
+//     current sense. none: no ramp. A record that states no slopeCompensation, states it without a ramp, or says notPrinted is
 //     MissingDatasheetField: an unknown ramp is never run as no ramp.
 //   * Emulated current {pin, internalGain, rampPin} (LM5117 SNVS698F p.15 to p.17), peakCurrentMode only. + ports rampP /
 //     rampM: rampPin (emulated_current_ramp_pin()) and its ground, where the design's R and C build the ramp. isenseP /

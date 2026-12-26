@@ -616,6 +616,16 @@ SlopeRamp part_slope_ramp(const json& ctrl, const Law& b) {
             fail(CtasConversionReason::Unsupported, {kSlopeRamp + ".reachedAt"},
                  "a 'currentRampByResistor' ramp is lowered when it reaches k / R at the oscillator's on-time only");
         out.reachedAt = SlopeRamp::ReachedAt::OscillatorOnTime;
+    } else if (kind == "pinCurrentPerCycle") {
+        // Alf ruling 235 (LM5045 SNVS699I p9, p17 6.3.10, p23 Eq 5): a current of fixed size per clock period out of a pin
+        // of its own (SLOPE), never the current-sense pin.
+        out.kind = SlopeRamp::Kind::PinCurrentPerCycle;
+        out.pin = pin("pin");
+        out.pinCurrentAmplitude = law_positive(r, "pinCurrentAmplitude", kSlopeRamp);
+        if (b.contains("currentSense") && b.at("currentSense").is_object() && b.at("currentSense").contains("pin") &&
+            b.at("currentSense").at("pin") == out.pin)
+            fail(CtasConversionReason::InvalidDatasheetValue, {kSlopeRamp + ".pin", b.field("currentSense.pin")},
+                 "a 'pinCurrentPerCycle' ramp flows out of a pin of its own, and " + out.pin + " is the current-sense pin");
     } else if (kind == "notPrinted") {
         fail(CtasConversionReason::MissingDatasheetField, {kSlopeRamp},
              "the part has a slope ramp whose size the datasheet does not print");
@@ -634,6 +644,8 @@ struct SlopeSawtooth {
     std::optional<double> pinCurrent;  // A at the end of the period, out of the current-sense pin
     bool atComparator = true;          // false: the part adds no voltage at the comparator, only pinCurrent (currentRampByResistor)
     bool whileOn = false;              // pinCurrent flows only while the PWM latch is on (currentRampByResistor)
+    bool ownPin = false;               // pinCurrent flows out of a pin of its own, ports slopeCurrentP / slopeCurrentM, not
+                                       // out of the current-sense pin (pinCurrentPerCycle)
     std::string term() const { return fromPin ? "+v(inP,inM)*v(rampP,rampM)" : "+v(rampP,rampM)"; }
 };
 
@@ -687,6 +699,14 @@ std::optional<SlopeSawtooth> slope_sawtooth(const json& ctrl, const Law& b, doub
             out.whileOn = true;
             return out;
         }
+        case SlopeRamp::Kind::PinCurrentPerCycle:
+            // Alf ruling 235: 0 at the clock edge, pinCurrentAmplitude at the end of the clock period, on the unit sawtooth;
+            // no gate (LM5045 SNVS699I p13: the generator is fed by CLK only).
+            out.sawtooth = 1.0;
+            out.pinCurrent = *r.pinCurrentAmplitude;
+            out.atComparator = false;
+            out.ownPin = true;
+            return out;
     }
     throw std::logic_error("ctas_to_cias: unhandled SlopeRamp kind");
 }
@@ -818,7 +838,10 @@ json lower_peak_current_mode(const json& ctrl, const Law& b, const std::string& 
     if (uses_emulated_sense(b)) emu = emulated_sense(ctrl, ri, ctx);
     if (emu && slope && !slope->atComparator)
         fail(CtasConversionReason::InvalidDatasheetValue, {kSlopeRamp + ".kind", b.field("currentSense.rampPin")},
-             "a currentRampByResistor ramp flows out of an external shunt's current-sense pin, and the law emulates the current");
+             slope->ownPin ? "a pinCurrentPerCycle ramp is the slope of an external shunt's current sense, and the law emulates "
+                             "the current"
+                           : "a currentRampByResistor ramp flows out of an external shunt's current-sense pin, and the law "
+                             "emulates the current");
     // The component the current signal is formed in: Sense, or the emulated sense's Sum on the logic ground.
     const char* const signal = emu ? "Sum" : "Sense";
     std::string signalExpr = emu ? "v(h,ref)+v(rcP,rcM)" : "(" + num(ri) + ")*v(isP,isM)";
@@ -908,8 +931,17 @@ json lower_peak_current_mode(const json& ctrl, const Law& b, const std::string& 
             comps.push_back(comp("PinRamp", controlled_i_atom("ref", "cs", expr)));
             slopeP.push_back(C("PinRamp","s"));
             gnd.push_back(C("PinRamp","g"));
-            isenseP.push_back(C("PinRamp","cs"));
-            isenseM.push_back(C("PinRamp","ref"));
+            if (slope->ownPin) {
+                // pinCurrentPerCycle (Alf ruling 235): out of the part's own pin (SLOPE) into the board, back through the
+                // controller's analog ground, so the design's R_SLOPE / filter decide what it adds where.
+                leaf["ports"].push_back(port("slopeCurrentP"));
+                leaf["ports"].push_back(port("slopeCurrentM"));
+                conns.push_back(cn("slopeCurrentP", {P("slopeCurrentP"), C("PinRamp","cs")}));
+                conns.push_back(cn("slopeCurrentM", {P("slopeCurrentM"), C("PinRamp","ref")}));
+            } else {
+                isenseP.push_back(C("PinRamp","cs"));
+                isenseM.push_back(C("PinRamp","ref"));
+            }
             if (slope->whileOn)
                 for (auto& c : conns)
                     if (c.at("name") == "pwm") c["endpoints"].push_back(C("PinRamp","q"));

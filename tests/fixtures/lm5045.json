@@ -1,0 +1,381 @@
+{
+ "controller": {
+  "manufacturerInfo": {
+   "name": "Texas Instruments",
+   "reference": "LM5045",
+   "datasheetInfo": {
+    "function": {
+     "category": "pwmController",
+     "intendedTopologies": [
+      "pushPullConverter"
+     ]
+    },
+    "part": {
+     "deviceType": "controller",
+     "partNumber": "LM5045"
+    },
+    "provenance": [
+     {
+      "source": "manufacturerParametric",
+      "sourceName": "Texas Instruments parametric search",
+      "sourceUrl": "https://www.ti.com/lit/gpn/lm5045",
+      "retrievedDate": "2026-06-26"
+     },
+     {
+      "source": "manufacturerDatasheet",
+      "sourceName": "Texas Instruments datasheet",
+      "sourceUrl": "https://www.ti.com/lit/gpn/lm5045",
+      "retrievedDate": "2026-08-02",
+      "fields": [
+       "datasheetInfo.pins"
+      ]
+     },
+     {
+      "source": "manufacturerParametric",
+      "sourceName": "Texas Instruments parametric search (result list)",
+      "sourceUrl": "https://www.ti.com/selectionmodel/api/gpn/result-list?destinationId=360000&destinationType=GPT&mode=parametric&locale=en-US",
+      "retrievedDate": "2026-11-07",
+      "verification": "partNamed",
+      "verificationDate": "2026-11-07",
+      "fields": [
+       "manufacturerInfo.orderableCodes"
+      ]
+     },
+     {
+      "source": "manufacturerParametric",
+      "sourceName": "Texas Instruments parametric search (result list)",
+      "sourceUrl": "https://www.ti.com/selectionmodel/api/gpn/result-list?destinationId=360000&destinationType=GPT&mode=parametric&locale=en-US",
+      "retrievedDate": "2026-12-06",
+      "verificationMethod": "TI \"Approx. price\" column, USD per unit at 1000 units (1ku), the maker's own list price; the distributorInfo cost slot has no quantity field, so the break is stated here",
+      "fields": [
+       "distributorsInfo.cost"
+      ]
+     },
+     {
+      "source": "manufacturerDatabase",
+      "sourceName": "Texas Instruments product page (order table)",
+      "sourceUrl": "https://www.ti.com/product/LM5045",
+      "retrievedDate": "2026-12-07",
+      "verificationMethod": "tieredPriceList of each orderable code, USD per unit by quantity tier",
+      "fields": [
+       "distributorsInfo.priceBreaks"
+      ],
+      "verification": "partNamed",
+      "verificationDate": "2026-12-07"
+     },
+     {
+      "source": "manufacturerDatabase",
+      "sourceName": "Texas Instruments product page (order table)",
+      "sourceUrl": "https://www.ti.com/product/LM5045",
+      "retrievedDate": "2026-12-07",
+      "verificationMethod": "orderable part number, package, lifecycle status, carrier and package quantity per row of the order table",
+      "fields": [
+       "manufacturerInfo.orderableCodes"
+      ],
+      "verification": "partNamed",
+      "verificationDate": "2026-12-07"
+     }
+    ],
+    "pins": [
+     {
+      "pin": "9",
+      "name": "AGND",
+      "function": "pgnd"
+     },
+     {
+      "pin": "25",
+      "name": "BST1",
+      "function": "bootstrap"
+     },
+     {
+      "pin": "18",
+      "name": "BST2",
+      "function": "other"
+     },
+     {
+      "pin": "6",
+      "name": "COMP",
+      "function": "compensation"
+     },
+     {
+      "pin": "4",
+      "name": "CS",
+      "function": "currentSense"
+     },
+     {
+      "pin": "26",
+      "name": "HO1",
+      "function": "other"
+     },
+     {
+      "pin": "17",
+      "name": "HO2",
+      "function": "other"
+     },
+     {
+      "pin": "27",
+      "name": "HS1",
+      "function": "other"
+     },
+     {
+      "pin": "16",
+      "name": "HS2",
+      "function": "other"
+     },
+     {
+      "pin": "23",
+      "name": "LO1",
+      "function": "other"
+     },
+     {
+      "pin": "20",
+      "name": "LO2",
+      "function": "other"
+     },
+     {
+      "pin": "2",
+      "name": "OVP/OTP",
+      "function": "shutdown"
+     },
+     {
+      "pin": "22",
+      "name": "PGND",
+      "function": "pgnd"
+     },
+     {
+      "pin": "3",
+      "name": "RAMP",
+      "function": "other"
+     },
+     {
+      "pin": "10",
+      "name": "RD1",
+      "function": "other"
+     },
+     {
+      "pin": "11",
+      "name": "RD2",
+      "function": "other"
+     },
+     {
+      "pin": "7",
+      "name": "REF",
+      "function": "vref"
+     },
+     {
+      "pin": "12",
+      "name": "RES",
+      "function": "other"
+     },
+     {
+      "pin": "8",
+      "name": "RT/SYNC",
+      "function": "other"
+     },
+     {
+      "pin": "5",
+      "name": "SLOPE",
+      "function": "compensation"
+     },
+     {
+      "pin": "24",
+      "name": "SR1",
+      "function": "syncRectifierGate"
+     },
+     {
+      "pin": "19",
+      "name": "SR2",
+      "function": "syncRectifierGate"
+     },
+     {
+      "pin": "13",
+      "name": "SS",
+      "function": "softStart"
+     },
+     {
+      "pin": "15",
+      "name": "SSOFF",
+      "function": "fault"
+     },
+     {
+      "pin": "14",
+      "name": "SSSR",
+      "function": "softStart"
+     },
+     {
+      "pin": "1",
+      "name": "UVLO",
+      "function": "shutdown"
+     },
+     {
+      "pin": "21",
+      "name": "VCC",
+      "function": "vcc"
+     },
+     {
+      "pin": "28",
+      "name": "VIN",
+      "function": "vin"
+     }
+    ],
+    "electrical": {
+     "supplyVoltage": {
+      "minimum": 14.0,
+      "maximum": 100.0
+     },
+     "referenceVoltage": {
+      "minimum": 4.85,
+      "maximum": 5.15
+     }
+    }
+   },
+   "status": "production",
+   "datasheetUrl": "https://www.ti.com/lit/gpn/lm5045",
+   "description": "Full-bridge PWM controller with Integrated MOSFET Drivers",
+   "orderableCodes": [
+    {
+     "code": "LM5045MHX/NOPB",
+     "package": "HTSSOP (PWP)",
+     "status": "production",
+     "packing": "tape-and-reel",
+     "quantity": 2500
+    },
+    {
+     "code": "LM5045SQX/NOPB",
+     "package": "WQFN (RSG)",
+     "status": "production",
+     "packing": "tape-and-reel",
+     "quantity": 4500
+    },
+    {
+     "code": "LM5045MH/NOPB",
+     "package": "HTSSOP (PWP)",
+     "status": "production",
+     "packing": "tube",
+     "quantity": 48
+    },
+    {
+     "code": "LM5045SQ/NOPB",
+     "package": "WQFN (RSG)",
+     "status": "production",
+     "packing": "tape-and-reel",
+     "quantity": 1000
+    }
+   ]
+  },
+  "distributorsInfo": [
+   {
+    "name": "Texas Instruments",
+    "link": "https://www.ti.com/product/LM5045/part-details/LM5045MHX/NOPB",
+    "reference": "LM5045MHX/NOPB",
+    "priceBreaks": [
+     {
+      "quantity": 1,
+      "unitPrice": 5.689,
+      "currency": "USD"
+     },
+     {
+      "quantity": 100,
+      "unitPrice": 4.638,
+      "currency": "USD"
+     },
+     {
+      "quantity": 250,
+      "unitPrice": 3.645,
+      "currency": "USD"
+     },
+     {
+      "quantity": 1000,
+      "unitPrice": 3.092,
+      "currency": "USD"
+     }
+    ],
+    "updatedAt": "2026-12-07"
+   },
+   {
+    "name": "Texas Instruments",
+    "link": "https://www.ti.com/product/LM5045/part-details/LM5045SQX/NOPB",
+    "reference": "LM5045SQX/NOPB",
+    "priceBreaks": [
+     {
+      "quantity": 1,
+      "unitPrice": 5.689,
+      "currency": "USD"
+     },
+     {
+      "quantity": 100,
+      "unitPrice": 4.638,
+      "currency": "USD"
+     },
+     {
+      "quantity": 250,
+      "unitPrice": 3.645,
+      "currency": "USD"
+     },
+     {
+      "quantity": 1000,
+      "unitPrice": 3.092,
+      "currency": "USD"
+     }
+    ],
+    "updatedAt": "2026-12-07"
+   },
+   {
+    "name": "Texas Instruments",
+    "link": "https://www.ti.com/product/LM5045/part-details/LM5045MH/NOPB",
+    "reference": "LM5045MH/NOPB",
+    "priceBreaks": [
+     {
+      "quantity": 1,
+      "unitPrice": 6.826,
+      "currency": "USD"
+     },
+     {
+      "quantity": 100,
+      "unitPrice": 5.565,
+      "currency": "USD"
+     },
+     {
+      "quantity": 250,
+      "unitPrice": 4.374,
+      "currency": "USD"
+     },
+     {
+      "quantity": 1000,
+      "unitPrice": 3.71,
+      "currency": "USD"
+     }
+    ],
+    "updatedAt": "2026-12-07"
+   },
+   {
+    "name": "Texas Instruments",
+    "link": "https://www.ti.com/product/LM5045/part-details/LM5045SQ/NOPB",
+    "reference": "LM5045SQ/NOPB",
+    "priceBreaks": [
+     {
+      "quantity": 1,
+      "unitPrice": 6.826,
+      "currency": "USD"
+     },
+     {
+      "quantity": 100,
+      "unitPrice": 5.565,
+      "currency": "USD"
+     },
+     {
+      "quantity": 250,
+      "unitPrice": 4.374,
+      "currency": "USD"
+     },
+     {
+      "quantity": 1000,
+      "unitPrice": 3.71,
+      "currency": "USD"
+     }
+    ],
+    "updatedAt": "2026-12-07"
+   }
+  ]
+ }
+}
