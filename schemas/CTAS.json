@@ -7,6 +7,9 @@
     "type": "object",
     "additionalProperties": false,
     "properties": {
+        "schemaVersion": {
+            "$ref": "https://psma.com/peas/utils.json#/$defs/schemaVersion"
+        },
         "inputs": {
             "description": "Design requirements and operating points for this controller.",
             "title": "inputs",
