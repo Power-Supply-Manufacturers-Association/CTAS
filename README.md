@@ -91,4 +91,4 @@ Runs three gates: every schema meta-validates and **every** `$ref` resolves (thi
 
 ## License
 
-Apache-2.0 (`$comment: SPDX-License-Identifier: Apache-2.0` on every schema), matching the OpenConverters family.
+MIT, see [LICENSE](LICENSE) (`$comment: SPDX-License-Identifier: MIT` on every schema).
