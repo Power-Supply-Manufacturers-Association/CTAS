@@ -1207,7 +1207,7 @@
             "properties": {
                 "source": { "description": "Who provides the ramp: internal = the part; external = the design's own parts or programming; notApplicable = the control law needs none.", "type": "string", "enum": [ "internal", "external", "notApplicable" ] },
                 "ramp": {
-                    "description": "The ramp as printed. perCycle: it reaches amplitude at the end of each clock period, so its slope is amplitude x f_SW with f_SW from the circuit (electrical.oscillator). perCycleFromPin: as perCycle, with amplitude = gain x V(pin), the pin's voltage against the part's ground. slope: a printed rate. programmedByResistor: the rate is k / R_prog. adaptiveCapacitor: a current I = transconductance x |V(inputSensePin) - V(outputSensePin)| + offset (the pins of controlLaw.modeSelection; buckOffsetCurrent in buck mode, boostOffsetCurrent in boost mode) charges the design's capacitor on pin from each clock edge, and the ramp is that capacitor's voltage. none: the part adds no ramp; the design may add one with its own parts. notPrinted: the part has a ramp whose size the sheet does not print (TPS54360 SLVSBB4G p13 7.3.2); a simulator refuses (MissingDatasheetField) instead of using zero.",
+                    "description": "The ramp as printed. perCycle: it reaches amplitude at the end of each clock period, so its slope is amplitude x f_SW with f_SW from the circuit (electrical.oscillator). perCycleFromPin: as perCycle, with amplitude = gain x V(pin), the pin's voltage against the part's ground. slope: a printed rate. programmedByResistor: the rate is k / R_prog. currentRampByResistor: the part adds no voltage of its own; it sends a current out of its current-sense pin (controlLaw.currentSense.pin), zero at the clock edge, that reaches k / R_prog at the time reachedAt names and is present only while the main output is on; the design's resistance at that pin (the current-sense filter resistor) turns it into the ramp voltage. adaptiveCapacitor: a current I = transconductance x |V(inputSensePin) - V(outputSensePin)| + offset (the pins of controlLaw.modeSelection; buckOffsetCurrent in buck mode, boostOffsetCurrent in boost mode) charges the design's capacitor on pin from each clock edge, and the ramp is that capacitor's voltage. none: the part adds no ramp; the design may add one with its own parts. notPrinted: the part has a ramp whose size the sheet does not print (TPS54360 SLVSBB4G p13 7.3.2); a simulator refuses (MissingDatasheetField) instead of using zero.",
                     "type": "object",
                     "oneOf": [
                         { "additionalProperties": false, "required": [ "kind", "amplitude" ],
@@ -1224,6 +1224,12 @@
                           "properties": { "kind": { "const": "programmedByResistor" },
                                           "k": { "description": "Printed constant, in V ohm / s: the ramp rate is k / R_prog (LM5122 SNVS954H p17 Eq 5: 6e9).", "type": "number", "exclusiveMinimum": 0 },
                                           "programmingPin": { "description": "Pin the slope resistor connects to (SLOPE), as in datasheetInfo.pins[].name; the resistor is a design value read from the circuit.", "type": "string", "minLength": 1 } } },
+                        { "description": "A ramp CURRENT set by a resistor (Alf ruling 230; UCC2897A SLUS829G p14 8.3.1.7-8.3.1.8, p32 Eq 27).",
+                          "additionalProperties": false, "required": [ "kind", "k", "programmingPin", "reachedAt" ],
+                          "properties": { "kind": { "const": "currentRampByResistor" },
+                                          "k": { "description": "Printed constant, in V: the current reaches k / R_prog at reachedAt, so it rises at k / (R_prog x t) with t the time reachedAt names (UCC2897A SLUS829G p32 Eq 27: dI_S/dt = 5 x 2 V / (t_ON x R_SLOPE), 5 the internal current-mirror factor and 2 V the oscillator's peak-to-peak ramp, so k = 10).", "type": "number", "exclusiveMinimum": 0 },
+                                          "programmingPin": { "description": "Pin the slope resistor connects to (RSLOPE), as in datasheetInfo.pins[].name; the resistor is a design value read from the circuit.", "type": "string", "minLength": 1 },
+                                          "reachedAt": { "description": "When the current reaches k / R_prog. oscillatorOnTime: at the end of the on-time of the part's onOffTimeR oscillator, electrical.oscillator.frequencyEquation.onTime at the circuit's resistor (UCC2897A p13 Eq 2, the t_ON of Eq 27).", "type": "string", "enum": [ "oscillatorOnTime" ] } } },
                         { "additionalProperties": false, "required": [ "kind", "pin", "transconductance", "buckOffsetCurrent", "boostOffsetCurrent" ],
                           "properties": { "kind": { "const": "adaptiveCapacitor" },
                                           "pin": { "description": "Pin of the design's slope capacitor, as in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 },
@@ -1451,6 +1457,13 @@
                         "if": { "properties": { "electrical": { "properties": { "slopeCompensation": { "properties": { "ramp": { "properties": { "kind": { "const": "adaptiveCapacitor" } } } } } } } } },
                         "then": { "required": [ "controlLaw" ], "properties": { "controlLaw": { "properties": { "controlScheme": { "const": "fourSwitchBuckBoost" } } } } }
                     }
+                },
+                {
+                    "description": "A currentRampByResistor ramp flows out of the pin of an external-shunt current sense and, reachedAt oscillatorOnTime, reads the on-time of an onOffTimeR oscillator. Each is checked when the record states it, so the ramp may be stored before the law and the oscillator.",
+                    "if": { "required": [ "electrical" ], "properties": { "electrical": { "required": [ "slopeCompensation" ], "properties": { "slopeCompensation": { "required": [ "ramp" ], "properties": { "ramp": { "required": [ "kind" ], "properties": { "kind": { "const": "currentRampByResistor" } } } } } } } } },
+                    "then": { "properties": {
+                        "controlLaw": { "properties": { "controlScheme": { "const": "peakCurrentMode" }, "currentSense": { "required": [ "pin" ], "not": { "required": [ "rampPin" ] } } } },
+                        "electrical": { "properties": { "oscillator": { "required": [ "frequencyEquation" ], "properties": { "frequencyEquation": { "properties": { "form": { "const": "onOffTimeR" } } } } } } } } }
                 },
                 {
                     "description": "A peakCurrentMode part that senses its own integrated switch states its ramp: no outside part can add one.",

@@ -1,0 +1,573 @@
+{
+  "inputs": {
+    "designRequirements": {
+      "name": "Active-clamp forward, PMP9720 timing resistors (R_ON 57.6 kOhm, R_OFF 75 kOhm, R_DEL 10 kOhm), SLUS829G",
+      "category": "pwmController",
+      "topology": "activeClampForwardConverter",
+      "modulation": "peakCurrentMode",
+      "switchingFrequency": {
+        "nominal": 296000.0
+      }
+    }
+  },
+  "controller": {
+    "manufacturerInfo": {
+      "name": "Texas Instruments",
+      "reference": "UCC2897A",
+      "datasheetInfo": {
+        "function": {
+          "category": "pwmController",
+          "intendedTopologies": [
+            "activeClampForwardConverter"
+          ]
+        },
+        "part": {
+          "deviceType": "controller",
+          "partNumber": "UCC2897A"
+        },
+        "provenance": [
+          {
+            "source": "manufacturerParametric",
+            "sourceName": "Texas Instruments parametric search",
+            "sourceUrl": "https://www.ti.com/lit/gpn/ucc2897a",
+            "retrievedDate": "2026-06-26"
+          },
+          {
+            "source": "manufacturerParametric",
+            "sourceName": "Texas Instruments product page",
+            "sourceUrl": "https://www.ti.com/product/UCC2897A",
+            "retrievedDate": "2026-09-26",
+            "fields": [
+              "manufacturerInfo.reference"
+            ],
+            "verification": "partNamed",
+            "verificationDate": "2026-11-06",
+            "verificationMethod": "Fetched the cited Texas Instruments product page and confirmed its title names this exact part number."
+          },
+          {
+            "source": "manufacturerParametric",
+            "sourceName": "Texas Instruments parametric search (result list)",
+            "sourceUrl": "https://www.ti.com/selectionmodel/api/gpn/result-list?destinationId=360000&destinationType=GPT&mode=parametric&locale=en-US",
+            "retrievedDate": "2026-11-07",
+            "verification": "partNamed",
+            "verificationDate": "2026-11-07",
+            "fields": [
+              "manufacturerInfo.orderableCodes"
+            ]
+          },
+          {
+            "source": "manufacturerDatasheet",
+            "sourceName": "Texas Instruments datasheet SLUS829G",
+            "sourceUrl": "https://www.ti.com/lit/ds/symlink/ucc2897a.pdf",
+            "retrievedDate": "2026-12-10",
+            "fields": [
+              "electrical.currentMode",
+              "electrical.gateDrive",
+              "electrical.quiescentCurrent",
+              "electrical.startupCurrent",
+              "electrical.uvlo"
+            ],
+            "verification": "valuesReadFromSource",
+            "verificationDate": "2026-12-10",
+            "verificationMethod": "Values read from the datasheet electrical-characteristics table, pin table and text at the pages quoted in the change log; typical column unless a MIN or MAX column is stated there."
+          },
+          {
+            "source": "manufacturerDatabase",
+            "sourceName": "Texas Instruments product page (order table)",
+            "sourceUrl": "https://www.ti.com/product/UCC2897A",
+            "retrievedDate": "2026-12-07",
+            "verificationMethod": "orderable part number, package, lifecycle status, carrier and package quantity per row of the order table",
+            "fields": [
+              "manufacturerInfo.orderableCodes"
+            ],
+            "verification": "partNamed",
+            "verificationDate": "2026-12-07"
+          },
+          {
+            "source": "manufacturerDatasheet",
+            "sourceName": "Texas Instruments datasheet SLUS829G",
+            "sourceUrl": "https://www.ti.com/lit/ds/symlink/ucc2897a.pdf",
+            "retrievedDate": "2026-12-09",
+            "fields": [
+              "pins",
+              "pinsByPackage"
+            ],
+            "verification": "valuesReadFromSource",
+            "verificationDate": "2026-12-21"
+          },
+          {
+            "source": "manufacturerDatasheet",
+            "sourceName": "Texas Instruments datasheet SLUS829G",
+            "sourceUrl": "https://www.ti.com/lit/ds/symlink/ucc2897a.pdf",
+            "retrievedDate": "2026-12-25",
+            "fields": [
+              "electrical.slopeCompensation",
+              "electrical.oscillator",
+              "controlLaw"
+            ],
+            "verification": "valuesReadFromSource",
+            "verificationDate": "2026-12-25",
+            "verificationMethod": "p32 Eq 27 dI_S/dt = 5 x 2 V / (t_ON x R_SLOPE), so k = 10 V; t_ON from p13 Eq 2; p14 8.3.1.7 the current flows out of CS only during the on-time of OUT; p7 EC row m (Slope) R_CS/R_SLOPE, -10 % / +10 %."
+          }
+        ],
+        "electrical": {
+          "supplyVoltage": {
+            "minimum": 18.0,
+            "maximum": 110.0
+          },
+          "referenceVoltage": {
+            "minimum": 4.85,
+            "maximum": 5.15
+          },
+          "uvlo": [
+            {
+              "startThreshold": 12.7,
+              "stopThreshold": 8.0,
+              "side": "input"
+            }
+          ],
+          "currentMode": {
+            "maxThresholdVoltage": 0.48
+          },
+          "quiescentCurrent": 0.002,
+          "startupCurrent": 0.0003,
+          "gateDrive": {
+            "sourceCurrentPeak": 2.0,
+            "sinkCurrentPeak": 2.0,
+            "outputLevels": [
+              {
+                "kind": "railToRail",
+                "highPin": "PVDD",
+                "lowPin": "PGND",
+                "onLevel": "high",
+                "output": {
+                  "kind": "single",
+                  "pin": "OUT"
+                }
+              },
+              {
+                "kind": "railToRail",
+                "highPin": "PVDD",
+                "lowPin": "PGND",
+                "onLevel": "high",
+                "output": {
+                  "kind": "single",
+                  "pin": "AUX"
+                }
+              }
+            ],
+            "outputArrangement": {
+              "kind": "activeClamp",
+              "mainOutput": "OUT",
+              "clampOutput": "AUX",
+              "delay": {
+                "kind": "programmedByResistor",
+                "pin": "RDEL",
+                "configurations": [
+                  {
+                    "slope": 1.11e-11,
+                    "offset": 1.5e-08,
+                    "relation": "overlap"
+                  }
+                ]
+              }
+            }
+          },
+          "oscillator": {
+            "programming": "resistorPair",
+            "frequencyEquation": {
+              "form": "onOffTimeR",
+              "onTime": {
+                "pin": "RON",
+                "slope": 3.61e-11,
+                "offset": 0,
+                "outputDelay": "subtracted"
+              },
+              "offTime": {
+                "pin": "ROFF",
+                "slope": 1.5e-11,
+                "offset": 1.7e-07,
+                "outputDelay": "added"
+              },
+              "validRange": {
+                "maximum": 1000000.0
+              }
+            }
+          },
+          "slopeCompensation": {
+            "source": "external",
+            "ramp": {
+              "kind": "currentRampByResistor",
+              "k": 10.0,
+              "programmingPin": "RSLOPE",
+              "reachedAt": "oscillatorOnTime"
+            }
+          }
+        },
+        "pins": [
+          {
+            "pin": "1",
+            "name": "VIN",
+            "function": "vin"
+          },
+          {
+            "pin": "2",
+            "name": "N/C",
+            "function": "noConnect"
+          },
+          {
+            "pin": "3",
+            "name": "RDEL",
+            "function": "other"
+          },
+          {
+            "pin": "4",
+            "name": "RON",
+            "function": "rt"
+          },
+          {
+            "pin": "5",
+            "name": "ROFF",
+            "function": "rt"
+          },
+          {
+            "pin": "6",
+            "name": "VREF",
+            "function": "vref"
+          },
+          {
+            "pin": "7",
+            "name": "SYNC",
+            "function": "syncIn"
+          },
+          {
+            "pin": "8",
+            "name": "GND",
+            "function": "agnd"
+          },
+          {
+            "pin": "9",
+            "name": "CS",
+            "function": "currentSense"
+          },
+          {
+            "pin": "10",
+            "name": "RSLOPE",
+            "function": "slopeCompensation"
+          },
+          {
+            "pin": "11",
+            "name": "FB",
+            "function": "feedback"
+          },
+          {
+            "pin": "12",
+            "name": "SS/SD",
+            "function": "softStart"
+          },
+          {
+            "pin": "13",
+            "name": "PGND",
+            "function": "pgnd"
+          },
+          {
+            "pin": "14",
+            "name": "AUX",
+            "function": "pwmOutput"
+          },
+          {
+            "pin": "15",
+            "name": "OUT",
+            "function": "pwmOutput"
+          },
+          {
+            "pin": "16",
+            "name": "PVDD",
+            "function": "vdd"
+          },
+          {
+            "pin": "17",
+            "name": "VDD",
+            "function": "vdd"
+          },
+          {
+            "pin": "18",
+            "name": "LINEUV",
+            "function": "brownOut"
+          },
+          {
+            "pin": "19",
+            "name": "LINEOV",
+            "function": "lineSense"
+          },
+          {
+            "pin": "20",
+            "name": "N/C",
+            "function": "noConnect"
+          }
+        ],
+        "pinsByPackage": [
+          {
+            "package": "TSSOP-20",
+            "orderableCodes": [
+              "UCC2897APW",
+              "UCC2897APWR"
+            ],
+            "pins": [
+              {
+                "pin": "1",
+                "name": "VIN",
+                "function": "vin"
+              },
+              {
+                "pin": "2",
+                "name": "N/C",
+                "function": "noConnect"
+              },
+              {
+                "pin": "3",
+                "name": "RDEL",
+                "function": "other"
+              },
+              {
+                "pin": "4",
+                "name": "RON",
+                "function": "rt"
+              },
+              {
+                "pin": "5",
+                "name": "ROFF",
+                "function": "rt"
+              },
+              {
+                "pin": "6",
+                "name": "VREF",
+                "function": "vref"
+              },
+              {
+                "pin": "7",
+                "name": "SYNC",
+                "function": "syncIn"
+              },
+              {
+                "pin": "8",
+                "name": "GND",
+                "function": "agnd"
+              },
+              {
+                "pin": "9",
+                "name": "CS",
+                "function": "currentSense"
+              },
+              {
+                "pin": "10",
+                "name": "RSLOPE",
+                "function": "slopeCompensation"
+              },
+              {
+                "pin": "11",
+                "name": "FB",
+                "function": "feedback"
+              },
+              {
+                "pin": "12",
+                "name": "SS/SD",
+                "function": "softStart"
+              },
+              {
+                "pin": "13",
+                "name": "PGND",
+                "function": "pgnd"
+              },
+              {
+                "pin": "14",
+                "name": "AUX",
+                "function": "pwmOutput"
+              },
+              {
+                "pin": "15",
+                "name": "OUT",
+                "function": "pwmOutput"
+              },
+              {
+                "pin": "16",
+                "name": "PVDD",
+                "function": "vdd"
+              },
+              {
+                "pin": "17",
+                "name": "VDD",
+                "function": "vdd"
+              },
+              {
+                "pin": "18",
+                "name": "LINEUV",
+                "function": "brownOut"
+              },
+              {
+                "pin": "19",
+                "name": "LINEOV",
+                "function": "lineSense"
+              },
+              {
+                "pin": "20",
+                "name": "N/C",
+                "function": "noConnect"
+              }
+            ]
+          },
+          {
+            "package": "VQFN-20",
+            "orderableCodes": [
+              "UCC2897ARGPR",
+              "UCC2897ARGPT"
+            ],
+            "pins": [
+              {
+                "pin": "1",
+                "name": "RON",
+                "function": "rt"
+              },
+              {
+                "pin": "2",
+                "name": "ROFF",
+                "function": "rt"
+              },
+              {
+                "pin": "3",
+                "name": "VREF",
+                "function": "vref"
+              },
+              {
+                "pin": "4",
+                "name": "SYNC",
+                "function": "syncIn"
+              },
+              {
+                "pin": "5",
+                "name": "GND",
+                "function": "agnd"
+              },
+              {
+                "pin": "6",
+                "name": "CS",
+                "function": "currentSense"
+              },
+              {
+                "pin": "7",
+                "name": "RSLOPE",
+                "function": "slopeCompensation"
+              },
+              {
+                "pin": "8",
+                "name": "FB",
+                "function": "feedback"
+              },
+              {
+                "pin": "9",
+                "name": "SS/SD",
+                "function": "softStart"
+              },
+              {
+                "pin": "10",
+                "name": "PGND",
+                "function": "pgnd"
+              },
+              {
+                "pin": "11",
+                "name": "AUX",
+                "function": "pwmOutput"
+              },
+              {
+                "pin": "12",
+                "name": "OUT",
+                "function": "pwmOutput"
+              },
+              {
+                "pin": "13",
+                "name": "PVDD",
+                "function": "vdd"
+              },
+              {
+                "pin": "14",
+                "name": "VDD",
+                "function": "vdd"
+              },
+              {
+                "pin": "15",
+                "name": "LINEUV",
+                "function": "brownOut"
+              },
+              {
+                "pin": "16",
+                "name": "LINEOV",
+                "function": "lineSense"
+              },
+              {
+                "pin": "17",
+                "name": "NC",
+                "function": "noConnect"
+              },
+              {
+                "pin": "18",
+                "name": "VIN",
+                "function": "vin"
+              },
+              {
+                "pin": "19",
+                "name": "NC",
+                "function": "noConnect"
+              },
+              {
+                "pin": "20",
+                "name": "RDEL",
+                "function": "other"
+              }
+            ]
+          }
+        ],
+        "controlLaw": {
+          "controlScheme": "peakCurrentMode",
+          "currentSense": {
+            "pin": "CS",
+            "internalGain": 1
+          }
+        }
+      },
+      "status": "production",
+      "datasheetUrl": "https://www.ti.com/lit/gpn/ucc2897a",
+      "description": "110-V active clamp current mode PWM controller with P-channel clamp FET and line OV protection",
+      "orderableCodes": [
+        {
+          "code": "UCC2897APW",
+          "package": "TSSOP (PW)",
+          "status": "production",
+          "packing": "tube",
+          "quantity": 70
+        },
+        {
+          "code": "UCC2897APWR",
+          "package": "TSSOP (PW)",
+          "status": "production",
+          "packing": "tape-and-reel",
+          "quantity": 2000
+        },
+        {
+          "code": "UCC2897ARGPR",
+          "package": "VQFN (RGP)",
+          "status": "production",
+          "packing": "tape-and-reel",
+          "quantity": 3000
+        },
+        {
+          "code": "UCC2897ARGPT",
+          "package": "VQFN (RGP)",
+          "status": "production",
+          "packing": "tape-and-reel",
+          "quantity": 250
+        }
+      ]
+    }
+  },
+  "outputs": []
+}

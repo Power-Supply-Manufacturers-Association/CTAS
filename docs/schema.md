@@ -119,7 +119,16 @@ the gate levels are `gateDrive.outputLevels`.
 `pinCurrentAmplitude`, in A, is the peak of a ramp current the part sends out of its current-sense pin, where the design's
 resistance R adds I·R: LM3478 and LM3481 40 µA, LM5022 45 µA, LM5020-1 and LM5021-1 50 µA), `{kind: perCycleFromPin, pin, gain}`
 (amplitude = gain × V(pin); TPS4021x `VDD`, 0.05: SLUS772G p19 Eq 17), `{kind: slope, rate}` (V/s), `{kind: programmedByResistor, k,
-programmingPin}` (rate = k / R; LM5122 `SLOPE` 6e9 V·Ω/s, p17 Eq 5), `{kind: adaptiveCapacitor, pin, transconductance,
+programmingPin}` (rate = k / R; LM5122 `SLOPE` 6e9 V·Ω/s, p17 Eq 5), `{kind: currentRampByResistor, k, programmingPin,
+reachedAt}` (Alf ruling 230: the part adds no voltage; a current flows out of the current-sense pin `controlLaw.currentSense.pin`,
+zero at the clock edge, reaching k / R(programmingPin) at `reachedAt`, present only while the main output is on; the design's
+filter resistance at that pin turns it into the ramp voltage. `reachedAt` has one value, `oscillatorOnTime`: the on-time of the
+part's `onOffTimeR` oscillator at the circuit's resistors. UCC2897A `RSLOPE`, k = 10 V = 5 × 2 V, SLUS829G p32 Eq 27 with t_ON
+from p13 Eq 2; `source` is `external`, since the part makes no ramp without RSLOPE and the filter resistor. When the record
+states them, the `controlLaw` must be `peakCurrentMode` with an external-shunt `currentSense` (`pin`, no `rampPin`) and the
+oscillator must carry an `onOffTimeR` `frequencyEquation`; `scripts/validate.py` also refuses `source: internal` beside
+`programmedByResistor` or `currentRampByResistor`; `examples/ucc2897a-active-clamp-forward.json`, whose design
+requirement's 296 kHz is the onOffTimeR law at PMP9720's R_ON 57.6 kΩ / R_OFF 75 kΩ / R_DEL 10 kΩ), `{kind: adaptiveCapacitor, pin, transconductance,
 buckOffsetCurrent, boostOffsetCurrent}` (four-switch parts only), `{kind: none}` (the part adds none; the design may add one
 with its own parts), or `{kind: notPrinted}` (a ramp exists, its size
 is not printed: the simulator refuses, never uses zero). A `source` without a `ramp` says that the ramp's size has not been

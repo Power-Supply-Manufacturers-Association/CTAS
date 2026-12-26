@@ -39,7 +39,8 @@ if (CTAS_BUILD_TESTS AND NOT EMSCRIPTEN)
     set(CIAS_BUILD_TESTS OFF CACHE BOOL "" FORCE)
     add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../CIAS" cias)
     add_executable(ctas_tests tests/test_ctas.cpp tests/test_ctas_datasheet.cpp tests/test_ctas_synchronous.cpp
-                   tests/test_ctas_ruling216.cpp tests/test_ctas_ruling218.cpp)
+                   tests/test_ctas_ruling216.cpp tests/test_ctas_ruling218.cpp
+                   tests/test_ctas_ruling230.cpp)
     target_link_libraries(ctas_tests PRIVATE CTAS CIAS Catch2::Catch2WithMain)
     # Real catalogue records (TAS/data/controllers.ndjson, exact-MPN copies) used as test inputs.
     target_compile_definitions(ctas_tests PRIVATE
@@ -58,6 +59,7 @@ if (CTAS_BUILD_TESTS AND NOT EMSCRIPTEN)
         endif()
         add_executable(ctas_ngspice_tests tests/test_ctas_shunt_ngspice.cpp tests/test_ctas_pcm_ngspice.cpp
                        tests/test_ctas_erroramp_ngspice.cpp tests/test_ctas_synchronous_ngspice.cpp
+                       tests/test_ctas_ruling230_ngspice.cpp
                        "${CTAS_NGSPICE_RUNNER_DIR}/NgspiceRunner.cpp")
         target_include_directories(ctas_ngspice_tests PRIVATE "${CTAS_NGSPICE_RUNNER_DIR}"
                                    "${CTAS_NGSPICE_INCLUDE_DIR}")

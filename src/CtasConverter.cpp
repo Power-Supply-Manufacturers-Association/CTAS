@@ -604,6 +604,18 @@ SlopeRamp part_slope_ramp(const json& ctrl, const Law& b) {
         out.kind = SlopeRamp::Kind::ProgrammedByResistor;
         out.pin = pin("programmingPin");
         out.k = law_positive(r, "k", kSlopeRamp);
+    } else if (kind == "currentRampByResistor") {
+        // Alf ruling 230 (UCC2897A SLUS829G p14 8.3.1.7-8.3.1.8, p32 Eq 27): a current out of the current-sense pin.
+        out.kind = SlopeRamp::Kind::CurrentRampByResistor;
+        out.pin = pin("programmingPin");
+        out.k = law_positive(r, "k", kSlopeRamp);
+        if (!r.contains("reachedAt"))
+            fail(CtasConversionReason::MissingBehavioralField, {kSlopeRamp + ".reachedAt"},
+                 "a 'currentRampByResistor' ramp states no reachedAt");
+        if (r.at("reachedAt") != "oscillatorOnTime")
+            fail(CtasConversionReason::Unsupported, {kSlopeRamp + ".reachedAt"},
+                 "a 'currentRampByResistor' ramp is lowered when it reaches k / R at the oscillator's on-time only");
+        out.reachedAt = SlopeRamp::ReachedAt::OscillatorOnTime;
     } else if (kind == "notPrinted") {
         fail(CtasConversionReason::MissingDatasheetField, {kSlopeRamp},
              "the part has a slope ramp whose size the datasheet does not print");
@@ -620,6 +632,8 @@ struct SlopeSawtooth {
     double sawtooth = 0.0;             // V; with fromPin V per V of the pin
     bool fromPin = false;              // the term is scaled by V(rampInP, rampInM): the leaf has those ports
     std::optional<double> pinCurrent;  // A at the end of the period, out of the current-sense pin
+    bool atComparator = true;          // false: the part adds no voltage at the comparator, only pinCurrent (currentRampByResistor)
+    bool whileOn = false;              // pinCurrent flows only while the PWM latch is on (currentRampByResistor)
     std::string term() const { return fromPin ? "+v(inP,inM)*v(rampP,rampM)" : "+v(rampP,rampM)"; }
 };
 
@@ -645,14 +659,34 @@ std::optional<SlopeSawtooth> slope_sawtooth(const json& ctrl, const Law& b, doub
             return out;
         case SlopeRamp::Kind::Slope: out.sawtooth = r.rate / fsw; return out;
         case SlopeRamp::Kind::ProgrammedByResistor:
+        case SlopeRamp::Kind::CurrentRampByResistor: {
             if (!ctx.slopeResistance)
                 fail(CtasConversionReason::MissingCircuitValue, {"context.slopeResistance"},
                      "the slope ramp is set by the circuit's resistor on pin " + r.pin + ", which was not supplied");
             if (!(*ctx.slopeResistance > 0.0))
                 fail(CtasConversionReason::InvalidCircuitValue, {"context.slopeResistance"},
                      "the slope resistor on pin " + r.pin + " must be > 0 ohm, is " + num(*ctx.slopeResistance));
-            out.sawtooth = r.k / *ctx.slopeResistance / fsw;
+            if (r.kind == SlopeRamp::Kind::ProgrammedByResistor) {
+                out.sawtooth = r.k / *ctx.slopeResistance / fsw;
+                return out;
+            }
+            // currentRampByResistor, reachedAt oscillatorOnTime: the current reaches k / R at t_on, the on-time of the part's
+            // onOffTimeR oscillator at the circuit's resistors (Eq 2 of UCC2897A SLUS829G, output delay as the record states).
+            // On the unit sawtooth u (0 -> 1 over T = 1 / fsw) that is (k / R) (T / t_on) u; the forced duty limit t_on / T
+            // the onOffTimeR clock sets keeps u T / t_on <= 1 while the output is on.
+            const json peas{{"controller", ctrl}};
+            const std::optional<OnOffTimeOscillator> o = on_off_time_oscillator(peas);
+            if (!o)
+                fail(CtasConversionReason::Unsupported, {kSlopeRamp + ".reachedAt", kDs + "electrical.oscillator.programming"},
+                     "the ramp current reaches k / R at the oscillator's on-time, and the part's oscillator is not an "
+                     "onOffTimeR resistorPair with an on-time");
+            const double tOn = on_off_times(peas, *o, ctx).onTime;
+            out.sawtooth = 1.0;
+            out.pinCurrent = r.k / *ctx.slopeResistance / (fsw * tOn);
+            out.atComparator = false;
+            out.whileOn = true;
             return out;
+        }
     }
     throw std::logic_error("ctas_to_cias: unhandled SlopeRamp kind");
 }
@@ -782,10 +816,13 @@ json lower_peak_current_mode(const json& ctrl, const Law& b, const std::string& 
                                  port("isenseP"), port("isenseM"), port("gate")});
     std::optional<EmulatedSense> emu;
     if (uses_emulated_sense(b)) emu = emulated_sense(ctrl, ri, ctx);
+    if (emu && slope && !slope->atComparator)
+        fail(CtasConversionReason::InvalidDatasheetValue, {kSlopeRamp + ".kind", b.field("currentSense.rampPin")},
+             "a currentRampByResistor ramp flows out of an external shunt's current-sense pin, and the law emulates the current");
     // The component the current signal is formed in: Sense, or the emulated sense's Sum on the logic ground.
     const char* const signal = emu ? "Sum" : "Sense";
     std::string signalExpr = emu ? "v(h,ref)+v(rcP,rcM)" : "(" + num(ri) + ")*v(isP,isM)";
-    if (slope) signalExpr += slope->term();
+    if (slope && slope->atComparator) signalExpr += slope->term();
     const std::optional<ControlInput> control = emu ? std::nullopt : printed_control_input(ctrl, b);
     const std::optional<double> limit = emu ? std::nullopt : pin_current_limit(ctrl, b);
     const std::string senseExpr =
@@ -857,16 +894,25 @@ json lower_peak_current_mode(const json& ctrl, const Law& b, const std::string& 
         // The sawtooth return and the sense block's rampM pin sit on ground (the sawtooth needs
         // a DC reference — a floating source pair sensed only by a B-source is singular).
         comps.push_back(comp("Slope", oscillator_atom("sawtooth", fsw, slope->sawtooth, 0.0)));
-        json slopeP = json::array({C("Slope","outPlus"), C(signal,"rampP")});
+        json slopeP = json::array({C("Slope","outPlus")});
         gnd.push_back(C("Slope","outMinus"));
-        gnd.push_back(C(signal,"rampM"));
+        if (slope->atComparator) {
+            slopeP.push_back(C(signal,"rampP"));
+            gnd.push_back(C(signal,"rampM"));
+        }
         if (slope->pinCurrent) {
-            comps.push_back(comp("PinRamp", controlled_i_atom("ref", "cs", "(" + num(*slope->pinCurrent / slope->sawtooth) +
-                                                                                ")*v(s,g)")));
+            // whileOn (currentRampByResistor): x the PWM latch, 1 while it is on, so the current flows only during the
+            // on-time of the main output (UCC2897A SLUS829G p14 8.3.1.7).
+            const std::string expr = "(" + num(*slope->pinCurrent / slope->sawtooth) + ")*v(s,g)" +
+                                     (slope->whileOn ? "*" + smooth_step("(v(q,g)-0.5)", w) : std::string());
+            comps.push_back(comp("PinRamp", controlled_i_atom("ref", "cs", expr)));
             slopeP.push_back(C("PinRamp","s"));
             gnd.push_back(C("PinRamp","g"));
             isenseP.push_back(C("PinRamp","cs"));
             isenseM.push_back(C("PinRamp","ref"));
+            if (slope->whileOn)
+                for (auto& c : conns)
+                    if (c.at("name") == "pwm") c["endpoints"].push_back(C("PinRamp","q"));
         }
         conns.push_back(cn("slopeP", slopeP));
         if (slope->fromPin) {
@@ -5550,7 +5596,7 @@ json lower_pcm_internal(const json& ctrl, const Law& b, const std::string& name,
     const double rt = internal_transresistance(b);
     const std::optional<SlopeSawtooth> slope = slope_sawtooth(ctrl, b, fsw, ctx);
     if (slope && slope->pinCurrent)
-        fail(CtasConversionReason::InvalidDatasheetValue, {kSlopeRamp + ".pinCurrentAmplitude"},
+        fail(CtasConversionReason::InvalidDatasheetValue, {kSlopeRamp + (slope->atComparator ? ".pinCurrentAmplitude" : ".kind")},
              "the part senses its own switch and has no current-sense pin for a ramp current");
     const std::optional<double> dmax = opt_num(b, "maximumDutyCycle");
     if (dmax && (*dmax <= 0.0 || *dmax >= 1.0))

@@ -23,7 +23,8 @@ Four gates:
      is a pin of the part; bootstrapChargePump.regulation[] ascends by switchNodeVoltage and each enabledBy names a block the
      record carries (enable, uvlo[] side input, disconnectSwitchGate.gateSourceDetection); each
      gateOutputs pin is the output.pin of exactly one gateDrive.outputLevels entry and the four are distinct;
-     modePin.levels[] ascend by fromVoltage; frequencyDither upperThreshold > lowerThreshold (fbb_problems).
+     modePin.levels[] ascend by fromVoltage; frequencyDither upperThreshold > lowerThreshold; a programmedByResistor or
+     currentRampByResistor ramp never has slopeCompensation.source internal (Alf ruling 230) (fbb_problems).
   8. COMP / CTL to the PWM comparator (2026-12-10 ruling): electrical.controlInput {pin, offset?, gain?} accepted and
      refused as it should (closed, gain > 0, dimensionWithTolerance values), a fourSwitchBuckBoost part must state it with
      offset and gain (it replaced behavioral.comparatorOffset), controlInput.pin names a pin of the part; oscillator forms
@@ -407,7 +408,11 @@ def fbb_problems(c):
     for k in ("pin", "programmingPin"):
         if k in el.get("slopeCompensation", {}).get("ramp", {}):
             wanted.append((f"electrical.slopeCompensation.ramp.{k}", el["slopeCompensation"]["ramp"][k]))
-    aux = el.get("biasRegulator", {}).get("auxiliaryInput", {})
+    # Alf ruling 230 (Q6): a ramp set by the design's resistor is not the part's own ramp, so its source is never internal.
+    sc_ = el.get("slopeCompensation", {})
+    if sc_.get("source") == "internal" and sc_.get("ramp", {}).get("kind") in ("programmedByResistor", "currentRampByResistor"):
+        problems.append(f"electrical.slopeCompensation.source is internal beside a {sc_['ramp']['kind']} ramp (the design's resistor sets it: external)")
+    aux =el.get("biasRegulator", {}).get("auxiliaryInput", {})
     if "pin" in aux:
         wanted.append(("electrical.biasRegulator.auxiliaryInput.pin", aux["pin"]))
     froms = [_nominal(lv["fromVoltage"]) for lv in el.get("modePin", {}).get("levels", []) if lv.get("fromVoltage")]
@@ -1320,6 +1325,30 @@ def main():
         (False, {**pfp, "amplitude": 0.62}), (False, {**pfp, "gain": 0}))]
     cases += [("@root", True,  on_part(pcm_p, slopeCompensation={"source": "internal", "ramp": r})) for r in (pci, pfp)]
     cases += [("@root", False, on_part(cot_p, slopeCompensation={"ramp": r})) for r in (pci, pfp)]          # a ramp on a law without one
+    # Alf ruling 230: a ramp CURRENT out of the current-sense pin, reaching k / R(programmingPin) at the oscillator's on-time
+    # (UCC2897A SLUS829G p32 Eq 27, k = 10 V). Test inputs for the schema rules; the example carries the read record.
+    crr = {"kind": "currentRampByResistor", "k": 10.0, "programmingPin": "RSLOPE", "reachedAt": "oscillatorOnTime"}
+    cases += [("slopeCompensation", ok, {"source": "external", "ramp": i}) for ok, i in (
+        (True, crr), *((False, without(crr, k)) for k in crr), (False, {**crr, "k": 0}), (False, {**crr, "k": -10}),
+        (False, {**crr, "k": {"nominal": 10}}), (False, {**crr, "reachedAt": "clockPeriod"}), (False, {**crr, "programmingPin": ""}),
+        (False, {**crr, "pin": "CS"}), (False, {**crr, "pinCurrentAmplitude": 1e-4}), (False, {**crr, "rate": 1}))]
+    ucc = {"manufacturerInfo": json.load(open(os.path.join(HERE, "examples", "ucc2897a-active-clamp-forward.json")))["controller"]["manufacturerInfo"]}
+    oot = ucc["manufacturerInfo"]["datasheetInfo"]["electrical"]["oscillator"]                     # onOffTimeR, SLUS829G p13 Eq 2-3
+    rcurve = {"programming": "resistor", "programmingPin": "RT", "frequencyCurve": {"xLabel": "RT [ohm]", "xData": [1e4, 1e5],
+              "yLabel": "fSW [Hz]", "yData": [5e5, 5e4]}}
+    crr_sc = {"source": "external", "ramp": crr}
+    cases += [
+        ("@root", True,  on_part(None, slopeCompensation=crr_sc)),                                   # stored before law and oscillator
+        ("@root", True,  on_part(pcm_p, slopeCompensation=crr_sc)),
+        ("@root", True,  ucc),                                                                         # the example
+        ("@root", True,  on_part(pcm_p, ucc, slopeCompensation=crr_sc, oscillator=oot)),
+        ("@root", False, on_part(pcm_p, ucc, slopeCompensation=crr_sc, oscillator=rcurve)),              # no onOffTimeR on-time
+        ("@root", True,  on_part(pcm_p, ucc, slopeCompensation={"source": "external", "ramp": pr}, oscillator=rcurve)),  # control
+        ("@root", False, on_part({"controlScheme": "peakCurrentMode", "currentSense": emu}, slopeCompensation=crr_sc)),  # emulated
+        ("@root", False, on_part({"controlScheme": "peakCurrentMode", "currentSense": {"switch": "main", "transresistance": 0.1}},
+                                 slopeCompensation=crr_sc)),                                         # integrated-switch sense
+        ("@root", False, on_part(cot_p, slopeCompensation=crr_sc)),                                  # not peakCurrentMode
+    ]
     cases += [("electrical", True, {"enable": en, "zeroCrossDetection": zc}), ("electrical", False, {"enable": {}}), ("electrical", False, {"zeroCrossDetection": {}})]
     # 2026-12-13 (Alf): one home per fact, and the four new blocks.
     cases += [("slopeCompensation", ok, i) for ok, i in (
@@ -2004,6 +2033,17 @@ def main():
         (False, sc_pin_case(lambda d: [d["electrical"]["configurationPins"][0].pop("resistanceTolerance"),
                                        sset(3, strap={"kind": "resistorToGround", "resistance": {"nominal": 7.15e3}})(d)])),  # exact duplicate
         (False, sc_pin_case(sset(0, onTimeLaw={**aee, "outputPin": "VOUT"}))),                                # law pin not a pin
+    ]
+    # Alf ruling 230 (Q6): the ramp's programming pin is a pin of the part, and a resistor-set ramp is never source internal.
+    spins = pins + [{"pin": "5", "name": "RSLOPE", "function": "slopeCompensation"}, {"pin": "6", "name": "SLOPE", "function": "slopeCompensation"}]
+    pin_cases += [
+        (True,  mk(spins, {"slopeCompensation": {"source": "external", "ramp": crr}})),
+        (True,  mk(spins, {"slopeCompensation": {"ramp": crr}})),
+        (False, mk(spins, {"slopeCompensation": {"source": "internal", "ramp": crr}})),
+        (False, mk(spins, {"slopeCompensation": {"source": "internal", "ramp": pr}})),
+        (True,  mk(spins, {"slopeCompensation": {"source": "external", "ramp": pr}})),
+        (True,  mk(spins, {"slopeCompensation": {"source": "internal", "ramp": {"kind": "perCycle", "amplitude": 0.45}}})),
+        (False, mk(pins, {"slopeCompensation": {"source": "external", "ramp": crr}})),                 # RSLOPE not a pin
     ]
     for ok, c in pin_cases:
         got = not pin_problems(c)
