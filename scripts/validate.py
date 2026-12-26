@@ -2098,6 +2098,36 @@ def main():
             print(f"\nPIN CASE FAIL: expected {'pass' if ok else 'refusal'}: {json.dumps(c)}")
     print(f"  pin cases: {len(pin_cases)} run")
 
+    # identification blocks extend the PEAS bases: what a base has is accepted, each extension stays sealed,
+    # each fact keeps one home
+    aec = {"standard": "Q100", "grade": 1}
+    id_cases = [
+        (True, "part", {"aecQualification": aec}),
+        (False, "part", {"aecQualification": {"grade": 1}}),
+        (False, "part", {"unknownKey": 1}),
+        (True, "thermal", {"storageTemperature": {"minimum": -65, "maximum": 150}, "maximumJunctionTemperature": 150}),
+        (False, "thermal", {"junctionTemperatureMax": 150}),
+        (False, "thermal", {"unknownKey": 1}),
+        (True, "mechanical", {"length": {"nominal": 0.005}, "packageType": "SOIC-8", "assemblyType": "smt"}),
+        (False, "mechanical", {"shapeType": "SOIC-8"}),
+        (False, "mechanical", {"pinout": [{"pin": "1", "function": "output"}]}),
+        (False, "mechanical", {"unknownKey": 1}),
+        (True, None, {"family": "UCC21520"}),
+        (False, None, {"provenance": [{"source": "manufacturerDatasheet"}]}),
+        (False, None, {"spiceModel": {}}),
+        (False, None, {"unknownKey": 1}),
+    ]
+    for ok, block, patch in id_cases:
+        doc = json.load(open(os.path.join(HERE, "examples", "ucc21520-isolated-gate-driver.json")))
+        node = doc["controller"]["manufacturerInfo"]
+        if block:
+            node = node["datasheetInfo"].setdefault(block, {})
+        node.update(patch)
+        if (not any(True for _ in validator.iter_errors(doc))) != ok:
+            errors += 1
+            print(f"\nIDENTIFICATION CASE FAIL: expected {'pass' if ok else 'refusal'}: {block} {patch}")
+    print(f"  identification cases: {len(id_cases)} run")
+
     print("\n" + ("PASS" if errors == 0 else f"FAIL ({errors} errors)"))
     sys.exit(1 if errors else 0)
 

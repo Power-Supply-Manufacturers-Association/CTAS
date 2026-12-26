@@ -1315,45 +1315,33 @@
             "enum": [ "external", "internalEmulated" ]
         },
         "manufacturerInfo": {
-            "description": "Identity of the resolved real part plus its parametric catalog block (datasheetInfo). Mirrors the CAS / CONAS nesting (datasheetInfo lives under manufacturerInfo).",
-            "type": "object",
-            "additionalProperties": false,
-            "required": [
-                "name",
-                "datasheetInfo"
-            ],
-            "properties": {
-                "name": {
-                    "$ref": "https://psma.com/peas/utils.json#/$defs/manufacturerInfo/properties/name"
+            "description": "Identity of the resolved real part plus its parametric catalog block (datasheetInfo). Extends the PEAS manufacturerInfo. Mirrors the CAS / CONAS nesting (datasheetInfo lives under manufacturerInfo).",
+            "allOf": [
+                {
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/manufacturerInfo"
                 },
-                "reference": {
-                    "$ref": "https://psma.com/peas/utils.json#/$defs/manufacturerInfo/properties/reference"
-                },
-                "status": {
-                    "$ref": "https://psma.com/peas/utils.json#/$defs/manufacturerInfo/properties/status"
-                },
-                "description": {
-                    "$ref": "https://psma.com/peas/utils.json#/$defs/manufacturerInfo/properties/description"
-                },
-                "orderCode": {
-                    "$ref": "https://psma.com/peas/utils.json#/$defs/manufacturerInfo/properties/orderCode"
-                },
-                "orderableCodes": {
-                    "$ref": "https://psma.com/peas/utils.json#/$defs/manufacturerInfo/properties/orderableCodes"
-                },
-                "datasheetUrl": {
-                    "$ref": "https://psma.com/peas/utils.json#/$defs/manufacturerInfo/properties/datasheetUrl"
-                },
-                "family": {
-                    "$ref": "https://psma.com/peas/utils.json#/$defs/manufacturerInfo/properties/family"
-                },
-                "series": {
-                    "$ref": "https://psma.com/peas/utils.json#/$defs/manufacturerInfo/properties/series"
-                },
-                "datasheetInfo": {
-                    "$ref": "#/$defs/datasheetInfo"
+                {
+                    "type": "object",
+                    "properties": {
+                        "datasheetInfo": {
+                            "$ref": "#/$defs/datasheetInfo"
+                        },
+                        "spiceModel": {
+                            "description": "Not accepted for controllers.",
+                            "not": {}
+                        },
+                        "provenance": {
+                            "description": "Not used here: the provenance of a part is datasheetInfo.provenance.",
+                            "not": {}
+                        }
+                    },
+                    "required": [
+                        "name",
+                        "datasheetInfo"
+                    ]
                 }
-            }
+            ],
+            "unevaluatedProperties": false
         },
         "datasheetInfo": {
             "description": "All parametric information extracted from the controller datasheet. `function` is required (carries the category discriminator); every other block is independently optional.",
@@ -1548,7 +1536,7 @@
             ]
         },
         "part": {
-            "description": "Part identification. Extends the shared datasheetInfoPartBase (partNumber / series / case / description) with the controller-specific deviceType + technology tags.",
+            "description": "Part identification. Extends the shared datasheetInfoPartBase (partNumber / series / case / description / aecQualification) with the controller-specific deviceType + technology tags.",
             "allOf": [
                 {
                     "$ref": "https://psma.com/peas/utils.json#/$defs/datasheetInfoPartBase"
@@ -1556,10 +1544,6 @@
                 {
                     "type": "object",
                     "properties": {
-                        "partNumber": {},
-                        "series": {},
-                        "case": {},
-                        "description": {},
                         "deviceType": {
                             "description": "Coarse device class as the source catalog tagged it (almost always 'controller'). The authoritative functional class is function.category.",
                             "type": "string"
@@ -1568,10 +1552,10 @@
                             "description": "Manufacturer process / family tag as published (e.g. 'BiCMOS', 'pwm', 'InnoSwitch3'). Free text; not a selection key.",
                             "type": "string"
                         }
-                    },
-                    "unevaluatedProperties": false
+                    }
                 }
-            ]
+            ],
+            "unevaluatedProperties": false
         },
         "function": {
             "description": "What the controller is and does. Mirrors the 'Description / Features' page. category is the required selection discriminator.",
@@ -4029,7 +4013,7 @@
             }
         },
         "thermal": {
-            "description": "Thermal data. Extends the shared datasheetInfoThermal (operatingTemperature) with the junction-temperature limit and the package thermal resistances a controller datasheet publishes.",
+            "description": "Thermal data. Extends the shared datasheetInfoThermal (operatingTemperature, storageTemperature) with the junction-temperature limit and the package thermal resistances a controller datasheet publishes.",
             "allOf": [
                 {
                     "$ref": "https://psma.com/peas/utils.json#/$defs/datasheetInfoThermal"
@@ -4037,7 +4021,6 @@
                 {
                     "type": "object",
                     "properties": {
-                        "operatingTemperature": {},
                         "maximumJunctionTemperature": {
                             "description": "Absolute-maximum junction temperature, in degC.",
                             "type": "number"
@@ -4050,13 +4033,13 @@
                             "$ref": "https://psma.com/peas/utils.json#/$defs/datasheetInfoThermalSemiconductor/properties/thermalResistanceJunctionCase",
                             "minimum": 0
                         }
-                    },
-                    "unevaluatedProperties": false
+                    }
                 }
-            ]
+            ],
+            "unevaluatedProperties": false
         },
         "mechanical": {
-            "description": "Mechanical package data. Extends the shared datasheetInfoMechanical (length/width/height/weight) with the IC package code and assembly type. pinCount is intentionally NOT stored (derive from pins[]).",
+            "description": "Mechanical package data. Extends the shared datasheetInfoMechanical (dimensions, weight, assembly type, land pattern) with the IC package code. pinCount is intentionally NOT stored (derive from pins[]).",
             "allOf": [
                 {
                     "$ref": "https://psma.com/peas/utils.json#/$defs/datasheetInfoMechanical"
@@ -4064,21 +4047,21 @@
                 {
                     "type": "object",
                     "properties": {
-                        "length": {},
-                        "width": {},
-                        "height": {},
-                        "diameter": {},
-                        "weight": {},
                         "packageType": {
                             "$ref": "./utils.json#/$defs/packageType"
                         },
-                        "assemblyType": {
-                            "$ref": "https://psma.com/peas/utils.json#/$defs/connectionType"
+                        "shapeType": {
+                            "description": "Not used here: the package is packageType.",
+                            "not": {}
+                        },
+                        "pinout": {
+                            "description": "Not used here: the pin map of a controller is datasheetInfo.pins / pinsByPackage.",
+                            "not": {}
                         }
-                    },
-                    "unevaluatedProperties": false
+                    }
                 }
-            ]
+            ],
+            "unevaluatedProperties": false
         },
         "compliance": {
             "description": "Qualification and regulatory compliance. Replaces the former (dangling) business $ref. complianceTargets reuse the PEAS shared complianceTarget primitive.",

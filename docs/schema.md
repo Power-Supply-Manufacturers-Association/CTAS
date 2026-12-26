@@ -32,7 +32,7 @@ CTAS  (https://psma.com/ctas/CTAS.json)   { inputs, controller, outputs }
 │   ├─ manufacturerInfo            (PEAS shared identity fields)
 │   │   ├─ orderableCodes[]    → PEAS orderableCode {code*, packing, quantity, package, status}
 │   │   └─ datasheetInfo           ◄── the parametric catalog block
-│   │       ├─ part        → datasheetInfoPartBase + {deviceType, technology}
+│   │       ├─ part        → datasheetInfoPartBase (incl. aecQualification) + {deviceType, technology}
 │   │       ├─ function*   { category*, intendedTopologies[], modulation, conductionMode, channelCount,
 │   │       │                maxPhaseCount, phaseShedding, currentSharing, syncRectification, isolation,
 │   │       │                frequencyJitterSupported }
@@ -57,7 +57,7 @@ CTAS  (https://psma.com/ctas/CTAS.json)   { inputs, controller, outputs }
 │   │       │                     nonvolatileConfig{}, telemetry[], vidDac{}, digitalControl{} }
 │   │       ├─ thermal     → datasheetInfoThermal + {maximumJunctionTemperature, thermalResistanceJunctionAmbient,
 │   │       │                thermalResistanceJunctionCase}
-│   │       ├─ mechanical  → datasheetInfoMechanical + {packageType, assemblyType}
+│   │       ├─ mechanical  → datasheetInfoMechanical (no shapeType, no pinout) + {packageType}
 │   │       └─ compliance  { aecQGrade, moistureSensitivityLevel, rohsCompliant, reachCompliant,
 │   │                        complianceTargets[] }
 │   ├─ distributorsInfo[]          (PEAS shared)
