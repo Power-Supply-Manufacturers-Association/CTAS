@@ -1435,6 +1435,37 @@ def main():
               ("@root", False, cat("linearRegulator", shutdownCurrent={"nominal": 9e-6}))]               # linearRegulator.shutdownCurrent
     cases += [("@root", False, cat(k, output=out)) for k in
               ("linearRegulator", "chargePump", "pmic", "motorDriver", "voltageReference", "shuntRegulator", "batteryCharger")]
+    # Negative linear regulators: signed voltages, one side of ground, dropout a magnitude.
+    def lin(lr, **el):                                                                                   # without the base record's own supply
+        d = cat("linearRegulator")
+        e = d["manufacturerInfo"]["datasheetInfo"]["electrical"]
+        for k in ("supplyVoltage", "supplyVoltageAbsoluteMax"):
+            e.pop(k)
+        e.update(linearRegulator=lr, **el)
+        return d
+    rng = lambda lo, hi: {"minimum": lo, "maximum": hi}
+    cases += [("linearRegulator", ok, i) for ok, i in (
+        (True,  {"outputVoltage": -8}), (True, {"outputVoltage": 3.3}), (True, {"adjustableRange": rng(-27, -1.22)}),
+        (False, {"outputVoltage": "-8"}), (False, {"outputVoltage": {"nominal": -8}}), (False, {"outputVoltage": -8, "outputPolarity": "negative"}),
+        (True,  {"dropoutVoltage": {"nominal": 0.185, "maximum": 0.36}}),
+        *((False, {"dropoutVoltage": {k: -0.185}}) for k in ("minimum", "nominal", "maximum")))]
+    cases += [("@root", ok, i) for ok, i in (
+        (True,  lin({"outputVoltage": -8}, supplyVoltageAbsoluteMax=-35)),
+        (True,  lin({"adjustableRange": rng(-27, -1.22)}, supplyVoltage=rng(-28, -2.7), supplyVoltageAbsoluteMax=-30, referenceVoltage={"nominal": -1.22})),
+        (True,  lin({"adjustableRange": rng(-19.5, 0)}, supplyVoltage=rng(-20, -1.8))),
+        (True,  lin({"adjustableRange": rng(0, 15)}, supplyVoltage=rng(1.8, 20), supplyVoltageAbsoluteMax=22)),
+        (True,  lin({"outputType": "adjustable"}, supplyVoltage=rng(-20, -1.8))),
+        (False, lin({"outputVoltage": -8}, supplyVoltage=rng(10.5, 25))), (False, lin({"outputVoltage": 8}, supplyVoltage=rng(-25, -10.5))),
+        (False, lin({"outputVoltage": -8}, supplyVoltage={"nominal": 10})), (False, lin({"outputVoltage": 8}, supplyVoltage={"nominal": -10})),
+        (False, lin({"outputVoltage": -8}, supplyVoltageAbsoluteMax=35)), (False, lin({"outputVoltage": 8}, supplyVoltageAbsoluteMax=-35)),
+        (False, lin({"adjustableRange": rng(-27, -1.22)}, supplyVoltage=rng(2.7, 28))),
+        (False, lin({"adjustableRange": rng(1.22, 27)}, supplyVoltage=rng(-28, -2.7))),
+        (False, lin({"adjustableRange": {"nominal": -5}}, supplyVoltage=rng(2.7, 28))),
+        (False, lin({"adjustableRange": {"nominal": 5}}, supplyVoltage=rng(-28, -2.7))),
+        (False, lin({"adjustableRange": rng(-33, 33)})), (False, lin({}, supplyVoltage=rng(-28, 2.7))),
+        *((False, lin({"outputVoltage": v}, supplyVoltage={k: -v})) for v in (-8, 8) for k in ("minimum", "maximum")),   # one printed bound
+        *((False, lin({"adjustableRange": {k: v}}, supplyVoltage={"nominal": -v})) for v in (-5, 5) for k in ("minimum", "maximum")),
+        (True,  cat("batteryCharger", supplyVoltage=rng(-30, 28))))]                                      # the rule is the regulator's only
     bc = {"cells": {"minimum": 2, "maximum": 4}, "chemistry": ["lithiumIon", "lithiumIronPhosphate"],
           "chargeVoltage": {"minimum": 8.4, "maximum": 16.8}, "maximumChargeCurrent": 5}
     sv = {"threshold": {"minimum": 3.267, "nominal": 3.3, "maximum": 3.333}, "resetDelay": {"minimum": 0.14, "nominal": 0.2, "maximum": 0.28},

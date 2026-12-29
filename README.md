@@ -60,6 +60,8 @@ examples/
   ucc28710-primary-side-regulated-flyback.json primary-side-regulated valley-switching flyback controller (controlLaw.primarySideRegulated)
   ucc21520-isolated-gate-driver.json reinforced dual gate driver (isolation + dual UVLO)
   tlv75733p-ldo.json                 1 A fixed-output LDO (the linearRegulator capability sub-object)
+  l7908cv-negative-fixed-regulator.json -8 V fixed negative regulator (signed output voltage)
+  adp7182-negative-adjustable-ldo.json -1.22 V to -27 V adjustable negative LDO (signed ranges in numeric order)
   tps60403-q1-charge-pump-inverter.json 60 mA unregulated inverting charge pump (the chargePump capability sub-object)
   tps23753a-poe-pd-flyback.json      IEEE 802.3at Type 1 PoE PD with an on-die flyback controller (the poePd capability sub-object)
   tps2513-usb-charge-port.json       two-port USB dedicated-charging-port controller (the usbChargePort capability sub-object)

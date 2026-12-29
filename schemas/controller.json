@@ -1525,6 +1525,24 @@
                     ]
                 },
                 {
+                    "description": "A linear regulator's input and output are on the same side of its ground: supplyVoltage, supplyVoltageAbsoluteMax, linearRegulator.outputVoltage and linearRegulator.adjustableRange are all >= 0 (a positive regulator) or all <= 0 (a negative one).",
+                    "if": { "required": [ "electrical" ], "properties": { "electrical": { "required": [ "linearRegulator" ] } } },
+                    "then": { "anyOf": [
+                        { "properties": { "electrical": { "properties": {
+                            "supplyVoltage": { "properties": { "minimum": { "minimum": 0 }, "nominal": { "minimum": 0 }, "maximum": { "minimum": 0 } } },
+                            "supplyVoltageAbsoluteMax": { "minimum": 0 },
+                            "linearRegulator": { "properties": {
+                                "outputVoltage": { "minimum": 0 },
+                                "adjustableRange": { "properties": { "minimum": { "minimum": 0 }, "nominal": { "minimum": 0 }, "maximum": { "minimum": 0 } } } } } } } } },
+                        { "properties": { "electrical": { "properties": {
+                            "supplyVoltage": { "properties": { "minimum": { "maximum": 0 }, "nominal": { "maximum": 0 }, "maximum": { "maximum": 0 } } },
+                            "supplyVoltageAbsoluteMax": { "maximum": 0 },
+                            "linearRegulator": { "properties": {
+                                "outputVoltage": { "maximum": 0 },
+                                "adjustableRange": { "properties": { "minimum": { "maximum": 0 }, "nominal": { "maximum": 0 }, "maximum": { "maximum": 0 } } } } } } } } }
+                    ] }
+                },
+                {
                     "description": "The batteryCharger and supervisor blocks exist only on a part of that category.",
                     "allOf": [
                         { "if": { "required": [ "electrical" ], "properties": { "electrical": { "required": [ "batteryCharger" ] } } },
@@ -1625,11 +1643,11 @@
             "additionalProperties": false,
             "properties": {
                 "supplyVoltage": {
-                    "description": "Operating VCC / VDD range, in volts.",
+                    "description": "Operating VCC / VDD range, in volts, signed to the part's ground: the input rail of a negative linear regulator is negative, bounds in numeric order, so minimum is the most negative (ADP7182, printed -2.7 to -28 V: minimum -28, maximum -2.7).",
                     "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
                 },
                 "supplyVoltageAbsoluteMax": {
-                    "description": "Absolute-maximum VCC, in volts (abs-max table).",
+                    "description": "Absolute-maximum VCC, in volts (abs-max table), with the sign of supplyVoltage (ADP7182, printed VIN to GND +0.3 V to -30 V: -30).",
                     "type": "number"
                 },
                 "quiescentCurrent": {
@@ -1688,7 +1706,7 @@
                     "minimum": 0
                 },
                 "referenceVoltage": {
-                    "description": "Internal feedback / bandgap reference seen at the error-amp input, in volts.",
+                    "description": "Internal feedback / bandgap reference seen at the error-amp input, in volts, signed to the part's ground, bounds in numeric order (ADP7182: -1.22).",
                     "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
                 },
                 "fixedOutput": {
@@ -2955,12 +2973,11 @@
                     ]
                 },
                 "outputVoltage": {
-                    "description": "Factory-set output voltage of a fixed part, in volts.",
-                    "type": "number",
-                    "minimum": 0
+                    "description": "Factory-set output voltage of a fixed part, in volts, signed to the part's ground: negative for a negative regulator (L7908CV: -8), also when its sheet prints the magnitude.",
+                    "type": "number"
                 },
                 "adjustableRange": {
-                    "description": "Programmable output-voltage range of an adjustable / pin-selectable part, in volts (LT3045 0..15 V; NCP1117 ADJ 1.25..18.8 V; TPS7A4700 1.4..20.5 V).",
+                    "description": "Programmable output-voltage range of an adjustable / pin-selectable part, in volts (LT3045 0..15 V; NCP1117 ADJ 1.25..18.8 V; TPS7A4700 1.4..20.5 V). Signed like outputVoltage, bounds in numeric order, so minimum is the most negative (ADP7182, printed -1.22 V to -27 V: minimum -27, maximum -1.22).",
                     "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
                 },
                 "maxOutputCurrent": {
@@ -2969,8 +2986,9 @@
                     "minimum": 0
                 },
                 "dropoutVoltage": {
-                    "description": "Input-output differential below which regulation is lost, in volts, specified at dropoutVoltageTestCurrent: nominal = datasheet typical, maximum = guaranteed maximum, minimum = guaranteed minimum (when printed) (LT3045 typical 0.26 V at 0.5 A; TPS7A47 typical 0.307 V at 1 A).",
-                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
+                    "description": "Input-output differential below which regulation is lost, in volts, specified at dropoutVoltageTestCurrent: nominal = datasheet typical, maximum = guaranteed maximum, minimum = guaranteed minimum (when printed) (LT3045 typical 0.26 V at 0.5 A; TPS7A47 typical 0.307 V at 1 A). The magnitude |V_IN - V_OUT|, never negative: sheets of negative regulators print it with either sign (ADP7182 -185 mV is 0.185; L7908CV prints 1.1 V).",
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance",
+                    "properties": { "minimum": { "minimum": 0 }, "nominal": { "minimum": 0 }, "maximum": { "minimum": 0 } }
                 },
                 "dropoutVoltageTestCurrent": {
                     "description": "Load current at which dropoutVoltage is specified, in amperes.",

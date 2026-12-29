@@ -1,0 +1,123 @@
+{
+    "inputs": {
+        "designRequirements": {
+            "name": "-5 V low-noise analog rail from -8 V",
+            "category": "linearRegulator",
+            "supplyVoltageAvailable": {
+                "minimum": -8.4,
+                "maximum": -7.6,
+                "unit": "V"
+            }
+        }
+    },
+    "controller": {
+        "manufacturerInfo": {
+            "name": "Analog Devices",
+            "reference": "ADP7182",
+            "datasheetUrl": "https://www.analog.com/media/en/technical-documentation/data-sheets/ADP7182.pdf",
+            "datasheetInfo": {
+                "part": {
+                    "partNumber": "ADP7182AUJZ-R7",
+                    "case": "5-Lead TSOT",
+                    "deviceType": "regulator",
+                    "description": "-28 V, -200 mA, low noise negative linear regulator, adjustable output"
+                },
+                "function": {
+                    "category": "linearRegulator",
+                    "modulation": "notApplicable",
+                    "channelCount": 1
+                },
+                "electrical": {
+                    "supplyVoltage": {
+                        "minimum": -28,
+                        "maximum": -2.7,
+                        "unit": "V"
+                    },
+                    "supplyVoltageAbsoluteMax": -30,
+                    "quiescentCurrent": 3.3e-05,
+                    "referenceVoltage": {
+                        "minimum": -1.232,
+                        "nominal": -1.22,
+                        "maximum": -1.208,
+                        "unit": "V"
+                    },
+                    "uvlo": [
+                        {
+                            "startThreshold": -2.49,
+                            "stopThreshold": -2.34,
+                            "side": "input"
+                        }
+                    ],
+                    "linearRegulator": {
+                        "outputType": "adjustable",
+                        "adjustableRange": {
+                            "minimum": -27,
+                            "maximum": -1.22,
+                            "unit": "V"
+                        },
+                        "maxOutputCurrent": 0.2,
+                        "dropoutVoltage": {
+                            "nominal": 0.185,
+                            "maximum": 0.36
+                        },
+                        "dropoutVoltageTestCurrent": 0.2,
+                        "shutdownCurrent": 2e-06
+                    }
+                },
+                "protections": [
+                    {
+                        "kind": "ocp",
+                        "threshold": 0.35
+                    },
+                    {
+                        "kind": "otp",
+                        "threshold": 150,
+                        "hysteresis": 15
+                    }
+                ],
+                "pins": [
+                    {
+                        "pin": "1",
+                        "name": "GND",
+                        "function": "ground"
+                    },
+                    {
+                        "pin": "2",
+                        "name": "VIN",
+                        "function": "vin"
+                    },
+                    {
+                        "pin": "3",
+                        "name": "EN",
+                        "function": "enable"
+                    },
+                    {
+                        "pin": "4",
+                        "name": "ADJ",
+                        "function": "feedback"
+                    },
+                    {
+                        "pin": "5",
+                        "name": "VOUT",
+                        "function": "vout"
+                    }
+                ],
+                "thermal": {
+                    "operatingTemperature": {
+                        "minimum": -40,
+                        "maximum": 125,
+                        "unit": "Cel"
+                    },
+                    "thermalResistanceJunctionAmbient": {
+                        "nominal": 170
+                    }
+                },
+                "mechanical": {
+                    "packageType": "TSOT-5",
+                    "assemblyType": "smt"
+                }
+            }
+        }
+    },
+    "outputs": []
+}

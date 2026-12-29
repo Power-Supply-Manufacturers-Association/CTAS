@@ -1,0 +1,62 @@
+{
+    "inputs": {
+        "designRequirements": {
+            "name": "-8 V rail from a -12 V supply",
+            "category": "linearRegulator",
+            "supplyVoltageAvailable": {
+                "minimum": -13.2,
+                "maximum": -10.8,
+                "unit": "V"
+            }
+        }
+    },
+    "controller": {
+        "manufacturerInfo": {
+            "name": "STMicroelectronics",
+            "reference": "L7908CV",
+            "datasheetUrl": "https://www.st.com/resource/en/datasheet/l79.pdf",
+            "datasheetInfo": {
+                "part": {
+                    "partNumber": "L7908CV",
+                    "case": "TO-220",
+                    "deviceType": "regulator",
+                    "description": "1.5 A negative voltage regulator, -8 V fixed output"
+                },
+                "function": {
+                    "category": "linearRegulator",
+                    "modulation": "notApplicable",
+                    "channelCount": 1
+                },
+                "electrical": {
+                    "supplyVoltageAbsoluteMax": -35,
+                    "linearRegulator": {
+                        "outputType": "fixed",
+                        "outputVoltage": -8,
+                        "maxOutputCurrent": 1.5,
+                        "dropoutVoltage": {
+                            "nominal": 1.1
+                        },
+                        "dropoutVoltageTestCurrent": 1.0,
+                        "psrr": 60,
+                        "psrrFrequency": 120,
+                        "outputNoise": 0.000175,
+                        "outputNoiseBand": {
+                            "minimum": 10,
+                            "maximum": 100000.0,
+                            "unit": "Hz"
+                        }
+                    }
+                },
+                "thermal": {
+                    "thermalResistanceJunctionCase": {
+                        "nominal": 5
+                    },
+                    "thermalResistanceJunctionAmbient": {
+                        "nominal": 50
+                    }
+                }
+            }
+        }
+    },
+    "outputs": []
+}
