@@ -4119,8 +4119,11 @@ void rebuild_gate_port(json& leaf, const GateDriveLevels& g, const CtasContext& 
 //   min(I_lim, max(0, min((V_reg - V(vcc)) I_lim / kChargeBand, (V(src) - V(vcc)) / R_drop))).
 // Not modelled (not printed, or outside the lowering): the transition mode near V_IN = V_OUT
 // (check_four_switch_operating_point refuses it), boost DCM, hiccup, OVP, thermal shutdown, SYNC, PGOOD, the bootstrap
-// refresh of the held-on high side, the CS / ISNS pin bias currents, and the enable comparator (EN/UVLO,
-// electrical.enable: this leaf has no port for it, so context.enableInput is refused).
+// refresh of the held-on high side, and the CS / ISNS pin bias currents.
+// Enable (electrical.enable, CtasContext::enableInput, LM5175 EN/UVLO): ports en / enRef and the enable pin's latch, as the
+//   other leaves have it (add_run_permission): set above startThreshold, reset below its falling threshold, the printed
+//   hysteresis current out of en while set; u = (VCC lockout) x (enable latch). Below standbyThreshold the part is shut
+//   down: the bias regulator's current is 0 (the record must print it). ABT #3049.
 namespace {
 
 const std::string kEl = std::string("manufacturerInfo.datasheetInfo.electrical.");
@@ -4405,6 +4408,19 @@ json lower_four_switch_buck_boost(const json& peas, const std::string& name, con
     if (m.avg) { L.port("isnsP"); L.port("isnsM"); }
     if (m.bias.auxiliary) L.port("bias");
     if (dither) L.port("dith");
+    std::optional<EnableInput> enable;
+    if (ctx.enableInput) {
+        enable = enable_input(peas);
+        if (!enable)
+            fail(CtasConversionReason::MissingDatasheetField, {kDs + "electrical.enable"},
+                 "the circuit wires the controller's enable pin, and the record states no enable threshold");
+        if (!enable->standbyThreshold)
+            fail(CtasConversionReason::MissingDatasheetField, {kDs + "electrical.enable.standbyThreshold"},
+                 "the part's internal supply and its enable pin are both wired, and the record does not state the pin "
+                 "voltage that shuts the supply down");
+        L.port("en");
+        L.port("enRef");
+    }
     auto ss = [&](const std::string& x) { return smooth_step(x, w); };
     const std::string E = "(" + num(m.ci.gain) + ")*(v(ep,em)-(" + num(m.ci.offset) + "))";
     // Mode, clock, slope.
@@ -4482,7 +4498,17 @@ json lower_four_switch_buck_boost(const json& peas, const std::string& name, con
     }
     // UVLO.
     L.atom("Uvlo", latch_atom(m.uvlo.start, -m.uvlo.stop, 1.0, 0.0, "reset"),
-           {{"setPlus", "vcc"}, {"setMinus", "pgnd"}, {"resetPlus", "pgnd"}, {"resetMinus", "vcc"}, {"outPlus", "u"}, {"outMinus", "0"}});
+           {{"setPlus", "vcc"}, {"setMinus", "pgnd"}, {"resetPlus", "pgnd"}, {"resetMinus", "vcc"},
+            {"outPlus", enable ? "vccOk" : "u"}, {"outMinus", "0"}});
+    if (enable) {
+        L.atom("Enable", latch_atom(enable->startThreshold, -enable->stopThreshold, 1.0, 0.0, "reset"),
+               {{"setPlus", "en"}, {"setMinus", "enRef"}, {"resetPlus", "enRef"}, {"resetMinus", "en"}, {"outPlus", "enOk"},
+                {"outMinus", "0"}});
+        if (enable->hysteresisCurrent)
+            L.atom("Ihys", controlled_i_atom("enr", "en", "(" + num(*enable->hysteresisCurrent) + ")*v(e,ref)"),
+                   {{"enr", "enRef"}, {"en", "en"}, {"e", "enOk"}, {"ref", "0"}});
+        L.logic("RunOk", "v(a,ref)*v(b,ref)", "u", {{"a", "vccOk"}, {"b", "enOk"}});
+    }
     L.atom("Bt1", latch_atom(m.bootUvlo + m.bootHyst, -m.bootUvlo, 1.0, 0.0, "reset"),
            {{"setPlus", "boot1"}, {"setMinus", "sw1"}, {"resetPlus", "sw1"}, {"resetMinus", "boot1"}, {"outPlus", "bt1"}, {"outMinus", "0"}});
     L.atom("Bt2", latch_atom(m.bootUvlo + m.bootHyst, -m.bootUvlo, 1.0, 0.0, "reset"),
@@ -4516,15 +4542,24 @@ json lower_four_switch_buck_boost(const json& peas, const std::string& name, con
     }
     // Bias regulator.
     {
-        const std::string law = bias_regulator_current(m.bias);
+        std::string law = bias_regulator_current(m.bias);
+        std::vector<std::pair<std::string, std::string>> standby;
+        if (enable) {
+            law = ss("(v(en,enr)-(" + num(*enable->standbyThreshold) + "))") + "*" + law;
+            standby = {{"en", "en"}, {"enr", "enRef"}};
+        }
+        auto with = [&](std::vector<std::pair<std::string, std::string>> pins) {
+            pins.insert(pins.end(), standby.begin(), standby.end());
+            return pins;
+        };
         if (m.bias.auxiliary) {
             const std::string s = ss("(v(bs,g)-(" + num(m.bias.auxiliary->switchoverVoltage) + "))");
             L.atom("VinReg", controlled_i_atom("src", "out", "(1-" + s + ")*" + law),
-                   {{"src", "vin"}, {"out", "vcc"}, {"g", "pgnd"}, {"bs", "bias"}});
+                   with({{"src", "vin"}, {"out", "vcc"}, {"g", "pgnd"}, {"bs", "bias"}}));
             L.atom("BiasReg", controlled_i_atom("src", "out", s + "*" + law),
-                   {{"src", "bias"}, {"out", "vcc"}, {"g", "pgnd"}, {"bs", "bias"}});
+                   with({{"src", "bias"}, {"out", "vcc"}, {"g", "pgnd"}, {"bs", "bias"}}));
         } else {
-            L.atom("VinReg", controlled_i_atom("src", "out", law), {{"src", "vin"}, {"out", "vcc"}, {"g", "pgnd"}});
+            L.atom("VinReg", controlled_i_atom("src", "out", law), with({{"src", "vin"}, {"out", "vcc"}, {"g", "pgnd"}}));
         }
     }
     json leaf = L.leaf(name);
@@ -5834,9 +5869,6 @@ static json lower_leaf(const json& peas, const std::string& name, const CtasCont
     // The four-switch buck-boost drives four gate outputs and models its own amplifier reference (soft start): one
     // lowering builds the whole leaf (before the single-output gate-drive path, which refuses four entries).
     if (is_four_switch_buck_boost(peas)) {
-        if (context.enableInput)
-            fail(CtasConversionReason::Unsupported, {"context.enableInput"},
-                 "the four-switch buck-boost leaf has no input for the enable pin");
         if (context.disconnectSwitchGate)
             fail(CtasConversionReason::Unsupported, {"context.disconnectSwitchGate"},
                  "the four-switch buck-boost leaf has no output for a disconnect switch's gate");
