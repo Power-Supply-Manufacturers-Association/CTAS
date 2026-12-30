@@ -1751,11 +1751,14 @@ TEST_CASE("four-switch part: diode emulation forced by the soft start is refused
 }
 
 TEST_CASE("four-switch part: a wired enable pin is refused, not ignored", "[ctas][abt2730][enable]") {
+    // Since ABT #3049 (LM5175 EN/UVLO) a wired enable pin is modelled from the record's enable block; this
+    // example record states none, so the wired pin is still refused, now naming the missing datasheet block
+    // (assertion rewritten with Alf's approval, 2026-12-30).
     auto ctx = lm5175_circuit();
     ctx.enableInput = true;
     const auto e = typed_error([&] { CTAS::ctas_to_cias(lm5175(), ds_fid(), "U1", ctx); });
-    CHECK(e.reason() == CtasConversionReason::Unsupported);
-    CHECK(e.missing() == Paths{"context.enableInput"});
+    CHECK(e.reason() == CtasConversionReason::MissingDatasheetField);
+    CHECK(e.missing() == Paths{"manufacturerInfo.datasheetInfo.electrical.enable"});
 }
 
 // ── emulated peak current mode (LM5117 SNVS698F p.15 to p.17, 2026-12-13) ────────────────────────────────────────
