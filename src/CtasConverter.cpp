@@ -2454,15 +2454,23 @@ const json& uvlo_entry(const json& ds, const std::string& side) {
     return *uv;
 }
 
-// The controller's own supply lockout: the entry of side input.
+// The controller's own supply lockout: the entry of side input. Its falling threshold is the printed stopThreshold or,
+// on a sheet that prints the rising threshold and the hysteresis (LM25117 SNVS714F p.7: VCC rising 4.0 V, hysteresis
+// 0.2 V), startThreshold - hysteresisVoltage, as the enable input reads it.
 struct SupplyUvlo { double start = 0.0, stop = 0.0; };
 SupplyUvlo parse_supply_uvlo(const json& ds) {
-    const std::string p = kDs + "electrical.uvlo";
-    const json* uv = &uvlo_entry(ds, "input");
-    const SupplyUvlo out{printed_number(*uv, p + "[side=input].", "startThreshold"),
-                         printed_number(*uv, p + "[side=input].", "stopThreshold")};
+    const std::string p = kDs + "electrical.uvlo[side=input].";
+    const json& uv = uvlo_entry(ds, "input");
+    SupplyUvlo out;
+    out.start = printed_number(uv, p, "startThreshold");
+    const bool stop = uv.contains("stopThreshold"), difference = uv.contains("hysteresisVoltage");
+    if (!stop && !difference)
+        fail(CtasConversionReason::MissingDatasheetField, {p + "stopThreshold", p + "hysteresisVoltage"},
+             "the record states the supply lockout's rising threshold and neither its falling threshold nor its hysteresis");
+    out.stop = stop ? printed_number(uv, p, "stopThreshold") : out.start - printed_number(uv, p, "hysteresisVoltage");
     if (!(out.start > out.stop))
-        fail(CtasConversionReason::InvalidDatasheetValue, {p + "[side=input]"}, "uvlo startThreshold must exceed stopThreshold");
+        fail(CtasConversionReason::InvalidDatasheetValue, {p + (stop ? "stopThreshold" : "hysteresisVoltage")},
+             "uvlo startThreshold must exceed its falling threshold");
     return out;
 }
 

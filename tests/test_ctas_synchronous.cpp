@@ -736,3 +736,38 @@ TEST_CASE("soft start without a printed clamp or offset (LM5117 / LM25117 form):
     lm5122_electrical(forced)["softStart"]["diodeEmulationBelow"] = 0.8;   // test input
     check_refusal(typed_error([&] { lower(forced, c); }), CtasConversionReason::MissingDatasheetField, {kEl + "softStart.clampVoltage"});
 }
+
+TEST_CASE("supply lockout: a sheet that prints the rising threshold and the hysteresis sets the falling one",
+          "[ctas][abt3049][supply]") {
+    // TI LM25117: the catalogue row (TAS/data/controllers.ndjson at c7e5c3d, fixtures/lm25117.json). Its uvlo[side=input]
+    // states only VCC rising 4.0 V; the sheet (SNVS714F p.7) prints VCC under-voltage hysteresis 0.2 V and no falling
+    // threshold.
+    std::ifstream f(std::string(CTAS_TEST_FIXTURES) + "/lm25117.json");
+    REQUIRE(f);
+    const json row = json::parse(f);
+    const auto uvlo = [](json& d) -> json& {
+        for (auto& u : d["controller"]["manufacturerInfo"]["datasheetInfo"]["electrical"]["uvlo"])
+            if (u.at("side") == "input") return u;
+        throw std::logic_error("the LM25117 row has no uvlo of side input");
+    };
+    const std::string p = kEl + "uvlo[side=input].";
+    // The row as stored: neither a falling threshold nor a hysteresis, a typed refusal naming both slots.
+    check_refusal(typed_error([&] { CTAS::internal_supply(row); }), CtasConversionReason::MissingDatasheetField,
+                  {p + "stopThreshold", p + "hysteresisVoltage"});
+    // The row plus the printed hysteresis: falling = 4.0 - 0.2 V.
+    json d = row;
+    uvlo(d)["hysteresisVoltage"] = 0.2;
+    const auto s = CTAS::internal_supply(d);
+    REQUIRE(s);
+    CHECK_THAT(s->uvloStart, WithinRel(4.0, 1e-12));
+    CHECK_THAT(s->uvloStop, WithinRel(3.8, 1e-12));
+    // A printed falling threshold is read as printed (TEST INPUT 3.7 V).
+    json st = row;
+    uvlo(st)["stopThreshold"] = 3.7;
+    CHECK_THAT(CTAS::internal_supply(st)->uvloStop, WithinRel(3.7, 1e-12));
+    // A hysteresis that does not leave the falling threshold below the rising one refuses (TEST INPUT 0 V).
+    json bad = row;
+    uvlo(bad)["hysteresisVoltage"] = 0.0;
+    check_refusal(typed_error([&] { CTAS::internal_supply(bad); }), CtasConversionReason::InvalidDatasheetValue,
+                  {p + "hysteresisVoltage"});
+}
