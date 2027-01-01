@@ -171,6 +171,43 @@ def pin_problems(c):
     problems += psr_problems(c)
     problems += gaps1221_problems(c)
     problems += config_problems(c)
+    problems += stage_problems(c)
+    return problems
+
+
+def stage_problems(c):
+    """datasheetInfo.stages rules the schema cannot express (ruling 255, 2027-01-01). Returns a list of problem strings.
+
+    Each stage is also read as a part of its own (its blocks on the shared pins), so every pin rule applies inside it."""
+    dsi = c.get("manufacturerInfo", {}).get("datasheetInfo", {})
+    stages = dsi.get("stages")
+    if not stages:
+        return []
+    problems = []
+    top = dsi.get("electrical", {})
+    for st in stages:
+        at = f"datasheetInfo.stages[{st['stage']}]"
+        # one home per fact; uvlo is exempt: a stage may stop at its own level of the shared supply (FAN6920MR: 7 V / 5 V)
+        for k in sorted((set(top) & set(st.get("electrical", {}))) - {"uvlo"}):
+            problems.append(f"{at}.electrical.{k} is also stated at part level")
+        own = {k: st[k] for k in ("function", "electrical", "protections") if k in st}
+        if "pins" in dsi:
+            own["pins"] = dsi["pins"]
+        problems += [f"{at}: {p}" for p in pin_problems({"manufacturerInfo": {"datasheetInfo": own}})]
+    category = dsi["function"]["category"]
+    of_stages = [st["function"]["category"] for st in stages]
+    if category not in of_stages:
+        problems.append(f"function.category {category!r} is the category of neither stage {of_stages}")
+    topologies = {t for st in stages for t in st["function"].get("intendedTopologies", [])}
+    absent = sorted(topologies - set(dsi["function"].get("intendedTopologies", [])))
+    if absent:
+        problems.append(f"function.intendedTopologies lacks {absent} of the stages")
+    outs = [lv.get("output", {}).get(k) for st in stages
+            for lv in st.get("electrical", {}).get("gateDrive", {}).get("outputLevels", [])
+            for k in ("pin", "sourcePin", "sinkPin") if lv.get("output", {}).get(k)]
+    shared = sorted({p for p in outs if outs.count(p) > 1})
+    if shared:
+        problems.append(f"datasheetInfo.stages name one gate output in two stages: {shared}")
     return problems
 
 
@@ -1973,6 +2010,30 @@ def main():
         ("function", False, {"category": "pwmController", "regulationSensing": "primary side"}),
         ("function", False, {"category": "pwmController", "regulationSensing": True}),
     ]
+    # ruling 255 (2027-01-01): datasheetInfo.stages of a combination controller
+    combo = json.load(open(os.path.join(HERE, "examples", "fan6920mr-pfc-and-quasi-resonant-flyback.json")))
+    combo_ds = combo["controller"]["manufacturerInfo"]["datasheetInfo"]
+    def on_combo(change):
+        d = json.loads(json.dumps(combo_ds))
+        change(d)
+        return d
+    def stage_of(d, name):
+        return next(s for s in d["stages"] if s["stage"] == name)
+    cases += [
+        ("datasheetInfo", True,  combo_ds),
+        ("datasheetInfo", False, on_combo(lambda d: d["stages"].pop())),                                   # one stage only
+        ("datasheetInfo", False, on_combo(lambda d: d["stages"].append(d["stages"][0]))),                  # three
+        ("datasheetInfo", False, on_combo(lambda d: d.update(stages=[stage_of(d, "pfc")] * 2))),           # pfc twice
+        ("datasheetInfo", False, on_combo(lambda d: stage_of(d, "dcDc").update(stage="standby"))),         # no such stage
+        ("datasheetInfo", False, on_combo(lambda d: stage_of(d, "pfc").pop("function"))),
+        ("datasheetInfo", False, on_combo(lambda d: stage_of(d, "pfc")["function"].update(category="pwmController"))),
+        ("datasheetInfo", False, on_combo(lambda d: stage_of(d, "dcDc")["function"].update(category="pfcController"))),
+        ("datasheetInfo", False, on_combo(lambda d: stage_of(d, "dcDc").update(remark="x"))),              # no free keys
+        ("datasheetInfo", False, on_combo(lambda d: d.update(controlLaw=pcm_p))),                          # no part-wide law
+        *(("datasheetInfo", False, on_combo(lambda d, k=k, v=v: stage_of(d, "dcDc")["electrical"].update({k: v})))
+          for k, v in (("supplyVoltage", {"maximum": 25}), ("supplyVoltageAbsoluteMax", 30), ("quiescentCurrent", 1e-3),
+                       ("startupCurrent", 1e-5), ("shutdownCurrent", 1e-6), ("highVoltageStartup", "integrated"))),
+    ]
     for name, ok, inst in cases:
         ref = "https://psma.com/ctas/controller.json" if name == "@root" else C + name
         v = Draft202012Validator({"$ref": ref}, registry=registry)
@@ -2285,6 +2346,16 @@ def main():
         (False, with_law(mk(rpins, {"slopeCompensation": {"source": "external", "ramp": {**pcc, "pin": "RAMP"}}}), cs_pin)),  # the CS pin
         (True,  with_law(mk(rpins, {"slopeCompensation": {"source": "internal", "ramp": {"kind": "perCycle", "amplitude": 0.45,
                                                                                          "pinCurrentAmplitude": 1e-4}}}), cs_pin)),  # control
+    ]
+    def combo_part(change=lambda d: None):
+        return {"manufacturerInfo": {"datasheetInfo": on_combo(change)}}
+    pin_cases += [
+        (True,  combo_part()),
+        (False, combo_part(lambda d: d["electrical"].update(softStartTime={"nominal": 5e-3}))),            # two homes for one fact
+        (False, combo_part(lambda d: d["function"].update(category="llcController"))),                     # neither stage's category
+        (False, combo_part(lambda d: d["function"].update(intendedTopologies=["flybackConverter"]))),      # the PFC boost is missing
+        (False, combo_part(lambda d: stage_of(d, "pfc")["electrical"]["gateDrive"]["outputLevels"][0]["output"].update(pin="OPWM"))),
+        (False, combo_part(lambda d: stage_of(d, "pfc")["electrical"]["gateDrive"]["outputLevels"][0]["output"].update(pin="GDX"))),
     ]
     for ok, c in pin_cases:
         got = not pin_problems(c)

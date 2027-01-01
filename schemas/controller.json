@@ -1369,6 +1369,17 @@
                     "minItems": 2,
                     "items": { "$ref": "#/$defs/controllerChannel" }
                 },
+                "stages": {
+                    "description": "The two conversion stages of a combination controller: a PFC stage and the DC/DC stage behind it, each with its own driver, sense pin and limits (FAN6920MR p6-p9: critical-mode PFC plus quasi-resonant flyback). Exactly one entry per stage name. A fact the sheet states for one stage lives in that entry only; what the stages share (supply, biasRegulator, highVoltageStartup, uvlo of the supply pin, line brown-out, over-temperature, pins, thermal) stays at part level. function at part level describes the chip: its category is the category of one of the stages and its intendedTopologies cover both. With stages, datasheetInfo.controlLaw and datasheetInfo.channels are absent. Absent = the part runs one stage.",
+                    "type": "array",
+                    "minItems": 2,
+                    "maxItems": 2,
+                    "items": { "$ref": "#/$defs/converterStage" },
+                    "allOf": [
+                        { "contains": { "properties": { "stage": { "const": "pfc" } }, "required": [ "stage" ] } },
+                        { "contains": { "properties": { "stage": { "const": "dcDc" } }, "required": [ "stage" ] } }
+                    ]
+                },
                 "protections": {
                     "type": "array",
                     "items": {
@@ -1477,6 +1488,11 @@
                     "description": "a configuration row that selects an on-time law replaces the part's constant-on-time law, so the part states one.",
                     "if": { "required": [ "electrical" ], "properties": { "electrical": { "required": [ "configurationPins" ], "properties": { "configurationPins": { "contains": { "properties": { "settings": { "contains": { "required": [ "onTimeLaw" ] } } } } } } } } },
                     "then": { "required": [ "controlLaw" ], "properties": { "controlLaw": { "required": [ "onTimeLaw" ] } } }
+                },
+                {
+                    "description": "A combination controller (stages) has no part-wide law and no channels.",
+                    "if": { "required": [ "stages" ] },
+                    "then": { "not": { "anyOf": [ { "required": [ "controlLaw" ] }, { "required": [ "channels" ] } ] } }
                 },
                 {
                     "description": "Per-channel laws (channels) replace the part-wide law and the per-channel blocks.",
@@ -2309,6 +2325,50 @@
                               "not": { "required": [ "programmingPin" ] } }
                         ]
                     }
+                }
+            ]
+        },
+        "converterStage": {
+            "description": "One conversion stage of a combination controller (datasheetInfo.stages): its name and the same function / electrical / protections blocks a single-stage controller has, holding only what the sheet states for this stage. The supply of the chip is shared, so its scalars are refused here.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [ "stage", "function" ],
+            "properties": {
+                "stage": {
+                    "description": "pfc = the power-factor-correction stage on the rectified line; dcDc = the isolated or non-isolated converter fed by it.",
+                    "type": "string",
+                    "enum": [ "pfc", "dcDc" ]
+                },
+                "function": { "$ref": "#/$defs/function" },
+                "electrical": {
+                    "allOf": [
+                        { "$ref": "#/$defs/electrical" },
+                        {
+                            "not": {
+                                "anyOf": [
+                                    { "required": [ "supplyVoltage" ] },
+                                    { "required": [ "supplyVoltageAbsoluteMax" ] },
+                                    { "required": [ "quiescentCurrent" ] },
+                                    { "required": [ "startupCurrent" ] },
+                                    { "required": [ "shutdownCurrent" ] },
+                                    { "required": [ "biasRegulator" ] },
+                                    { "required": [ "highVoltageStartup" ] }
+                                ]
+                            }
+                        }
+                    ]
+                },
+                "protections": {
+                    "type": "array",
+                    "items": { "$ref": "#/$defs/protection" }
+                }
+            },
+            "allOf": [
+                {
+                    "description": "The pfc stage is a pfcController; the dcDc stage is not.",
+                    "if": { "properties": { "stage": { "const": "pfc" } }, "required": [ "stage" ] },
+                    "then": { "properties": { "function": { "properties": { "category": { "const": "pfcController" } } } } },
+                    "else": { "properties": { "function": { "properties": { "category": { "not": { "const": "pfcController" } } } } } }
                 }
             ]
         },

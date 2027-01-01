@@ -102,6 +102,21 @@ TEST_CASE("ruling 251: a resonant half-bridge switch is refused Unsupported on i
     }
 }
 
+TEST_CASE("ruling 255: a controller with a PFC and a DC/DC stage in one chip is refused Unsupported by every reader",
+          "[ctas][ruling255][stages]") {
+    const json d = example("fan6920mr-pfc-and-quasi-resonant-flyback.json");
+    const Paths stages{kDs + "stages"};
+    const auto lowered = typed_error([&] { CTAS::ctas_to_cias(d, ds_fid(), "u1"); });
+    CHECK(lowered.reason() == CtasConversionReason::Unsupported);
+    CHECK(lowered.missing() == stages);
+    const auto switches = typed_error([&] { CTAS::integrated_switches(d, switches_circuit(1)); });
+    CHECK(switches.reason() == CtasConversionReason::Unsupported);
+    CHECK(switches.missing() == stages);
+    const auto law = typed_error([&] { CTAS::law_programming(d); });
+    CHECK(law.reason() == CtasConversionReason::Unsupported);
+    CHECK(law.missing() == stages);
+}
+
 TEST_CASE("ruling 216: switches[].inputPin is read into the model; absent, it stays empty", "[ctas][ruling216][clamp]") {
     const json d = example("lmg3624-gan-power-stage.json");
     const auto sws = CTAS::integrated_switches(d, switches_circuit(1));

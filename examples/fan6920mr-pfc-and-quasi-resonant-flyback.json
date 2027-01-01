@@ -1,0 +1,323 @@
+{
+  "inputs": {
+    "designRequirements": {
+      "name": "PFC and quasi-resonant flyback controller in one chip",
+      "category": "pwmController",
+      "topology": "flybackConverter",
+      "switchingFrequency": {
+        "nominal": 65000
+      }
+    }
+  },
+  "outputs": [],
+  "controller": {
+    "manufacturerInfo": {
+      "name": "onsemi",
+      "reference": "FAN6920MR",
+      "datasheetUrl": "https://www.onsemi.com/download/data-sheet/pdf/fan6920mr-d.pdf",
+      "datasheetInfo": {
+        "part": {
+          "deviceType": "controller",
+          "partNumber": "FAN6920MR"
+        },
+        "function": {
+          "category": "pwmController",
+          "intendedTopologies": [
+            "flybackConverter",
+            "boostConverter"
+          ]
+        },
+        "electrical": {
+          "supplyVoltageAbsoluteMax": 30,
+          "highVoltageStartup": "integrated",
+          "uvlo": [
+            {
+              "side": "input",
+              "startThreshold": {
+                "minimum": 10.5,
+                "nominal": 12,
+                "maximum": 13.5
+              },
+              "stopThreshold": {
+                "minimum": 4,
+                "nominal": 5,
+                "maximum": 6
+              }
+            }
+          ]
+        },
+        "stages": [
+          {
+            "stage": "pfc",
+            "function": {
+              "category": "pfcController",
+              "intendedTopologies": [
+                "boostConverter"
+              ],
+              "conductionMode": "crcm"
+            },
+            "electrical": {
+              "referenceVoltage": {
+                "minimum": 2.465,
+                "nominal": 2.5,
+                "maximum": 2.535
+              },
+              "currentMode": {
+                "maxThresholdVoltage": {
+                  "minimum": 0.77,
+                  "nominal": 0.82,
+                  "maximum": 0.87
+                }
+              },
+              "leadingEdgeBlanking": {
+                "minimum": 1.1e-07,
+                "nominal": 1.8e-07,
+                "maximum": 2.5e-07
+              },
+              "gateDrive": {
+                "outputLevels": [
+                  {
+                    "kind": "regulatedCappedBySupply",
+                    "level": {
+                      "minimum": 14,
+                      "nominal": 15.5,
+                      "maximum": 17
+                    },
+                    "output": {
+                      "pin": "OPFC",
+                      "kind": "single"
+                    },
+                    "onLevel": "high",
+                    "supplyPin": "VDD",
+                    "referencePin": "GND"
+                  }
+                ]
+              }
+            },
+            "protections": [
+              {
+                "kind": "uvp",
+                "rail": "output",
+                "threshold": {
+                  "minimum": 0.35,
+                  "nominal": 0.45,
+                  "maximum": 0.55
+                },
+                "responseTime": {
+                  "minimum": 5e-05,
+                  "nominal": 7e-05,
+                  "maximum": 9e-05
+                }
+              }
+            ]
+          },
+          {
+            "stage": "dcDc",
+            "function": {
+              "category": "pwmController",
+              "intendedTopologies": [
+                "flybackConverter"
+              ],
+              "modulation": "peakCurrentMode",
+              "conductionMode": "quasiResonant"
+            },
+            "electrical": {
+              "oscillator": {
+                "programming": "variable"
+              },
+              "softStartTime": {
+                "minimum": 0.004,
+                "nominal": 0.005,
+                "maximum": 0.006
+              },
+              "maxOnTime": {
+                "minimum": 3.8e-05,
+                "nominal": 4.5e-05,
+                "maximum": 5.2e-05
+              },
+              "minOffTime": {
+                "nominal": 5e-06
+              },
+              "uvlo": [
+                {
+                  "side": "input",
+                  "stopThreshold": {
+                    "minimum": 6,
+                    "nominal": 7,
+                    "maximum": 8
+                  }
+                }
+              ],
+              "gateDrive": {
+                "outputLevels": [
+                  {
+                    "kind": "regulatedCappedBySupply",
+                    "level": {
+                      "minimum": 16,
+                      "nominal": 17.5,
+                      "maximum": 19
+                    },
+                    "output": {
+                      "pin": "OPWM",
+                      "kind": "single"
+                    },
+                    "onLevel": "high",
+                    "supplyPin": "VDD",
+                    "referencePin": "GND"
+                  }
+                ]
+              }
+            },
+            "protections": [
+              {
+                "kind": "openLoop",
+                "threshold": {
+                  "minimum": 3.9,
+                  "nominal": 4.2,
+                  "maximum": 4.5
+                },
+                "responseTime": {
+                  "minimum": 0.04,
+                  "nominal": 0.05,
+                  "maximum": 0.06
+                },
+                "mode": "autorestart"
+              },
+              {
+                "kind": "ovp",
+                "rail": "output",
+                "threshold": {
+                  "minimum": 2.45,
+                  "nominal": 2.5,
+                  "maximum": 2.55
+                },
+                "responseTime": {
+                  "minimum": 0.0001,
+                  "nominal": 0.00015,
+                  "maximum": 0.0002
+                },
+                "mode": "autorestart"
+              }
+            ]
+          }
+        ],
+        "protections": [
+          {
+            "kind": "ovp",
+            "rail": "bias",
+            "threshold": {
+              "minimum": 26.5,
+              "nominal": 27.5,
+              "maximum": 28.5
+            },
+            "mode": "autorestart"
+          },
+          {
+            "kind": "otp",
+            "threshold": {
+              "minimum": 125,
+              "nominal": 140,
+              "maximum": 155
+            },
+            "hysteresis": {
+              "nominal": 30
+            }
+          }
+        ],
+        "pins": [
+          {
+            "pin": "1",
+            "name": "RANGE",
+            "function": "other"
+          },
+          {
+            "pin": "2",
+            "name": "COMP",
+            "function": "compensation"
+          },
+          {
+            "pin": "3",
+            "name": "INV",
+            "function": "feedback"
+          },
+          {
+            "pin": "4",
+            "name": "CSPFC",
+            "function": "currentSense"
+          },
+          {
+            "pin": "5",
+            "name": "CSPWM",
+            "function": "currentSense"
+          },
+          {
+            "pin": "6",
+            "name": "OPFC",
+            "function": "pwmOutput"
+          },
+          {
+            "pin": "7",
+            "name": "VDD",
+            "function": "vdd"
+          },
+          {
+            "pin": "8",
+            "name": "OPWM",
+            "function": "pwmOutput"
+          },
+          {
+            "pin": "9",
+            "name": "GND",
+            "function": "ground"
+          },
+          {
+            "pin": "10",
+            "name": "DET",
+            "function": "auxiliaryWinding"
+          },
+          {
+            "pin": "11",
+            "name": "FB",
+            "function": "feedback"
+          },
+          {
+            "pin": "12",
+            "name": "RT",
+            "function": "tempSense"
+          },
+          {
+            "pin": "13",
+            "name": "VIN",
+            "function": "lineSense"
+          },
+          {
+            "pin": "14",
+            "name": "ZCD",
+            "function": "zeroCrossingDetect"
+          },
+          {
+            "pin": "15",
+            "name": "NC",
+            "function": "noConnect"
+          },
+          {
+            "pin": "16",
+            "name": "HV",
+            "function": "vin"
+          }
+        ],
+        "provenance": [
+          {
+            "source": "manufacturerDatasheet",
+            "sourceName": "onsemi FAN6920MR datasheet, Rev. 2",
+            "sourceUrl": "https://www.onsemi.com/download/data-sheet/pdf/fan6920mr-d.pdf",
+            "retrievedDate": "2026-12-29",
+            "fields": [
+              "datasheetInfo"
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

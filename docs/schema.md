@@ -689,6 +689,26 @@ Examples: `fan2106-buck-two-input-rails.json` (two input rails, bands, threshold
 `ncv8152-dual-output-ldo.json` (`linearRegulator.outputs[]`, regulation rows, `thermal.byPackage`),
 `fpf1038-load-switch.json` (`hotSwap.onResistancePoints[]`, `continuousCurrent`, two thermal rows on one board).
 
+## Two stages in one chip: `datasheetInfo.stages[]` (2027-01-01)
+
+A combination controller runs a PFC stage and the DC/DC stage behind it, and its sheet prints soft start, current limit,
+on-time, gate clamp and protections separately for each. Such a part states **`stages[]`** (`$defs/converterStage
+{stage*, function*, electrical, protections}`): exactly two entries, one `pfc` and one `dcDc`, each with the same blocks a
+single-stage controller has. Example: `fan6920mr-pfc-and-quasi-resonant-flyback.json`.
+
+- **Shared facts stay at part level:** supply voltage and currents, `biasRegulator`, `highVoltageStartup` (the schema refuses
+  these inside a stage), pins, thermal data, and protections of the whole chip (supply over-voltage, over-temperature, line brown-out).
+- **One home per fact** (v): an `electrical` block is either at part level or in a stage. Only `uvlo` may be in both, because one
+  stage can stop at its own level of the shared supply (FAN6920MR: PWM off at 7 V, chip off at 5 V).
+- **Part-level `function`** describes the chip: its `category` is the category of one of the stages (v), and its
+  `intendedTopologies` cover both (v). The `pfc` stage is a `pfcController`, the `dcDc` stage is not (schema).
+- `controlLaw` and `channels` are absent next to `stages` (schema). `channels` are loops of one kind side by side; `stages` are two
+  different converters in series.
+- Each stage's gate outputs are its own pins, and every pin rule applies inside a stage (v).
+- `ctas_to_cias` refuses such a part: `Unsupported` on `manufacturerInfo.datasheetInfo.stages`.
+
+(v) = checked by `validate.py` (`stage_problems`).
+
 ## Which capability sub-object belongs to which category
 
 | Sub-object (`electrical.*`) | Populated for | Carries (headline) |

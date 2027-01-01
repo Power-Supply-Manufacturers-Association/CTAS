@@ -66,6 +66,15 @@ struct Law {
     std::string field(const std::string& k) const { return path + "." + k; }
 };
 
+// A combination controller (datasheetInfo.stages, ruling 255: a PFC stage and a DC/DC stage in one chip) states its blocks
+// per stage and no lowering reads them yet. Both readers of a part (law_of, datasheet_of) refuse it, so no function answers
+// from the part-level block alone.
+void refuse_stages(const json& datasheetInfo) {
+    if (datasheetInfo.contains("stages"))
+        fail(CtasConversionReason::Unsupported, {kDs + "stages"},
+             "a controller with a PFC and a DC/DC stage in one chip (datasheetInfo.stages) is not lowered yet");
+}
+
 // The one reader of a controller's law; nullopt when it states none. A catalogue part carries printed values only, so an
 // ideal `behavioral` block on one is refused.
 std::optional<Law> law_of(const json& ctrl) {
@@ -78,7 +87,9 @@ std::optional<Law> law_of(const json& ctrl) {
              "a catalogue part (manufacturerInfo present) states an ideal behavioral block; its printed law belongs in " +
                  kDs + "controlLaw");
     const json& m = ctrl.at("manufacturerInfo");
-    if (!m.is_object() || !m.contains("datasheetInfo") || !m.at("datasheetInfo").contains("controlLaw")) return std::nullopt;
+    if (!m.is_object() || !m.contains("datasheetInfo")) return std::nullopt;
+    refuse_stages(m.at("datasheetInfo"));
+    if (!m.at("datasheetInfo").contains("controlLaw")) return std::nullopt;
     return Law{&m.at("datasheetInfo").at("controlLaw"), kDs + "controlLaw", true, {}, {}};
 }
 
@@ -1231,6 +1242,7 @@ const json* datasheet_of(const json& ctrl) {
     const json& m = ctrl.at("manufacturerInfo");
     if (!m.is_object() || !m.contains("datasheetInfo") || !m.at("datasheetInfo").is_object())
         return nullptr;
+    refuse_stages(m.at("datasheetInfo"));
     return &m.at("datasheetInfo");
 }
 
