@@ -187,8 +187,8 @@ def stage_problems(c):
     top = dsi.get("electrical", {})
     for st in stages:
         at = f"datasheetInfo.stages[{st['stage']}]"
-        # one home per fact; uvlo is exempt: a stage may stop at its own level of the shared supply (FAN6920MR: 7 V / 5 V)
-        for k in sorted((set(top) & set(st.get("electrical", {}))) - {"uvlo"}):
+        # one home per fact
+        for k in sorted(set(top) & set(st.get("electrical", {}))):
             problems.append(f"{at}.electrical.{k} is also stated at part level")
         own = {k: st[k] for k in ("function", "electrical", "protections") if k in st}
         if "pins" in dsi:
@@ -2352,6 +2352,7 @@ def main():
     pin_cases += [
         (True,  combo_part()),
         (False, combo_part(lambda d: d["electrical"].update(softStartTime={"nominal": 5e-3}))),            # two homes for one fact
+        (False, combo_part(lambda d: stage_of(d, "dcDc")["electrical"].update(uvlo=d["electrical"]["uvlo"]))),
         (False, combo_part(lambda d: d["function"].update(category="llcController"))),                     # neither stage's category
         (False, combo_part(lambda d: d["function"].update(intendedTopologies=["flybackConverter"]))),      # the PFC boost is missing
         (False, combo_part(lambda d: stage_of(d, "pfc")["electrical"]["gateDrive"]["outputLevels"][0]["output"].update(pin="OPWM"))),

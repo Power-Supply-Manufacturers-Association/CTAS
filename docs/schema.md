@@ -698,8 +698,9 @@ single-stage controller has. Example: `fan6920mr-pfc-and-quasi-resonant-flyback.
 
 - **Shared facts stay at part level:** supply voltage and currents, `biasRegulator`, `highVoltageStartup` (the schema refuses
   these inside a stage), pins, thermal data, and protections of the whole chip (supply over-voltage, over-temperature, line brown-out).
-- **One home per fact** (v): an `electrical` block is either at part level or in a stage. Only `uvlo` may be in both, because one
-  stage can stop at its own level of the shared supply (FAN6920MR: PWM off at 7 V, chip off at 5 V).
+- **One home per fact** (v): an `electrical` block is either at part level or in a stage. `uvlo` of the shared supply is at part
+  level. A second supply level that stops the switching of both stages before the turn-off threshold (FAN6920MR V_DD-PWM-OFF 7 V,
+  turn-off 5 V) has no slot and is not stored in a stage.
 - **Part-level `function`** describes the chip: its `category` is the category of one of the stages (v), and its
   `intendedTopologies` cover both (v). The `pfc` stage is a `pfcController`, the `dcDc` stage is not (schema).
 - `controlLaw` and `channels` are absent next to `stages` (schema). `channels` are loops of one kind side by side; `stages` are two

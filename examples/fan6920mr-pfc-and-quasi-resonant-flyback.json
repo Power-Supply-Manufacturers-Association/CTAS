@@ -138,16 +138,6 @@
               "minOffTime": {
                 "nominal": 5e-06
               },
-              "uvlo": [
-                {
-                  "side": "input",
-                  "stopThreshold": {
-                    "minimum": 6,
-                    "nominal": 7,
-                    "maximum": 8
-                  }
-                }
-              ],
               "gateDrive": {
                 "outputLevels": [
                   {
