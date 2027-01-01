@@ -2545,6 +2545,27 @@
                 "notPrinted": { "description": "The sheet prints the equation but no frequency range at all (TPS23730 SLVSE09 p25: RFRS[kohm] = 15000 / fSW[kHz], no f_SW range). A typed marker, not an absent field: a consumer computes the frequency and labels the result with a typed 'range not printed' note, never inventing a bound.", "const": true }
             }
         },
+        "driverCurrentPoint": {
+            "description": "One printed row of a gate driver's output current.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "current",
+                "outputVoltage"
+            ],
+            "properties": {
+                "current": {
+                    "description": "Output current of the row, in A, as a magnitude.",
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance",
+                    "properties": { "minimum": { "exclusiveMinimum": 0 }, "nominal": { "exclusiveMinimum": 0 }, "maximum": { "exclusiveMinimum": 0 } }
+                },
+                "outputVoltage": {
+                    "description": "Voltage of the driver output in the row, in V.",
+                    "type": "number",
+                    "minimum": 0
+                }
+            }
+        },
         "gateDrive": {
             "description": "Gate-driver output stage (parts with an on-die driver: drivers and switchers with integrated outputs).",
             "type": "object",
@@ -2559,6 +2580,14 @@
                 "sinkCurrentPeak": {
                     "description": "Peak sink (pull-down) current, in amperes. Kept separate from source because they are usually asymmetric. A number (older form) or a minimum / typical / maximum band.",
                     "$ref": "#/$defs/nonNegativeNumberOrBand"
+                },
+                "sinkCurrentPoints": {
+                    "description": "Sink current of a sheet that prints it at more than one output voltage (TEA1753T FBDRIVER: 0.7 A at 2 V, 1.2 A at 10 V): one entry per printed row. Used instead of sinkCurrentPeak.",
+                    "type": "array",
+                    "minItems": 2,
+                    "items": {
+                        "$ref": "#/$defs/driverCurrentPoint"
+                    }
                 },
                 "driveVoltage": {
                     "description": "Positive output-side drive-rail range, in volts.",
@@ -2789,6 +2818,7 @@
                 }
             },
             "dependentSchemas": {
+                "sinkCurrentPoints": { "not": { "required": [ "sinkCurrentPeak" ] } },
                 "propagationDelay": {
                     "not": {
                         "anyOf": [
@@ -2830,7 +2860,7 @@
                 "chargeSourceClamp": { "description": "Resistive form: printed upper limit of the voltage behind chargeResistance, in V (TPS40200 SLUS659G p25: the charging voltage is internally clamped to 8 V). Absent = not printed: the source is V(chargeSourcePin).", "type": "number", "exclusiveMinimum": 0 },
                 "clampVoltage": { "description": "Voltage the soft-start pin is clamped to, in V. Absent = not printed.", "type": "number", "exclusiveMinimum": 0 },
                 "referenceOffset": { "description": "V(feedback) - V(soft-start pin) while soft start is in control, in V. Absent = not printed. reference lowerOfSoftStartAndReference only.", "type": "number" },
-                "controlInputOffset": { "description": "V(control input) - V(soft-start pin) while the soft-start clamp holds the error-amplifier output, in V, signed (LM5020: -0.55, from the sheet's 0.55 V 'Softstart to COMP Offset'; the sheet does not print the direction, and COMP below SS is the adopted reading). reference clampsControlInput only, where it is required.", "type": "number" },
+                "controlInputOffset": { "description": "V(control input) - V(soft-start pin) while the soft-start clamp holds the error-amplifier output, in V, signed (LM5020: -0.55, from the sheet's 0.55 V 'Softstart to COMP Offset'; the sheet does not print the direction, and COMP below SS is the adopted reading). Absent = not printed (UCC28500 SLUS419C p5 prints the charge current alone): a simulator refuses instead of using 0. reference clampsControlInput only.", "type": "number" },
                 "reference": { "enum": [ "lowerOfSoftStartAndReference", "clampsControlInput" ] },
                 "diodeEmulationBelow": { "description": "While the soft-start pin is below this voltage the part forces diode emulation of the synchronous rectifier, whatever its mode pin selects, in V (LM5122: 1.2 V, SNVS954H p23). Absent = not printed.", "type": "number", "exclusiveMinimum": 0 }
             },
@@ -2839,7 +2869,7 @@
                 { "required": [ "chargeResistance", "chargeSourcePin" ], "not": { "anyOf": [ { "required": [ "chargeCurrent" ] }, { "required": [ "initialStage" ] } ] } }
             ],
             "if": { "properties": { "reference": { "const": "clampsControlInput" } } },
-            "then": { "required": [ "controlInputOffset" ], "not": { "required": [ "referenceOffset" ] } },
+            "then": { "not": { "required": [ "referenceOffset" ] } },
             "else": { "not": { "required": [ "controlInputOffset" ] } }
         },
         "averageCurrentLimit": {

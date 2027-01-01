@@ -189,6 +189,10 @@ def gaps0101_problems(c):
         level, off = (typical(u.get(k)) for k in ("switchingStopThreshold", "stopThreshold"))
         if level is not None and off is not None and not level > off:
             problems.append(f"uvlo.switchingStopThreshold {level} V is not above stopThreshold {off} V")
+    for what, pts in (("gateDrive.sinkCurrentPoints", el.get("gateDrive", {}).get("sinkCurrentPoints", [])),):
+        at = [p["outputVoltage"] for p in pts]
+        if len(at) != len(set(at)):
+            problems.append(f"{what} state one outputVoltage twice: {at}")
     rates = [p["slewRate"] for p in el.get("currentMode", {}).get("maxThresholdPoints", [])]
     if len(rates) != len(set(rates)):
         problems.append(f"currentMode.maxThresholdPoints state one slewRate twice: {rates}")
@@ -210,8 +214,8 @@ def stage_problems(c):
     top = dsi.get("electrical", {})
     for st in stages:
         at = f"datasheetInfo.stages[{st['stage']}]"
-        # one home per fact
-        for k in sorted(set(top) & set(st.get("electrical", {}))):
+        # one home per fact; a stage may have its own enable level beside the chip's (ruling 260, UCC28500: PWM stage on at 6.75 V)
+        for k in sorted((set(top) & set(st.get("electrical", {}))) - {"enable"}):
             problems.append(f"{at}.electrical.{k} is also stated at part level")
         own = {k: st[k] for k in ("function", "electrical", "protections") if k in st}
         if "pins" in dsi:
@@ -1590,7 +1594,7 @@ def main():
         (False, {"pin": "SS", "reference": "lowerOfSoftStartAndReference"}),  # no charge form
         (False, {**ss_2, "chargeSourceClamp": 8}),                          # clamp belongs to the resistive form
         (False, {**ss_2, "initialStage": {"chargeCurrent": D(52e-6)}}),
-        (False, {k: v for k, v in ss_c.items() if k != "controlInputOffset"}),
+        (True, {k: v for k, v in ss_c.items() if k != "controlInputOffset"}),          # not printed (ruling 261, 2027-01-02)
         (False, {**ss_c, "referenceOffset": -0.015}), (False, {**ss_2, "controlInputOffset": -0.55}),
         (False, {**ss_c, "reference": "sumOfSoftStartAndReference"}))]
     rl = lambda a, b: {"form": "reciprocalLinearR", "a": a, "b": b, "validRange": {"minimum": 2.2e5, "maximum": 2.5e6}}
@@ -2061,6 +2065,7 @@ def main():
     slow_0101, fast_0101 = ({"voltage": {"minimum": lo, "nominal": ty, "maximum": hi}, "slewRate": sr}
                   for lo, ty, hi, sr in ((0.61, 0.65, 0.69, 5e4), (0.64, 0.68, 0.72, 2e5)))                 # TEST INPUTS
     off_0101 = {"stopThreshold": 5.0, "switchingStopThreshold": {"minimum": 6.0, "nominal": 7.0, "maximum": 8.0}}
+    sink_0101 = [{"current": {"nominal": 0.7}, "outputVoltage": 2}, {"current": {"nominal": 1.2}, "outputVoltage": 10}]   # TEST INPUTS
     two_0101 = lambda **kw: {"outputs": [{"output": 1, "currentLimit": {"minimum": 0.55, "nominal": 0.85}, **kw}, {"output": 2}]}
     cases += [
         *(("controlInput", True, {"pin": "PFCCOMP", "offset": {"nominal": 3.5}, **x}) for x in ({}, {"polarity": "inverse"}, {"polarity": "direct"})),
@@ -2075,6 +2080,10 @@ def main():
         ("currentMode", False, {"maxThresholdPoints": [slow_0101, {"voltage": {"nominal": 0.68}}]}),             # no slope
         ("currentMode", False, {"maxThresholdPoints": [slow_0101, {**fast_0101, "slewRate": 0}]}),
         ("currentMode", False, {"maxThresholdPoints": [slow_0101, {**fast_0101, "remark": "x"}]}),
+        ("gateDrive", True, {"sinkCurrentPoints": sink_0101}), ("gateDrive", False, {"sinkCurrentPoints": sink_0101[:1]}),
+        ("gateDrive", False, {"sinkCurrentPoints": sink_0101, "sinkCurrentPeak": 1.2}),                     # two homes
+        ("gateDrive", False, {"sinkCurrentPoints": [sink_0101[0], {"current": {"nominal": 1.2}}]}),         # no voltage
+        ("gateDrive", False, {"sinkCurrentPoints": [sink_0101[0], {"current": {"nominal": -1.2}, "outputVoltage": 10}]}),
         ("linearRegulator", True, two_0101()), ("linearRegulator", False, two_0101(currentLimit=0.85)),
         ("linearRegulator", False, two_0101(currentLimit={"nominal": 0})), ("linearRegulator", False, {"currentLimit": {"nominal": 0.85}}),
     ]
@@ -2408,6 +2417,10 @@ def main():
         (True,  el_part({"uvlo": [off_0101]})), (False, el_part({"uvlo": [{**off_0101, "switchingStopThreshold": {"nominal": 4.0}}]})),
         (True,  el_part({"currentMode": {"maxThresholdPoints": [slow_0101, fast_0101]}})),
         (False, el_part({"currentMode": {"maxThresholdPoints": [slow_0101, slow_0101]}})),
+        (True,  el_part({"gateDrive": {"sinkCurrentPoints": sink_0101}})),
+        (False, el_part({"gateDrive": {"sinkCurrentPoints": [sink_0101[0], sink_0101[0]]}})),
+        (True,  combo_part(lambda d: (d["electrical"].update(enable={"pin": "RT", "startThreshold": {"nominal": 1.9}}),
+                                      stage_of(d, "dcDc")["electrical"].update(enable={"pin": "INV", "startThreshold": {"nominal": 6.75}})))),
         (True,  el_part({"linearRegulator": two_0101()}, [{"kind": "ocp"}])),
         (False, el_part({"linearRegulator": two_0101()}, [{"kind": "ocp", "threshold": 0.85}])),
     ]
