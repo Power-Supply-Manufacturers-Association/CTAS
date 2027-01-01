@@ -280,3 +280,43 @@ TEST_CASE("bands: a value that is neither a number nor an object keeps its refus
         CHECK(e.missing() == Paths{kEl + "minOffTime"});
     }
 }
+
+// Rulings 256 to 258 (2027-01-01): facts no lowering reads yet are refused by the readers they would change, never ignored.
+TEST_CASE("an inverse control pin, a switching-stop level and a sense limit per slope are refused, typed",
+          "[ctas][ruling256][refusal]") {
+    const std::string kElectrical = "manufacturerInfo.datasheetInfo.electrical.";
+    auto refused = [](const json& d, const CTAS::CtasContext& ctx, const std::string& path) {
+        INFO(path);
+        try {
+            CTAS::ctas_to_cias(d, ds_fid(), "U1", ctx);
+            FAIL_CHECK("accepted");
+        } catch (const CtasConversionError& e) {
+            CHECK(e.reason() == CtasConversionReason::Unsupported);
+            CHECK(e.missing() == Paths{path});
+        }
+    };
+    const json part = example("lm5175-four-switch-buck-boost.json");
+    json d = part;
+    electrical(d)["controlInput"]["polarity"] = "direct";
+    CHECK(CTAS::ctas_to_cias(d, ds_fid(), "U1", lm5175_circuit()) == CTAS::ctas_to_cias(part, ds_fid(), "U1", lm5175_circuit()));
+    electrical(d)["controlInput"]["polarity"] = "inverse";
+    refused(d, lm5175_circuit(), kElectrical + "controlInput.polarity");
+
+    d = part;
+    for (auto& u : electrical(d)["uvlo"])
+        if (u.at("side") == "input") u["switchingStopThreshold"] = 2.45;   // TEST INPUT
+    refused(d, lm5175_circuit(), kElectrical + "uvlo[side=input].switchingStopThreshold");
+
+    const json points = json::array({{{"voltage", {{"nominal", 0.16}}}, {"slewRate", 5e4}},
+                                     {{"voltage", {{"nominal", 0.17}}}, {"slewRate", 2e5}}});   // TEST INPUTS
+    auto with_points = [&](json r) {
+        electrical(r)["currentMode"].erase("maxThresholdVoltage");
+        electrical(r)["currentMode"]["maxThresholdPoints"] = points;
+        return r;
+    };
+    json lm3478 = lm3478_part_form();
+    electrical(lm3478)["currentMode"] = json::object();
+    refused(with_points(lm3478), circuit(40e3, 0.05), kElectrical + "currentMode.maxThresholdPoints");   // pin limit
+    refused(with_points(lm5117()), lm5117_circuit(), kElectrical + "currentMode.maxThresholdPoints");    // emulated sense
+    refused(with_points(part), lm5175_circuit(), kElectrical + "currentMode.maxThresholdPoints");        // four-switch
+}

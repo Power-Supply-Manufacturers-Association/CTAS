@@ -172,6 +172,29 @@ def pin_problems(c):
     problems += gaps1221_problems(c)
     problems += config_problems(c)
     problems += stage_problems(c)
+    problems += gaps0101_problems(c)
+    return problems
+
+
+def gaps0101_problems(c):
+    """Rules of the four additions of 2027-01-01 (rulings 256-259) the schema cannot express. Returns a list of problem strings."""
+    dsi = c.get("manufacturerInfo", {}).get("datasheetInfo", {})
+    el = dsi.get("electrical", {})
+    problems = []
+    def typical(v):
+        if not isinstance(v, dict):
+            return v
+        return v["nominal"] if "nominal" in v else (v["minimum"] + v["maximum"]) / 2 if {"minimum", "maximum"} <= set(v) else None
+    for u in el.get("uvlo", []):
+        level, off = (typical(u.get(k)) for k in ("switchingStopThreshold", "stopThreshold"))
+        if level is not None and off is not None and not level > off:
+            problems.append(f"uvlo.switchingStopThreshold {level} V is not above stopThreshold {off} V")
+    rates = [p["slewRate"] for p in el.get("currentMode", {}).get("maxThresholdPoints", [])]
+    if len(rates) != len(set(rates)):
+        problems.append(f"currentMode.maxThresholdPoints state one slewRate twice: {rates}")
+    if any("currentLimit" in o for o in el.get("linearRegulator", {}).get("outputs", [])) and \
+            any(p.get("kind") == "ocp" and "threshold" in p for p in dsi.get("protections", [])):
+        problems.append("the current limit is stated per output and in the ocp entry of protections[]")
     return problems
 
 
@@ -2034,6 +2057,27 @@ def main():
           for k, v in (("supplyVoltage", {"maximum": 25}), ("supplyVoltageAbsoluteMax", 30), ("quiescentCurrent", 1e-3),
                        ("startupCurrent", 1e-5), ("shutdownCurrent", 1e-6), ("highVoltageStartup", "integrated"))),
     ]
+    # rulings 256-259 (2027-01-01): inverse control pin, switching-stop level, sense limit per slope, current limit per output
+    slow_0101, fast_0101 = ({"voltage": {"minimum": lo, "nominal": ty, "maximum": hi}, "slewRate": sr}
+                  for lo, ty, hi, sr in ((0.61, 0.65, 0.69, 5e4), (0.64, 0.68, 0.72, 2e5)))                 # TEST INPUTS
+    off_0101 = {"stopThreshold": 5.0, "switchingStopThreshold": {"minimum": 6.0, "nominal": 7.0, "maximum": 8.0}}
+    two_0101 = lambda **kw: {"outputs": [{"output": 1, "currentLimit": {"minimum": 0.55, "nominal": 0.85}, **kw}, {"output": 2}]}
+    cases += [
+        *(("controlInput", True, {"pin": "PFCCOMP", "offset": {"nominal": 3.5}, **x}) for x in ({}, {"polarity": "inverse"}, {"polarity": "direct"})),
+        *(("controlInput", False, {"pin": "PFCCOMP", "polarity": x}) for x in ("negative", True, "")),
+        ("uvlo", True, {"startThreshold": 12.0, **off_0101}), ("uvlo", True, {**off_0101, "switchingStopThreshold": 7}),
+        ("uvlo", True, {"startThreshold": 12.0, "hysteresisVoltage": 7.0, "switchingStopThreshold": 7}),
+        ("uvlo", False, {"startThreshold": 12.0, "switchingStopThreshold": 7}),                             # no turn-off level
+        ("uvlo", False, {**off_0101, "switchingStopThreshold": "7 V"}),
+        ("currentMode", True, {"maxThresholdPoints": [slow_0101, fast_0101]}),
+        ("currentMode", False, {"maxThresholdPoints": [slow_0101]}),                                             # one row: maxThresholdVoltage
+        ("currentMode", False, {"maxThresholdPoints": [slow_0101, fast_0101], "maxThresholdVoltage": 0.65}),          # two homes
+        ("currentMode", False, {"maxThresholdPoints": [slow_0101, {"voltage": {"nominal": 0.68}}]}),             # no slope
+        ("currentMode", False, {"maxThresholdPoints": [slow_0101, {**fast_0101, "slewRate": 0}]}),
+        ("currentMode", False, {"maxThresholdPoints": [slow_0101, {**fast_0101, "remark": "x"}]}),
+        ("linearRegulator", True, two_0101()), ("linearRegulator", False, two_0101(currentLimit=0.85)),
+        ("linearRegulator", False, two_0101(currentLimit={"nominal": 0})), ("linearRegulator", False, {"currentLimit": {"nominal": 0.85}}),
+    ]
     for name, ok, inst in cases:
         ref = "https://psma.com/ctas/controller.json" if name == "@root" else C + name
         v = Draft202012Validator({"$ref": ref}, registry=registry)
@@ -2357,6 +2401,15 @@ def main():
         (False, combo_part(lambda d: d["function"].update(intendedTopologies=["flybackConverter"]))),      # the PFC boost is missing
         (False, combo_part(lambda d: stage_of(d, "pfc")["electrical"]["gateDrive"]["outputLevels"][0]["output"].update(pin="OPWM"))),
         (False, combo_part(lambda d: stage_of(d, "pfc")["electrical"]["gateDrive"]["outputLevels"][0]["output"].update(pin="GDX"))),
+    ]
+    def el_part(el, protections=()):
+        return {"manufacturerInfo": {"datasheetInfo": {"electrical": el, "protections": list(protections)}}}
+    pin_cases += [
+        (True,  el_part({"uvlo": [off_0101]})), (False, el_part({"uvlo": [{**off_0101, "switchingStopThreshold": {"nominal": 4.0}}]})),
+        (True,  el_part({"currentMode": {"maxThresholdPoints": [slow_0101, fast_0101]}})),
+        (False, el_part({"currentMode": {"maxThresholdPoints": [slow_0101, slow_0101]}})),
+        (True,  el_part({"linearRegulator": two_0101()}, [{"kind": "ocp"}])),
+        (False, el_part({"linearRegulator": two_0101()}, [{"kind": "ocp", "threshold": 0.85}])),
     ]
     for ok, c in pin_cases:
         got = not pin_problems(c)

@@ -2074,13 +2074,14 @@
             }
         },
         "controlInput": {
-            "description": "How the control pin commands the modulator (one field for peakCurrentMode, voltageModePWM, quasiResonant, pfcAverageCurrentMode and fourSwitchBuckBoost). The PWM comparator sees gain x (V(pin) - offset) against the CS-referred signal (controlLaw.currentSense.internalGain x V(CS) plus the slope ramp) in current mode, or against the ramp in voltage mode. COMPARATOR-NODE CONVENTION: the comparator node is the one the sheet draws; internalGain maps the CS pin to it and gain maps the control pin to it, so a part whose CS goes straight to the comparator has internalGain 1 and its printed dVCOMP/dVCS goes here as the exact reciprocal (UCC28C45 A_CS 2.85/3/3.15 -> gain 1/3.15, 1/3, 1/2.85). currentMode.maxThresholdVoltage and slopeRamp stay referred to the CS pin. An absent offset or gain means NOT PRINTED: a simulator refuses (MissingDatasheetField) instead of using 0 or 1; a part-form clocked scheme without this object refuses the same way. Where the EC table and the prose disagree, the EC table is stored and the prose noted in the provenance verificationMethod. A typical-only printed value is stored as {nominal}.",
+            "description": "How the control pin commands the modulator (one field for peakCurrentMode, voltageModePWM, quasiResonant, pfcAverageCurrentMode and fourSwitchBuckBoost). The PWM comparator sees gain x (V(pin) - offset), or gain x (offset - V(pin)) where polarity is inverse, against the CS-referred signal (controlLaw.currentSense.internalGain x V(CS) plus the slope ramp) in current mode, or against the ramp in voltage mode. COMPARATOR-NODE CONVENTION: the comparator node is the one the sheet draws; internalGain maps the CS pin to it and gain maps the control pin to it, so a part whose CS goes straight to the comparator has internalGain 1 and its printed dVCOMP/dVCS goes here as the exact reciprocal (UCC28C45 A_CS 2.85/3/3.15 -> gain 1/3.15, 1/3, 1/2.85). currentMode.maxThresholdVoltage and slopeRamp stay referred to the CS pin. An absent offset or gain means NOT PRINTED: a simulator refuses (MissingDatasheetField) instead of using 0 or 1; a part-form clocked scheme without this object refuses the same way. Where the EC table and the prose disagree, the EC table is stored and the prose noted in the provenance verificationMethod. A typical-only printed value is stored as {nominal}.",
             "type": "object",
             "additionalProperties": false,
             "required": [ "pin" ],
             "properties": {
                 "pin": { "description": "The pin whose voltage commands the modulator, as in datasheetInfo.pins[].name: COMP (internal error amplifier), CTL (opto, PoE PD), the COMP of an LED driver.", "type": "string", "minLength": 1 },
                 "offset": { "description": "Pin voltage at which the command is zero (zero duty / zero peak current), in V: the printed COMP-to-comparator offset, level shift, VZDC, or in voltage mode the ramp valley. Signed.", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" },
+                "polarity": { "description": "Which way the pin commands. direct (also when absent): more pin voltage means more duty, on-time or peak current. inverse: more pin voltage means less (TEA1753T PFCCOMP: zero on-time at 3.5 V, maximum on-time at 1.25 V). Stated from the sheet's own words or levels.", "type": "string", "enum": [ "direct", "inverse" ] },
                 "gain": { "description": "Pin-to-comparator gain, V/V, > 0, as printed (LM5022 APWM 0.33) or the exact reciprocal of a printed comparator-to-pin figure (dVCOMP/dVCS). 1 where the sheet's law is V(pin) - offset.", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance",
                           "properties": { "minimum": { "exclusiveMinimum": 0 }, "nominal": { "exclusiveMinimum": 0 }, "maximum": { "exclusiveMinimum": 0 } } }
             }
@@ -2094,9 +2095,43 @@
                     "description": "Maximum current-sense comparator threshold (peak CS clamp), in volts. SIGNED, following the datasheet's own polarity: positive when the sense element is in the source/high side so the CS pin swings up with current (UC384x 1.0 V, NCP1250 0.8 V, UCC28950 2.0 V); negative when the sense element is in the return path so the CS pin swings down with current (UCC28060/28061/28065 -0.2 V, ICE3PCS01G -0.2 V). Never store a magnitude in place of a negative datasheet value. A number (older form) or a minimum / typical / maximum band.",
                     "$ref": "#/$defs/numberOrBand"
                 },
+                "maxThresholdPoints": {
+                    "description": "maxThresholdVoltage of a sheet that prints it at more than one slope of the sensed voltage (TEA1753T FBSENSE: one row at 50 mV/us, one at 200 mV/us): one entry per printed row. Used instead of maxThresholdVoltage.",
+                    "type": "array",
+                    "minItems": 2,
+                    "items": {
+                        "$ref": "#/$defs/senseThresholdPoint"
+                    }
+                },
                 "valleyLimitVoltage": {
                     "description": "Valley current-limit threshold, in V, SIGNED and measured as V(currentSense.pin) - V(currentSense.returnPin) of a part whose controlLaw.currentSense is a differential pair (LM5175 -0.076 V, p7, p16: the part skips a cycle when the sensed voltage does not fall below it during the off time). maxThresholdVoltage keeps the peak limit in the same convention.",
                     "type": "number"
+                }
+            },
+            "not": {
+                "required": [
+                    "maxThresholdVoltage",
+                    "maxThresholdPoints"
+                ]
+            }
+        },
+        "senseThresholdPoint": {
+            "description": "One printed row of the maximum current-sense threshold.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "voltage",
+                "slewRate"
+            ],
+            "properties": {
+                "voltage": {
+                    "description": "Maximum sense threshold of the row, in V, signed as currentMode.maxThresholdVoltage.",
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
+                },
+                "slewRate": {
+                    "description": "dV/dt of the sensed voltage in the row, in V/s (50 mV/us = 50000).",
+                    "type": "number",
+                    "exclusiveMinimum": 0
                 }
             }
         },
@@ -2951,6 +2986,10 @@
                     "description": "Turn-off (VCC falling) threshold, in volts. A number (older form) or a minimum / typical / maximum band.",
                     "$ref": "#/$defs/numberOrBand"
                 },
+                "switchingStopThreshold": {
+                    "description": "Falling supply level at which the part stops switching while it stays on, above stopThreshold, in V (FAN6920MR V_DD-PWM-OFF 6 / 7 / 8 V, turn-off 4 / 5 / 6 V). Only where the sheet prints both levels.",
+                    "$ref": "#/$defs/numberOrBand"
+                },
                 "hysteresisVoltage": {
                     "description": "startThreshold minus stopThreshold, in V, on a sheet that prints one threshold and the difference (LM5175 BOOT-SW: 2.73 V falling, 0.28 V). Never next to both thresholds. A number (older form) or a minimum / typical / maximum band.",
                     "$ref": "#/$defs/nonNegativeNumberOrBand"
@@ -2979,7 +3018,13 @@
                 }
             },
             "not": { "required": [ "startThreshold", "stopThreshold", "hysteresisVoltage" ] },
-            "dependentSchemas": { "refreshThreshold": { "required": [ "side" ], "properties": { "side": { "const": "floating" } } } }
+            "dependentSchemas": {
+                "switchingStopThreshold": {
+                    "anyOf": [
+                        { "required": [ "stopThreshold" ] },
+                        { "required": [ "startThreshold", "hysteresisVoltage" ] }
+                    ]
+                }, "refreshThreshold": { "required": [ "side" ], "properties": { "side": { "const": "floating" } } } }
         },
         "isolationRating": {
             "description": "Galvanic-isolation barrier rating. Defined once in PEAS utils (hoisted from here 2026-10 with the same key names); kept as a local alias so the CTAS-internal reference #/$defs/isolationRating is unchanged.",
@@ -5050,6 +5095,11 @@
                 },
                 "maxOutputCurrent": {
                     "$ref": "#/$defs/linearRegulator/properties/maxOutputCurrent"
+                },
+                "currentLimit": {
+                    "description": "Over-current limit of this output, in A (NCP156: OUT1 550 minimum, 850 typical mA; OUT2 300 minimum, 550 typical mA). The part's ocp entry in protections[] then states no threshold.",
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance",
+                    "properties": { "minimum": { "exclusiveMinimum": 0 }, "nominal": { "exclusiveMinimum": 0 }, "maximum": { "exclusiveMinimum": 0 } }
                 },
                 "dropoutVoltage": {
                     "$ref": "#/$defs/linearRegulator/properties/dropoutVoltage"

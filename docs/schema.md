@@ -408,7 +408,7 @@ SLUSCA8A, UCC28710 SLUSB86C, UCC28722 SLUSBL7B, UCC28730 SLUSBL5A, UCC28740 SLUS
 - Example: `examples/ucc28710-primary-side-regulated-flyback.json`.
 
 **COMP / CTL to the PWM comparator (2026-12-10 ruling, `docs/proposals/comp-to-pwm-gain-and-oscillator-range.md`).**
-- `electrical.controlInput` `{pin*, offset, gain}`, closed, one field for every scheme that compares a control pin with a
+- `electrical.controlInput` `{pin*, offset, gain, polarity}`, closed, one field for every scheme that compares a control pin with a
   ramp or a sensed signal (peakCurrentMode, voltageModePWM, quasiResonant, pfcAverageCurrentMode, fourSwitchBuckBoost).
   The comparator sees `gain × (V(pin) − offset)`. `pin` (a `pins[].name`): COMP of the internal amplifier, CTL of an opto /
   PoE input. `offset` (PEAS `dimensionWithTolerance`, V, signed): the pin voltage at zero command: the printed COMP offset,
@@ -418,6 +418,9 @@ SLUSCA8A, UCC28710 SLUSB86C, UCC28722 SLUSBL7B, UCC28730 SLUSBL5A, UCC28740 SLUS
   comparator has `internalGain` 1 and a printed ΔVCOMP/ΔVCS goes in `gain` as its exact reciprocal (UCC28C45 SLUS458I p8
   A_CS 2.85 / 3 / 3.15 → gain 1/3.15, 1/3, 1/2.85; offset 1.15 V typ → `{nominal: 1.15}`).
   `currentMode.maxThresholdVoltage` and `slopeCompensation.ramp` stay referred to the CS pin.
+- **Inverse pins (2027-01-01).** `polarity` `inverse`: more pin voltage means less output, and the comparator sees
+  `gain × (offset − V(pin))` (TEA1753T PFCCOMP: zero on-time at 3.5 V, maximum on-time at 1.25 V). `direct`, or absent: the
+  law above. `ctas_to_cias` refuses an inverse pin (`Unsupported`).
 - **Absent = not printed.** An absent `offset` or `gain` means the sheet does not print it (LM3478, LM3481 store
   `{pin: COMP}` only); a simulator refuses (MissingDatasheetField) instead of using 0 or 1, and refuses the same way for a
   part-form clocked scheme with no `controlInput`. A value from the maker's simulation model enters with provenance
@@ -668,7 +671,7 @@ fixed value is `nominal` (T_J = 25 °C). Only what the row prints is stated.
 | `linearRegulator.minimumLoadCurrent` (dWT) | smallest load at which the part regulates | A | LM337 (p2): 1.5 / 6.0 mA for \|V_I − V_O\| ≤ 10 V |
 | `linearRegulator.adjustPinCurrent` (dWT) | current of the adjustment pin, as a magnitude | A | LM337 (p2): 65 / 100 µA |
 | `linearRegulator.inputOutputDifferentialAbsoluteMax` | absolute-maximum input-to-output difference, as a magnitude, on a sheet that rates the difference and not the input | V | LM337 (p2): 40 V |
-| `linearRegulator.outputs[]` (`$defs/linearRegulatorOutput`, at least 2) | the outputs of a part with more than one regulator: `output`* (integer, 1-based) and the per-output fields of the one-output block (`outputType`, `outputVoltage`, `adjustableRange`, `maxOutputCurrent`, `dropoutVoltage` + test current, `psrr` + frequency, `outputNoise` + band, `lineRegulation`, `loadRegulation`, `outputVoltageLimits`). Used INSTEAD of those fields of the block (the schema refuses both); what the outputs share stays where it is | per field | NCV8152MX180150TCG (ncv8152-d p16): 1.8 V and 1.5 V, 150 mA each; NCP151 |
+| `linearRegulator.outputs[]` (`$defs/linearRegulatorOutput`, at least 2) | the outputs of a part with more than one regulator: `output`* (integer, 1-based) and the per-output fields of the one-output block (`outputType`, `outputVoltage`, `adjustableRange`, `maxOutputCurrent`, `currentLimit` (dWT, A; the `ocp` entry then states no threshold (v)), `dropoutVoltage` + test current, `psrr` + frequency, `outputNoise` + band, `lineRegulation`, `loadRegulation`, `outputVoltageLimits`). Used INSTEAD of those fields of the block (the schema refuses both); what the outputs share stays where it is | per field | NCV8152MX180150TCG (ncv8152-d p16): 1.8 V and 1.5 V, 150 mA each; NCP151 |
 | `gateDrive.propagationDelayTurnOn`, `propagationDelayTurnOff` (dWT) | the two edges, on a sheet that prints them apart. Never next to `propagationDelay` (refused) | s | FAN8811 (fan8811-d p5): 30 / 45 ns on, 28 / 43 ns off; FAN3278 (fan3278-d p6): 45 / 70 ns on, 35 / 60 ns off |
 | `gateDrive.highSideOffsetVoltage` (dWT) | operating range of the floating return (HS / VS / SW pin) against ground; the minimum may be negative | V | FAN8811 (p4): −1 to 80 V; NCP51530 (ncp51530-d p6): −1 to 700 V |
 | `gateDrive.highSideOffsetVoltageAbsoluteMax`, `highSideSupplyVoltageAbsoluteMax` | absolute maximum of the floating return, and of the floating supply pin (HB / VB), against ground | V | FAN8811 (p4): 100 V and 100 V |
@@ -699,8 +702,8 @@ single-stage controller has. Example: `fan6920mr-pfc-and-quasi-resonant-flyback.
 - **Shared facts stay at part level:** supply voltage and currents, `biasRegulator`, `highVoltageStartup` (the schema refuses
   these inside a stage), pins, thermal data, and protections of the whole chip (supply over-voltage, over-temperature, line brown-out).
 - **One home per fact** (v): an `electrical` block is either at part level or in a stage. `uvlo` of the shared supply is at part
-  level. A second supply level that stops the switching of both stages before the turn-off threshold (FAN6920MR V_DD-PWM-OFF 7 V,
-  turn-off 5 V) has no slot and is not stored in a stage.
+  level, with the second supply level that stops the switching before the turn-off threshold (FAN6920MR V_DD-PWM-OFF 7 V,
+  turn-off 5 V) in its `switchingStopThreshold`.
 - **Part-level `function`** describes the chip: its `category` is the category of one of the stages (v), and its
   `intendedTopologies` cover both (v). The `pfc` stage is a `pfcController`, the `dcDc` stage is not (schema).
 - `controlLaw` and `channels` are absent next to `stages` (schema). `channels` are loops of one kind side by side; `stages` are two
@@ -717,11 +720,11 @@ single-stage controller has. Example: `fan6920mr-pfc-and-quasi-resonant-flyback.
 | `output` | converters, except the classes with their own output fields (linearRegulator, chargePump, pmic, motorDriver, voltageReference, shuntRegulator, batteryCharger) | `voltage` (dWT, the lowest and highest settable output; a fixed-output part states `fixedOutput`), `maximumCurrent` (A; only beside `integratedPowerStage`: with external switches it depends on the design) |
 | `batteryCharger` | batteryCharger | `cells` `{minimum, maximum}` in series, `chemistry[]`, `chargeVoltage` (dWT, whole string), `maximumChargeCurrent` (A) |
 | `supervisor` | supervisor | `threshold` (dWT, V falling), `resetDelay` (dWT, s), `monitoredSupplies`, `outputType[]` (activeLowOpenDrain / activeLowPushPull / activeHighPushPull); since 2026-12-31: `kind` (voltageMonitor / watchdog / sequencer / resetTimer), `resetTimer` `{inputHoldTime, resetPulseWidth}`, `thresholdHysteresis` (dWT, V) |
-| `controlInput` | every clocked PWM part (PCM, VM, QR, PFC, four-switch) | `{pin*, offset, gain}`: the comparator sees gain × (V(pin) − offset); absent value = not printed (refused by a simulator) |
-| `currentMode` | peak/avg current-mode PWM, PFC | `maxThresholdVoltage` (CS comparator clamp, **signed** — positive for source/series sensing, UC384x 1.0 V; negative for return-path sensing, UCC2806x / ICE3PCS01G −0.2 V) |
+| `controlInput` | every clocked PWM part (PCM, VM, QR, PFC, four-switch) | `{pin*, offset, gain, polarity}`: the comparator sees gain × (V(pin) − offset), or gain × (offset − V(pin)) with `polarity` `inverse` (refused by `ctas_to_cias`); absent value = not printed (refused by a simulator) |
+| `currentMode` | peak/avg current-mode PWM, PFC | `maxThresholdVoltage` (CS comparator clamp, **signed** — positive for source/series sensing, UC384x 1.0 V; negative for return-path sensing, UCC2806x / ICE3PCS01G −0.2 V); or, on a sheet that prints the limit at more than one slope of the sensed voltage, `maxThresholdPoints[]` `{voltage*, slewRate*}` (V, V/s; at least 2, distinct slopes; never beside the single value; refused by `ctas_to_cias`) |
 | `errorAmplifier` | all switchers | `type`, `transconductance`/`openLoopGain`, `gainBandwidth`, `secondInstance` (PFC 2nd loop), `outputLevels` {high?, low?} (printed COMP swing / clamp, each `{referencePin, level}`), `disable` `{pin, aboveVoltage}` (the pin level that switches the amplifier off) |
 | `gateDrive` | drivers + switchers with on-die output | source/sink peak, `driveVoltage`, `negativeBiasMin`, prop-delay + matching, `deadTimes[]`, Miller clamp; since 2026-12-31: `propagationDelayTurnOn` / `TurnOff`, `highSideOffsetVoltage` (dWT, V) with `highSideOffsetVoltageAbsoluteMax` and `highSideSupplyVoltageAbsoluteMax`, `switchNodeSlewRateMax` (V/s), `channelConfiguration` value `isolatedSingle` (one isolated channel; beside `singleLow` / `singleHigh` / `dualLow` / `dualHigh` / `halfBridge`) |
-| `uvlo[]` | nearly universal | per-rail `startThreshold` / `stopThreshold` / `hysteresisVoltage` (at most two of the three), `side` (array: input + output + floating), `refreshThreshold` (floating only) |
+| `uvlo[]` | nearly universal | per-rail `startThreshold` / `stopThreshold` / `hysteresisVoltage` (at most two of the three), `side` (array: input + output + floating), `refreshThreshold` (floating only), `switchingStopThreshold` (falling level at which the part stops switching but stays on, above `stopThreshold`; refused by `ctas_to_cias`) |
 | `isolation` | isolated gate drivers / opto feedback | the shared **PEAS `isolationRating`** (`https://psma.com/peas/utils.json#/$defs/isolationRating`; CTAS `#/$defs/isolationRating` is a pure `$ref` alias, hoisted 2026-10 with the same key names): `isolationType` (PEAS `isolationClass`: functional / basic / supplementary / double / reinforced — the old `none` is gone, a non-isolated part omits the block), `withstandVoltageRms` (+ `withstandVoltageDuration`), `workingVoltage` (V_IORM pk), `workingVoltageRms` (V_IOWM), `transientVoltage`, `impulseVoltage`, `surgeVoltage`, `cmti`, `barrierCapacitance`, `barrierResistance`, `creepage`, `clearance`, `distanceThroughInsulation`, `comparativeTrackingIndex`, `materialGroup`, `pollutionDegree`, `ratedInsulationVoltage[]`. AAS digital isolators, current sensors and isolated amplifiers / ADCs carry the same block at the same path |
 | `senseAmplifier` | current-sense / isolated amps / iso-modulators | `gain`/`gainOptions`, `cmrr`, `commonModeRange`, `outputFormat` (analog vs bitstream) |
 | `shuntReference` | TL431-class shunt regulators | cathode-current window, `dynamicImpedance` (PEAS `dimensionWithTolerance`, ohm, as printed: typical in `nominal`, a bound in `maximum`; a bare number since 2026-12-05 is refused), `adjustableRange` |

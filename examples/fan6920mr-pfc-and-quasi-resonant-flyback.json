@@ -42,6 +42,11 @@
                 "minimum": 4,
                 "nominal": 5,
                 "maximum": 6
+              },
+              "switchingStopThreshold": {
+                "minimum": 6.0,
+                "nominal": 7.0,
+                "maximum": 8.0
               }
             }
           ]

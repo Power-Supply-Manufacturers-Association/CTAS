@@ -752,6 +752,13 @@ std::optional<ControlInput> printed_control_input(const json& ctrl, const Law& b
 std::string at_control_pin(const ControlInput& c, const std::string& signal) {
     return "(" + num(c.offset) + ")+(" + signal + ")/(" + num(c.gain) + ")";
 }
+// A sense limit printed per slope of the sensed voltage (currentMode.maxThresholdPoints, ruling 258) has no single value and no
+// lowering reads the rows yet. Called by every reader of maxThresholdVoltage before it looks for the single value.
+void refuse_max_threshold_points(const json& cm) {
+    if (cm.contains("maxThresholdPoints"))
+        fail(CtasConversionReason::Unsupported, {kDs + "electrical.currentMode.maxThresholdPoints"},
+             "a current-sense limit that depends on the slope of the sensed voltage is not lowered yet");
+}
 // electrical.currentMode.maxThresholdVoltage of a block that states it, V: a number or a band (number_or_band). Reasons,
 // paths and messages are those of law_positive, which read this slot while it was a number only.
 double max_threshold_voltage(const json& cm) {
@@ -771,6 +778,7 @@ std::optional<double> pin_current_limit(const json& ctrl, const Law& b) {
     const json* ds = datasheet_of(ctrl);
     if (!ds || !ds->contains("electrical") || !ds->at("electrical").contains("currentMode")) return std::nullopt;
     const json& cm = ds->at("electrical").at("currentMode");
+    refuse_max_threshold_points(cm);
     if (!cm.contains("maxThresholdVoltage")) return std::nullopt;
     return max_threshold_voltage(cm);
 }
@@ -791,6 +799,7 @@ EmulatedSense emulated_sense(const json& ctrl, double internalGain, const CtasCo
     out.control = control_input(ds);
     const std::string limitPath = kDs + "electrical.currentMode.maxThresholdVoltage";
     const json& el = ds.at("electrical");
+    if (el.contains("currentMode")) refuse_max_threshold_points(el.at("currentMode"));
     if (!el.contains("currentMode") || !el.at("currentMode").contains("maxThresholdVoltage"))
         fail(CtasConversionReason::MissingDatasheetField, {limitPath},
              "the emulated current also ends the cycle at the current limit, which the record does not state");
@@ -2499,6 +2508,9 @@ struct SupplyUvlo { double start = 0.0, stop = 0.0; };
 SupplyUvlo parse_supply_uvlo(const json& ds) {
     const std::string p = kDs + "electrical.uvlo[side=input].";
     const json& uv = uvlo_entry(ds, "input");
+    if (uv.contains("switchingStopThreshold"))   // ruling 257: a level between the two, with the part on and not switching
+        fail(CtasConversionReason::Unsupported, {p + "switchingStopThreshold"},
+             "a supply level that stops the switching before the part turns off is not lowered yet");
     SupplyUvlo out;
     out.start = printed_number(uv, p, "startThreshold");
     const bool stop = uv.contains("stopThreshold"), difference = uv.contains("hysteresisVoltage");
@@ -4176,6 +4188,9 @@ ControlInput control_input(const json& ds) {
     if (!ci.contains("pin") || !ci.at("pin").is_string())
         fail(CtasConversionReason::MissingDatasheetField, {p + ".pin"}, "electrical.controlInput states no pin");
     out.pin = ci.at("pin").get<std::string>();
+    if (ci.contains("polarity") && ci.at("polarity") != "direct")   // ruling 256: gain (offset - V(pin))
+        fail(CtasConversionReason::Unsupported, {p + ".polarity"},
+             "a control pin whose voltage lowers the command (polarity inverse) is not lowered yet");
     std::vector<std::string> missing;
     for (const char* k : {"offset", "gain"})
         if (!ci.contains(k)) missing.push_back(p + "." + k);
@@ -4301,6 +4316,7 @@ FsbbModel parse_fsbb(const json& peas) {
     const json& cm = block(el, kEl, "currentMode");
     // maxThresholdVoltage is a number-or-band slot: stated by num_at's rule (absent or null is MissingDatasheetField), then
     // collapsed by number_or_band, which refuses an empty band with the typed InvalidDatasheetValue.
+    refuse_max_threshold_points(cm);
     const std::string maxPath = kEl + "currentMode.maxThresholdVoltage";
     if (!cm.contains("maxThresholdVoltage") || cm.at("maxThresholdVoltage").is_null())
         fail(MD, {maxPath}, "the record states no " + maxPath);
