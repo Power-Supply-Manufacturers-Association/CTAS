@@ -51,6 +51,12 @@ Four gates:
      the pin is a pin of the part and not also modePin.pin / oscillator.pinSelection.pin; at most one tiedLow, one
      tiedHigh and one open row; resistor decode windows (printed range, else nominal x (1 + resistanceTolerance), else
      the exact nominal) do not overlap and a printed range has minimum < maximum; a row's onTimeLaw pins are pins of the part.
+ 14. Bands and typed slots: 33 one-number slots take a number or a minimum / typical / maximum band; typed rows for line /
+     load regulation and voltage limits with typed test conditions; powerInputVoltage beside supplyVoltage; maxOnTime;
+     referenceOutput (a VREF pin) apart from referenceVoltage; two-output linear regulators (outputs[]); gate-driver
+     turn-on / turn-off delays and high-side offset ratings; load-switch on-resistance rows, continuous current and
+     current-limit range; integrated-FET ratings; thermal.byPackage[]; supervisor kind / resetTimer; a protection
+     threshold as a fraction of a voltage; modulation controlledOnTime. Every slot is accepted and refused.
 """
 import glob
 import json
@@ -1812,6 +1818,140 @@ def main():
         ("@root", True,  sc_with(lambda d: [s_.pop("onTimeLaw", None) for s_ in d["electrical"]["configurationPins"][0]["settings"]]
                                   and d.pop("controlLaw"))),                                            # no row law: no part law needed
         ("@root", True,  sc_with(lambda d: d["controlLaw"].update({"onTimeLaw": aee}))),                # part-level inputOverHeadroom
+    ]
+
+    # 14. Bands and typed slots: every slot that takes a number or a band, and every slot added with them,
+    #     is accepted AND refused (wrong type, unknown key or enum value, both forms at once).
+    bd_b3 = {"minimum": 1, "nominal": 2, "maximum": 3}
+    bd_f3 = {"minimum": 0.1, "nominal": 0.2, "maximum": 0.3}
+    for bd_dname, bd_base, bd_props, bd_floor in (
+            ("electrical", {}, ("quiescentCurrent", "startupCurrent", "minOnTime", "minOffTime"), 0),
+            ("uvlo", {}, ("startThreshold", "stopThreshold"), None), ("uvlo", {}, ("hysteresisVoltage",), 0),
+            ("protection", {"kind": "ovp"}, ("threshold", "hysteresis"), None),
+            ("protection", {"kind": "ovp"}, ("restartDelay", "responseTime"), 0),
+            ("errorAmplifier", {}, ("transconductance", "gainBandwidth", "outputSourceCurrent", "outputSinkCurrent"), 0),
+            ("errorAmplifier", {}, ("openLoopGain",), None),
+            ("currentMode", {}, ("maxThresholdVoltage",), None), ("burstMode", {}, ("entryThreshold", "exitThreshold"), None),
+            ("gateDrive", {}, ("sourceCurrentPeak", "sinkCurrentPeak", "riseTime", "fallTime", "propagationDelay",
+                               "propagationDelayMatching", "minPulseWidth", "inputThresholdHigh", "inputThresholdLow"), 0),
+            ("linearRegulator", {}, ("shutdownCurrent", "outputNoise"), 0), ("linearRegulator", {}, ("psrr",), None),
+            ("hotSwap", {}, ("currentLimit",), 0)):
+        for bd_p in bd_props:
+            cases += [(bd_dname, True, {**bd_base, bd_p: 2}), (bd_dname, True, {**bd_base, bd_p: bd_b3}), (bd_dname, True, {**bd_base, bd_p: {"maximum": 3}}),
+                      (bd_dname, False, {**bd_base, bd_p: "2"}), (bd_dname, False, {**bd_base, bd_p: {}}), (bd_dname, False, {**bd_base, bd_p: {"typical": 2}}),
+                      (bd_dname, False, {**bd_base, bd_p: {"nominal": 2, "condition": "at 25 degC"}}),
+                      (bd_dname, bd_floor is None, {**bd_base, bd_p: -2}), (bd_dname, bd_floor is None, {**bd_base, bd_p: {"nominal": -2}})]
+    cases += [("electrical", True, {"maxDutyCycle": 0.96}), ("electrical", True, {"maxDutyCycle": {"minimum": 0.93, "nominal": 0.96}}),
+              ("electrical", False, {"maxDutyCycle": {"nominal": 96}}), ("electrical", False, {"maxDutyCycle": {"typical": 0.96}})]
+    bd_cond = {"inputVoltage": {"minimum": 8, "maximum": 20}, "junctionTemperature": {"nominal": 25}}
+    bd_line = {"outputVoltageChange": {"nominal": 0.008, "maximum": 0.15}, "conditions": bd_cond}
+    bd_load = {"outputVoltageChange": {"nominal": 0.005, "maximum": 0.03}, "conditions": {"outputCurrent": {"minimum": 0.001, "maximum": 0.04}}}
+    bd_lim = {"voltage": {"minimum": 4.8, "nominal": 5.0, "maximum": 5.2}, "conditions": {"junctionTemperature": {"nominal": 25}}}
+    bd_out1 = {"output": 1, "outputType": "fixed", "outputVoltage": 1.8, "maxOutputCurrent": 0.15}
+    bd_out2 = {"output": 2, "outputType": "fixed", "outputVoltage": 2.8, "maxOutputCurrent": 0.15}
+    bd_pkg = {"package": "SOT-89", "junctionToAmbient": {"nominal": 225}}
+    cases += [
+        ("regulatorTestConditions", True, bd_cond), ("regulatorTestConditions", False, {}),
+        ("regulatorTestConditions", False, {"inputVoltage": 12}), ("regulatorTestConditions", False, {**bd_cond, "note": "pulsed"}),
+        ("regulatorTestConditions", False, {"outputCurrent": {"nominal": -0.1}}),
+        ("lineRegulationPoint", True, bd_line), ("lineRegulationPoint", True, {"relativeOutputVoltageChangePerVolt": {"nominal": 0.0002, "maximum": 0.001}}),
+        ("lineRegulationPoint", True, {"outputVoltageChangePerVolt": {"maximum": 0.001}}),
+        ("lineRegulationPoint", False, {"conditions": bd_cond}), ("lineRegulationPoint", False, {**bd_line, "relativeOutputVoltageChange": {"maximum": 0.01}}),
+        ("lineRegulationPoint", False, {"outputVoltageChange": 0.008}), ("lineRegulationPoint", False, {"outputVoltageChangePerAmpere": {"maximum": 0.1}}),
+        ("lineRegulationPoint", False, {**bd_line, "conditions": "8 V to 20 V"}),
+        ("loadRegulationPoint", True, bd_load), ("loadRegulationPoint", True, {"relativeOutputVoltageChangePerAmpere": {"maximum": 0.01}}),
+        ("loadRegulationPoint", False, {"outputVoltageChangePerVolt": {"maximum": 0.001}}), ("loadRegulationPoint", False, {**bd_load, "unit": "mV"}),
+        ("voltageLimitPoint", True, bd_lim), ("voltageLimitPoint", True, {"deviation": {"minimum": -0.04, "maximum": 0.04}}),
+        ("voltageLimitPoint", True, {"relativeDeviation": {"minimum": -0.028, "maximum": 0.028}}),
+        ("voltageLimitPoint", False, {"conditions": bd_cond}), ("voltageLimitPoint", False, {**bd_lim, "deviation": {"maximum": 0.2}}),
+        ("voltageLimitPoint", False, {"voltage": 5.0}), ("voltageLimitPoint", False, {**bd_lim, "accuracy": "5 %"}),
+        ("electrical", True, {"supplyVoltage": {"minimum": 4.5, "nominal": 5, "maximum": 5.5}, "powerInputVoltage": {"minimum": 3, "maximum": 24},
+                              "powerInputVoltageAbsoluteMax": 28}),
+        ("electrical", False, {"powerInputVoltage": 24}), ("electrical", False, {"powerInputVoltage": {"range": "3 to 24 V"}}),
+        ("electrical", False, {"powerInputVoltageAbsoluteMax": 28}),                                        # no powerInputVoltage
+        ("electrical", False, {"powerInputVoltage": {"maximum": 24}, "powerInputVoltageAbsoluteMax": "28 V"}),
+        ("electrical", True, {"maxOnTime": {"minimum": 0.0105, "nominal": 0.012, "maximum": 0.0135}}),
+        ("electrical", True, {"maxOnTime": {"nominal": 25e-6}, "maxOnTimeProgrammingResistance": 24e3}),
+        ("electrical", False, {"maxOnTime": 0.012}), ("electrical", False, {"maxOnTime": {"nominal": -1}}),
+        ("electrical", False, {"maxOnTimeProgrammingResistance": 24e3}), ("electrical", False, {"maxOnTime": {"nominal": 25e-6}, "maxOnTimeProgrammingResistance": 0}),
+        ("electrical", True, {"referenceVoltageLimits": [bd_lim]}), ("electrical", False, {"referenceVoltageLimits": []}),
+        ("electrical", False, {"referenceVoltageLimits": [{"voltage": {"nominal": 1.25}, "temperature": "25 degC"}]}),
+        ("referenceOutput", True, {"voltage": {"minimum": 4.9, "nominal": 5.0, "maximum": 5.1}, "lineRegulation": [bd_line], "loadRegulation": [bd_load],
+                                   "shortCircuitCurrent": {"nominal": 0.1, "maximum": 0.18}, "maximumCurrent": {"maximum": 0.02}, "voltageLimits": [bd_lim]}),
+        ("referenceOutput", False, {"lineRegulation": [bd_line]}), ("referenceOutput", False, {"voltage": 5.0}),
+        ("referenceOutput", False, {"voltage": {"nominal": 5.0}, "pin": "VREF"}), ("referenceOutput", False, {"voltage": {"nominal": 5.0}, "shortCircuitCurrent": {"nominal": -0.1}}),
+        ("referenceOutput", False, {"voltage": {"nominal": 5.0}, "lineRegulation": [bd_load["conditions"]]}),
+        ("electrical", True, {"referenceVoltage": {"nominal": 2.5}, "referenceOutput": {"voltage": {"nominal": 5.0}}}),
+        ("linearRegulator", True, {"outputVoltage": 5, "lineRegulation": [bd_line], "loadRegulation": [bd_load], "outputVoltageLimits": [bd_lim],
+                                   "relativeOutputNoise": {"nominal": 4e-5}, "minimumLoadCurrent": {"nominal": 0.0035, "maximum": 0.01},
+                                   "adjustPinCurrent": {"nominal": 46e-6, "maximum": 1e-4}, "inputOutputDifferentialAbsoluteMax": 40}),
+        ("linearRegulator", False, {"lineRegulation": [{"outputVoltageChangePerAmpere": {"maximum": 0.1}}]}), ("linearRegulator", False, {"loadRegulation": []}),
+        ("linearRegulator", False, {"outputVoltageLimits": [{"voltage": "4.75 to 5.25"}]}), ("linearRegulator", False, {"relativeOutputNoise": 4e-5}),
+        ("linearRegulator", False, {"minimumLoadCurrent": {"nominal": -0.01}}), ("linearRegulator", False, {"adjustPinCurrent": "46 uA"}),
+        ("linearRegulator", False, {"inputOutputDifferentialAbsoluteMax": -40}), ("linearRegulator", False, {"inputOutputDifferentialAbsoluteMax": {"maximum": 40}}),
+        ("linearRegulator", True, {"outputs": [bd_out1, bd_out2]}), ("linearRegulator", True, {"outputs": [bd_out1, {**bd_out2, "loadRegulation": [bd_load]}], "shutdownCurrent": {"maximum": 1e-6}}),
+        ("linearRegulator", False, {"outputs": [bd_out1]}),                                                   # one output is the plain block
+        ("linearRegulator", False, {"outputs": [bd_out1, bd_out2], "outputVoltage": 1.8}),                        # both forms at once
+        ("linearRegulator", False, {"outputs": [bd_out1, {k: v for k, v in bd_out2.items() if k != "output"}]}),
+        ("linearRegulator", False, {"outputs": [bd_out1, {**bd_out2, "output": "OUT2"}]}), ("linearRegulator", False, {"outputs": [bd_out1, {**bd_out2, "name": "second"}]}),
+        ("linearRegulator", False, {"outputs": [bd_out1, {**bd_out2, "outputType": "trimmed"}]}),
+        ("gateDrive", True, {"propagationDelayTurnOn": {"nominal": 30e-9, "maximum": 45e-9}, "propagationDelayTurnOff": {"nominal": 28e-9, "maximum": 43e-9},
+                             "highSideOffsetVoltage": {"minimum": -1, "maximum": 80}, "highSideOffsetVoltageAbsoluteMax": 100,
+                             "highSideSupplyVoltageAbsoluteMax": 100, "switchNodeSlewRateMax": 5e10}),
+        ("gateDrive", False, {"propagationDelay": 30e-9, "propagationDelayTurnOn": {"nominal": 30e-9}}),    # one delay or the two edges
+        ("gateDrive", False, {"propagationDelayTurnOff": 28e-9}), ("gateDrive", False, {"propagationDelayTurnOn": {"nominal": -1e-9}}),
+        ("gateDrive", False, {"highSideOffsetVoltage": 80}), ("gateDrive", False, {"highSideOffsetVoltage": {"rating": 80}}),
+        ("gateDrive", False, {"highSideOffsetVoltageAbsoluteMax": "100 V"}), ("gateDrive", False, {"highSideSupplyVoltageAbsoluteMax": {"maximum": 100}}),
+        ("gateDrive", False, {"switchNodeSlewRateMax": 0}), ("gateDrive", False, {"switchNodeSlewRateMax": "50 V/ns"}),
+        ("gateDrive", True, {"channelConfiguration": "isolatedSingle"}),                                    # one isolated channel (NCD57001F)
+        ("gateDrive", False, {"channelConfiguration": "isolatedsingle"}),                                   # misspelt: the enum is closed
+        ("onResistancePoint", True, {"onResistance": {"nominal": 0.02, "maximum": 0.024}, "inputVoltage": 5.5, "drainCurrent": 1, "ambientTemperature": 25}),
+        ("onResistancePoint", False, {"onResistance": {"nominal": 0.02}, "inputVoltage": "5.5 V"}),
+        ("onResistancePoint", False, {"onResistance": {"nominal": 0.02}, "ambientTemperature": {"nominal": 25}}),
+        ("onResistancePoint", False, {"onResistance": {"nominal": 0.02}, "condition": "VIN = 5.5 V"}),
+        ("hotSwap", True, {"onResistancePoints": [{"onResistance": {"nominal": 0.02, "maximum": 0.024}, "inputVoltage": 5.5, "drainCurrent": 1}],
+                           "continuousCurrent": 3.5, "currentLimitRange": {"minimum": 0.15, "maximum": 1.5}, "currentLimit": {"minimum": 0.6, "nominal": 0.8, "maximum": 1.0}}),
+        ("hotSwap", False, {"onResistancePoints": []}), ("hotSwap", False, {"onResistancePoints": [{"inputVoltage": 5.5}]}),
+        ("hotSwap", False, {"onResistance": 0.02, "onResistancePoints": [{"onResistance": {"nominal": 0.02}}]}),   # one number or the rows
+        ("hotSwap", False, {"continuousCurrent": 0}), ("hotSwap", False, {"continuousCurrent": {"maximum": 3.5}}),
+        ("hotSwap", False, {"currentLimitRange": 1.5}), ("hotSwap", False, {"currentLimitRange": {"minimum": -0.15, "maximum": 1.5}}),
+        ("integratedFetRatings", True, {"drainSourceBreakdownVoltage": {"minimum": 650}, "drainCurrents": [{"kind": "pulsed", "current": 12}]}),
+        ("integratedFetRatings", True, {"drainCurrents": [{"kind": "continuous", "current": 3, "caseTemperature": 25}]}),
+        ("integratedFetRatings", False, {}), ("integratedFetRatings", False, {"drainSourceBreakdownVoltage": 650}),
+        ("integratedFetRatings", False, {"drainSourceBreakdownVoltage": {"minimum": 0}}), ("integratedFetRatings", False, {"drainCurrents": [{"kind": "peak", "current": 12}]}),
+        ("integratedFetRatings", False, {"drainCurrents": [{"kind": "pulsed"}]}), ("integratedFetRatings", False, {"outputCapacitance": {"nominal": 47e-12}}),
+        ("integratedPowerStage", True, {"switchCount": 1, "ratings": {"drainSourceBreakdownVoltage": {"minimum": 650}}}),
+        ("integratedPowerStage", False, {"switchCount": 1, "ratings": {"breakdownVoltage": 650}}),
+        ("integratedSwitch", True, {"role": "main", "drainPin": "D", "sourcePin": "GND", "ratings": {"drainSourceBreakdownVoltage": {"minimum": 650}}}),
+        ("integratedSwitch", False, {"role": "main", "drainPin": "D", "sourcePin": "GND", "ratings": {}}),
+        ("thermal", True, {"byPackage": [bd_pkg, {"package": "8-SOIC", "junctionToAmbient": {"nominal": 160}}]}),
+        ("thermal", True, {"byPackage": [{"package": "WLCSP-6", "boardLayers": "1s2p", "thermalVias": True, "junctionToAmbient": {"nominal": 85},
+                                           "junctionToTopCharacterization": {"nominal": 2}, "copperArea": 6.45e-4}]}),
+        ("thermal", False, {"byPackage": []}), ("thermal", False, {"byPackage": [{"package": "SOT-89"}]}),                 # no figure
+        ("thermal", False, {"byPackage": [{"junctionToAmbient": {"nominal": 225}}]}),                                    # no package
+        ("thermal", False, {"byPackage": [{**bd_pkg, "junctionToAmbient": 225}]}), ("thermal", False, {"byPackage": [{**bd_pkg, "boardLayers": "4 layer"}]}),
+        ("thermal", False, {"byPackage": [{**bd_pkg, "thermalVias": "one"}]}), ("thermal", False, {"byPackage": [{**bd_pkg, "board": "JEDEC high-K"}]}),
+        ("thermal", False, {"byPackage": [{**bd_pkg, "copperArea": 0}]}),
+        ("thermal", True, {"byPackage": [{**bd_pkg, "boardLayers": "2s2p", "testMethod": "coldPlate"}]}),
+        ("thermal", False, {"byPackage": [{**bd_pkg, "testMethod": "cold plate method"}]}),
+        ("supervisor", True, {"kind": "resetTimer", "resetTimer": {"inputHoldTime": {"minimum": 6, "nominal": 7.5, "maximum": 9},
+                                                                    "resetPulseWidth": {"minimum": 0.32, "nominal": 0.4, "maximum": 0.48}}}),
+        ("supervisor", True, {"kind": "voltageMonitor", "threshold": {"nominal": 3.3}, "thresholdHysteresis": {"minimum": 0.03, "nominal": 0.05, "maximum": 0.1}}),
+        ("supervisor", False, {"kind": "pushButton"}), ("supervisor", False, {"resetTimer": {"inputHoldTime": {"nominal": 7.5}}}),   # needs kind resetTimer
+        ("supervisor", False, {"kind": "voltageMonitor", "resetTimer": {"inputHoldTime": {"nominal": 7.5}}}),
+        ("supervisor", False, {"kind": "resetTimer", "resetTimer": {}}), ("supervisor", False, {"kind": "resetTimer", "resetTimer": {"inputHoldTime": 7.5}}),
+        ("supervisor", False, {"kind": "resetTimer", "resetTimer": {"holdTime": {"nominal": 7.5}}}), ("supervisor", False, {"thresholdHysteresis": 0.05}),
+        ("supervisor", False, {"thresholdHysteresis": {"nominal": -0.05}}),
+        ("protection", True, {"kind": "ovp", "relativeThreshold": {"fraction": {"minimum": 1.10, "nominal": 1.15, "maximum": 1.20}, "of": "outputVoltage"}}),
+        ("protection", True, {"kind": "uvp", "relativeThreshold": {"fraction": bd_f3, "of": "referenceVoltage"}, "hysteresis": 0.02}),
+        ("protection", False, {"kind": "ovp", "relativeThreshold": {"fraction": {"nominal": 1.15}}}),                     # of what
+        ("protection", False, {"kind": "ovp", "relativeThreshold": {"fraction": 1.15, "of": "outputVoltage"}}),
+        ("protection", False, {"kind": "ovp", "relativeThreshold": {"fraction": {"nominal": 1.15}, "of": "VOUT"}}),
+        ("protection", False, {"kind": "ovp", "relativeThreshold": {"fraction": {"nominal": 1.15}, "of": "outputVoltage", "cycles": 2}}),
+        ("protection", False, {"kind": "ovp", "threshold": 1.15, "relativeThreshold": {"fraction": {"nominal": 1.15}, "of": "outputVoltage"}}),
+        ("protection", False, {"kind": "ovp", "relativeThreshold": {"fraction": {"nominal": 0}, "of": "outputVoltage"}}),
+        ("function", True, {"category": "pfcController", "modulation": "controlledOnTime"}),
+        ("function", False, {"category": "pfcController", "modulation": "controlled on-time"}),
     ]
     for name, ok, inst in cases:
         ref = "https://psma.com/ctas/controller.json" if name == "@root" else C + name

@@ -1,0 +1,151 @@
+{
+  "inputs": {
+    "designRequirements": {
+      "name": "switched 3.3 V load rail",
+      "category": "loadSwitch",
+      "supplyVoltageAvailable": {
+        "minimum": 3.0,
+        "maximum": 3.6,
+        "unit": "V"
+      }
+    }
+  },
+  "controller": {
+    "manufacturerInfo": {
+      "name": "onsemi",
+      "reference": "FPF1038",
+      "datasheetUrl": "https://www.onsemi.com/download/data-sheet/pdf/fpf1038-d.pdf",
+      "orderableCodes": [
+        {
+          "code": "FPF1038UCX",
+          "package": "6-Bump WLCSP 1.0x1.5 mm",
+          "quantity": 3000,
+          "packing": "tape-and-reel"
+        }
+      ],
+      "datasheetInfo": {
+        "part": {
+          "partNumber": "FPF1038",
+          "deviceType": "controller",
+          "case": "WLCSP6"
+        },
+        "function": {
+          "category": "loadSwitch"
+        },
+        "electrical": {
+          "supplyVoltage": {
+            "minimum": 1.2,
+            "maximum": 5.5
+          },
+          "supplyVoltageAbsoluteMax": 6.0,
+          "quiescentCurrent": {
+            "nominal": 5.5e-06,
+            "maximum": 8e-06
+          },
+          "shutdownCurrent": {
+            "maximum": 1e-06
+          },
+          "hotSwap": {
+            "onResistancePoints": [
+              {
+                "onResistance": {
+                  "nominal": 0.02,
+                  "maximum": 0.024
+                },
+                "inputVoltage": 5.5,
+                "drainCurrent": 1.0
+              },
+              {
+                "onResistance": {
+                  "nominal": 0.021,
+                  "maximum": 0.025
+                },
+                "inputVoltage": 4.5,
+                "drainCurrent": 1.0,
+                "ambientTemperature": 25.0
+              }
+            ],
+            "continuousCurrent": 3.5
+          }
+        },
+        "thermal": {
+          "operatingTemperature": {
+            "minimum": -40.0,
+            "maximum": 85.0
+          },
+          "storageTemperature": {
+            "minimum": -65.0,
+            "maximum": 150.0
+          },
+          "byPackage": [
+            {
+              "package": "WLCSP6",
+              "boardLayers": "2s2p",
+              "testMethod": "stillAir",
+              "junctionToAmbient": {
+                "maximum": 85.0
+              }
+            },
+            {
+              "package": "WLCSP6",
+              "boardLayers": "2s2p",
+              "testMethod": "coldPlate",
+              "junctionToAmbient": {
+                "maximum": 110.0
+              }
+            }
+          ]
+        },
+        "pins": [
+          {
+            "pin": "A1",
+            "name": "VOUT",
+            "function": "vout"
+          },
+          {
+            "pin": "B1",
+            "name": "VOUT",
+            "function": "vout"
+          },
+          {
+            "pin": "A2",
+            "name": "VIN",
+            "function": "vin"
+          },
+          {
+            "pin": "B2",
+            "name": "VIN",
+            "function": "vin"
+          },
+          {
+            "pin": "C1",
+            "name": "GND",
+            "function": "ground"
+          },
+          {
+            "pin": "C2",
+            "name": "ON",
+            "function": "enable",
+            "polarity": "activeHigh"
+          }
+        ],
+        "mechanical": {
+          "packageType": "WLCSP6"
+        },
+        "provenance": [
+          {
+            "source": "manufacturerDatasheet",
+            "sourceName": "onsemi fpf1038-d datasheet",
+            "sourceUrl": "https://www.onsemi.com/download/data-sheet/pdf/fpf1038-d.pdf",
+            "retrievedDate": "2026-12-30",
+            "fields": [
+              "manufacturerInfo.datasheetInfo",
+              "manufacturerInfo.orderableCodes"
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "outputs": []
+}

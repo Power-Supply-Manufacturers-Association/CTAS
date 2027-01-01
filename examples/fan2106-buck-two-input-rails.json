@@ -1,0 +1,345 @@
+{
+  "inputs": {
+    "designRequirements": {
+      "name": "1.8 V, 6 A point-of-load rail from a 12 V bus, control supply 5 V",
+      "category": "pwmController",
+      "topology": "buckConverter",
+      "switchingFrequency": {
+        "nominal": 600000.0
+      }
+    }
+  },
+  "controller": {
+    "manufacturerInfo": {
+      "name": "onsemi",
+      "reference": "FAN2106",
+      "datasheetUrl": "https://www.onsemi.com/download/data-sheet/pdf/fan2106-d.pdf",
+      "orderableCodes": [
+        {
+          "code": "FAN2106MPX",
+          "packing": "tape-and-reel",
+          "package": "MLP 5x6"
+        },
+        {
+          "code": "FAN2106EMPX",
+          "packing": "tape-and-reel",
+          "package": "MLP 5x6"
+        }
+      ],
+      "datasheetInfo": {
+        "part": {
+          "partNumber": "FAN2106",
+          "deviceType": "controller"
+        },
+        "function": {
+          "category": "pwmController",
+          "intendedTopologies": [
+            "buckConverter"
+          ],
+          "syncRectification": "builtIn"
+        },
+        "electrical": {
+          "supplyVoltage": {
+            "minimum": 4.5,
+            "nominal": 5.0,
+            "maximum": 5.5
+          },
+          "supplyVoltageAbsoluteMax": 6.0,
+          "quiescentCurrent": 0.008,
+          "shutdownCurrent": {
+            "nominal": 7e-06,
+            "maximum": 1e-05
+          },
+          "uvlo": [
+            {
+              "startThreshold": {
+                "minimum": 4.1,
+                "nominal": 4.3,
+                "maximum": 4.5
+              },
+              "hysteresisVoltage": 0.3,
+              "side": "input"
+            }
+          ],
+          "switchingFrequencyMin": 200000.0,
+          "switchingFrequencyMax": 600000.0,
+          "oscillator": {
+            "programming": "resistor",
+            "programmingPin": "R(T)",
+            "frequencyAccuracy": {
+              "frequency": {
+                "minimum": 255000.0,
+                "nominal": 300000.0,
+                "maximum": 345000.0
+              },
+              "conditions": {
+                "timingResistance": 50000.0
+              }
+            }
+          },
+          "minOnTime": 5e-08,
+          "minOffTime": 1e-07,
+          "referenceVoltage": {
+            "minimum": 0.795,
+            "nominal": 0.8,
+            "maximum": 0.805
+          },
+          "errorAmplifier": {
+            "type": "voltage",
+            "openLoopGain": 85.0,
+            "gainBandwidth": {
+              "minimum": 12000000.0,
+              "nominal": 15000000.0
+            },
+            "outputSourceCurrent": {
+              "minimum": 0.0015,
+              "nominal": 0.0022
+            },
+            "outputSinkCurrent": {
+              "minimum": 0.0008,
+              "nominal": 0.0012
+            }
+          },
+          "softStartTime": {
+            "nominal": 0.0053
+          },
+          "enable": {
+            "pin": "EN",
+            "startThreshold": {
+              "nominal": 1.35,
+              "maximum": 2.0
+            },
+            "hysteresisVoltage": {
+              "nominal": 0.25
+            }
+          },
+          "integratedPowerStage": {
+            "switchCount": 2,
+            "switches": [
+              {
+                "role": "main",
+                "drainPin": "VIN",
+                "sourcePin": "SW"
+              },
+              {
+                "role": "synchronous",
+                "drainPin": "SW",
+                "sourcePin": "PGND"
+              }
+            ]
+          },
+          "powerInputVoltage": {
+            "minimum": 3.0,
+            "maximum": 24.0
+          },
+          "powerInputVoltageAbsoluteMax": 28.0
+        },
+        "protections": [
+          {
+            "kind": "ocp",
+            "threshold": 8.0,
+            "mode": "latch"
+          },
+          {
+            "kind": "otp",
+            "threshold": 155.0,
+            "hysteresis": 30.0
+          },
+          {
+            "kind": "ovp",
+            "rail": "output",
+            "mode": "latch",
+            "relativeThreshold": {
+              "fraction": {
+                "minimum": 1.1,
+                "nominal": 1.15,
+                "maximum": 1.2
+              },
+              "of": "outputVoltage"
+            }
+          },
+          {
+            "kind": "uvp",
+            "rail": "output",
+            "mode": "latch",
+            "relativeThreshold": {
+              "fraction": {
+                "minimum": 0.68,
+                "nominal": 0.73,
+                "maximum": 0.78
+              },
+              "of": "outputVoltage"
+            }
+          }
+        ],
+        "pins": [
+          {
+            "pin": "P1",
+            "name": "SW",
+            "function": "switchNode"
+          },
+          {
+            "pin": "6",
+            "name": "SW",
+            "function": "switchNode"
+          },
+          {
+            "pin": "7",
+            "name": "SW",
+            "function": "switchNode"
+          },
+          {
+            "pin": "8",
+            "name": "SW",
+            "function": "switchNode"
+          },
+          {
+            "pin": "9",
+            "name": "SW",
+            "function": "switchNode"
+          },
+          {
+            "pin": "10",
+            "name": "SW",
+            "function": "switchNode"
+          },
+          {
+            "pin": "11",
+            "name": "SW",
+            "function": "switchNode"
+          },
+          {
+            "pin": "12",
+            "name": "SW",
+            "function": "switchNode"
+          },
+          {
+            "pin": "P2",
+            "name": "VIN",
+            "function": "vin"
+          },
+          {
+            "pin": "2",
+            "name": "VIN",
+            "function": "vin"
+          },
+          {
+            "pin": "3",
+            "name": "VIN",
+            "function": "vin"
+          },
+          {
+            "pin": "4",
+            "name": "VIN",
+            "function": "vin"
+          },
+          {
+            "pin": "5",
+            "name": "VIN",
+            "function": "vin"
+          },
+          {
+            "pin": "P3",
+            "name": "PGND",
+            "function": "pgnd"
+          },
+          {
+            "pin": "21",
+            "name": "PGND",
+            "function": "pgnd"
+          },
+          {
+            "pin": "22",
+            "name": "PGND",
+            "function": "pgnd"
+          },
+          {
+            "pin": "23",
+            "name": "PGND",
+            "function": "pgnd"
+          },
+          {
+            "pin": "1",
+            "name": "BOOT",
+            "function": "bootstrap"
+          },
+          {
+            "pin": "13",
+            "name": "PGOOD",
+            "function": "powerGood"
+          },
+          {
+            "pin": "14",
+            "name": "EN",
+            "function": "enable"
+          },
+          {
+            "pin": "15",
+            "name": "VCC",
+            "function": "vcc"
+          },
+          {
+            "pin": "16",
+            "name": "AGND",
+            "function": "agnd"
+          },
+          {
+            "pin": "17",
+            "name": "ILIM",
+            "function": "other"
+          },
+          {
+            "pin": "18",
+            "name": "R(T)",
+            "function": "rt"
+          },
+          {
+            "pin": "19",
+            "name": "FB",
+            "function": "feedback"
+          },
+          {
+            "pin": "20",
+            "name": "COMP",
+            "function": "compensation"
+          },
+          {
+            "pin": "24",
+            "name": "NC",
+            "function": "noConnect"
+          },
+          {
+            "pin": "25",
+            "name": "RAMP",
+            "function": "other"
+          }
+        ],
+        "thermal": {
+          "operatingTemperature": {
+            "minimum": -40.0,
+            "maximum": 85.0
+          },
+          "storageTemperature": {
+            "minimum": -65.0,
+            "maximum": 150.0
+          }
+        },
+        "mechanical": {
+          "packageType": "MLP 5x6"
+        },
+        "provenance": [
+          {
+            "source": "manufacturerDatasheet",
+            "sourceUrl": "https://www.onsemi.com/download/data-sheet/pdf/fan2106-d.pdf",
+            "retrievedDate": "2026-12-29",
+            "fields": [
+              "manufacturerInfo.datasheetInfo",
+              "manufacturerInfo.orderableCodes"
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "outputs": []
+}

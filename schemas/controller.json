@@ -1643,7 +1643,7 @@
             "additionalProperties": false,
             "properties": {
                 "supplyVoltage": {
-                    "description": "Operating VCC / VDD range, in volts, signed to the part's ground: the input rail of a negative linear regulator is negative, bounds in numeric order, so minimum is the most negative (ADP7182, printed -2.7 to -28 V: minimum -28, maximum -2.7).",
+                    "description": "Operating VCC / VDD range, in volts, signed to the part's ground: the input rail of a negative linear regulator is negative, bounds in numeric order, so minimum is the most negative (ADP7182, printed -2.7 to -28 V: minimum -28, maximum -2.7). On a part with a separate power input pin this is the supply of the control circuit (VCC / VDD); the power input is powerInputVoltage.",
                     "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
                 },
                 "supplyVoltageAbsoluteMax": {
@@ -1651,14 +1651,12 @@
                     "type": "number"
                 },
                 "quiescentCurrent": {
-                    "description": "Typical operating supply current, in amperes.",
-                    "type": "number",
-                    "minimum": 0
+                    "description": "Typical operating supply current, in amperes. A number (older form) or a minimum / typical / maximum band.",
+                    "$ref": "#/$defs/nonNegativeNumberOrBand"
                 },
                 "startupCurrent": {
-                    "description": "Supply current before UVLO release (start-up draw on VCC), in amperes.",
-                    "type": "number",
-                    "minimum": 0
+                    "description": "Supply current before UVLO release (start-up draw on VCC), in amperes. A number (older form) or a minimum / typical / maximum band.",
+                    "$ref": "#/$defs/nonNegativeNumberOrBand"
                 },
                 "shutdownCurrent": {
                     "description": "Supply current with the part disabled (enable pin low), in A. A linear regulator states linearRegulator.shutdownCurrent instead.",
@@ -1681,10 +1679,8 @@
                     "$ref": "#/$defs/oscillator"
                 },
                 "maxDutyCycle": {
-                    "description": "Maximum achievable duty cycle, dimensionless 0..1.",
-                    "type": "number",
-                    "minimum": 0,
-                    "maximum": 1
+                    "description": "Maximum achievable duty cycle, dimensionless 0..1. A number (older form) or a minimum / typical / maximum band.",
+                    "$ref": "#/$defs/fractionNumberOrBand"
                 },
                 "maxDutyCycleClampType": {
                     "description": "How the maximum duty cycle is bounded. 'toggleFlipFlop' = structural 50% ceiling from a steering flip-flop (UC1845); 'programmable' = a settable DMAX; 'none' = no internal clamp (UC3842 ~100%). The numeric ceiling itself is maxDutyCycle.",
@@ -1696,17 +1692,15 @@
                     ]
                 },
                 "minOnTime": {
-                    "description": "Minimum controllable on-time, in seconds.",
-                    "type": "number",
-                    "minimum": 0
+                    "description": "Minimum controllable on-time, in seconds. A number (older form) or a minimum / typical / maximum band.",
+                    "$ref": "#/$defs/nonNegativeNumberOrBand"
                 },
                 "minOffTime": {
-                    "description": "Minimum controllable off-time, in seconds.",
-                    "type": "number",
-                    "minimum": 0
+                    "description": "Minimum controllable off-time, in seconds. A number (older form) or a minimum / typical / maximum band.",
+                    "$ref": "#/$defs/nonNegativeNumberOrBand"
                 },
                 "referenceVoltage": {
-                    "description": "Internal feedback / bandgap reference seen at the error-amp input, in volts, signed to the part's ground, bounds in numeric order (ADP7182: -1.22).",
+                    "description": "Internal feedback / bandgap reference seen at the error-amp input, in volts, signed to the part's ground, bounds in numeric order (ADP7182: -1.22). Never the voltage a part puts out on a reference pin for the circuit to use (the 5 V VREF pin of a UC384x-type controller): that is referenceOutput.voltage.",
                     "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
                 },
                 "fixedOutput": {
@@ -1910,7 +1904,54 @@
                 },
                 "bootstrapChargePump": {
                     "$ref": "#/$defs/bootstrapChargePump"
+                },
+                "powerInputVoltage": {
+                    "description": "Operating range of the POWER input (VIN / PVIN, the rail the power switches convert), in V, on a part whose control circuit is supplied from another pin (FAN2106: VIN 3 to 24 V beside VCC 4.5 to 5.5 V, which is supplyVoltage). Absent on a part with one input pin: its range is supplyVoltage.",
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
+                },
+                "powerInputVoltageAbsoluteMax": {
+                    "description": "Absolute-maximum voltage of the power input, in V (FAN2106: VIN to PGND 28 V, beside supplyVoltageAbsoluteMax 6 V for VCC). Only next to powerInputVoltage's pin, as that slot.",
+                    "type": "number"
+                },
+                "maxOnTime": {
+                    "description": "Longest on-time the part allows, in s (FSQ0365 tON.MAX1 10.5 / 12.0 / 13.5 microseconds = 1.05e-5 / 1.2e-5 / 1.35e-5). On a part that sets it with a resistor, the printed row at maxOnTimeProgrammingResistance.",
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance",
+                    "properties": {
+                        "minimum": {
+                            "minimum": 0
+                        },
+                        "nominal": {
+                            "minimum": 0
+                        },
+                        "maximum": {
+                            "minimum": 0
+                        }
+                    }
+                },
+                "maxOnTimeProgrammingResistance": {
+                    "description": "Resistance at which the maxOnTime row is printed, in ohm (FAN6961: RMOT = 24 kohm). Only for a resistor-programmed maximum on-time.",
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                },
+                "referenceOutput": {
+                    "$ref": "#/$defs/referenceOutput"
+                },
+                "referenceVoltageLimits": {
+                    "description": "Printed limits of referenceVoltage per condition row, when the sheet prints more than one (LM337: a 25 degC row and a full-temperature row). referenceVoltage keeps the headline band.",
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                        "$ref": "#/$defs/voltageLimitPoint"
+                    }
                 }
+            },
+            "dependentRequired": {
+                "maxOnTimeProgrammingResistance": [
+                    "maxOnTime"
+                ],
+                "powerInputVoltageAbsoluteMax": [
+                    "powerInputVoltage"
+                ]
             }
         },
         "pinThreshold": {
@@ -2028,8 +2069,8 @@
             "additionalProperties": false,
             "properties": {
                 "maxThresholdVoltage": {
-                    "description": "Maximum current-sense comparator threshold (peak CS clamp), in volts. SIGNED, following the datasheet's own polarity: positive when the sense element is in the source/high side so the CS pin swings up with current (UC384x 1.0 V, NCP1250 0.8 V, UCC28950 2.0 V); negative when the sense element is in the return path so the CS pin swings down with current (UCC28060/28061/28065 -0.2 V, ICE3PCS01G -0.2 V). Never store a magnitude in place of a negative datasheet value.",
-                    "type": "number"
+                    "description": "Maximum current-sense comparator threshold (peak CS clamp), in volts. SIGNED, following the datasheet's own polarity: positive when the sense element is in the source/high side so the CS pin swings up with current (UC384x 1.0 V, NCP1250 0.8 V, UCC28950 2.0 V); negative when the sense element is in the return path so the CS pin swings down with current (UCC28060/28061/28065 -0.2 V, ICE3PCS01G -0.2 V). Never store a magnitude in place of a negative datasheet value. A number (older form) or a minimum / typical / maximum band.",
+                    "$ref": "#/$defs/numberOrBand"
                 },
                 "valleyLimitVoltage": {
                     "description": "Valley current-limit threshold, in V, SIGNED and measured as V(currentSense.pin) - V(currentSense.returnPin) of a part whose controlLaw.currentSense is a differential pair (LM5175 -0.076 V, p7, p16: the part skips a cycle when the sensed voltage does not fall below it during the off time). maxThresholdVoltage keeps the peak limit in the same convention.",
@@ -2050,28 +2091,24 @@
                     ]
                 },
                 "transconductance": {
-                    "description": "Forward transconductance gm, in siemens (transconductance amplifiers).",
-                    "type": "number",
-                    "minimum": 0
+                    "description": "Forward transconductance gm, in siemens (transconductance amplifiers). A number (older form) or a minimum / typical / maximum band.",
+                    "$ref": "#/$defs/nonNegativeNumberOrBand"
                 },
                 "openLoopGain": {
-                    "description": "DC open-loop gain, in dB (voltage amplifiers).",
-                    "type": "number"
+                    "description": "DC open-loop gain, in dB (voltage amplifiers). A number (older form) or a minimum / typical / maximum band.",
+                    "$ref": "#/$defs/numberOrBand"
                 },
                 "gainBandwidth": {
-                    "description": "Gain-bandwidth product, in Hz.",
-                    "type": "number",
-                    "minimum": 0
+                    "description": "Gain-bandwidth product, in Hz. A number (older form) or a minimum / typical / maximum band.",
+                    "$ref": "#/$defs/nonNegativeNumberOrBand"
                 },
                 "outputSourceCurrent": {
-                    "description": "Peak source current of the amplifier output, in amperes.",
-                    "type": "number",
-                    "minimum": 0
+                    "description": "Peak source current of the amplifier output, in amperes. A number (older form) or a minimum / typical / maximum band.",
+                    "$ref": "#/$defs/nonNegativeNumberOrBand"
                 },
                 "outputSinkCurrent": {
-                    "description": "Peak sink current of the amplifier output, in amperes.",
-                    "type": "number",
-                    "minimum": 0
+                    "description": "Peak sink current of the amplifier output, in amperes. A number (older form) or a minimum / typical / maximum band.",
+                    "$ref": "#/$defs/nonNegativeNumberOrBand"
                 },
                 "secondInstance": {
                     "description": "True when the part has a second (current-loop) amplifier, e.g. a PFC average-current-mode gm-i amp distinct from the voltage gm-v amp (UCC28180).",
@@ -2415,14 +2452,12 @@
             "then": { "required": [ "inputThresholdSupplyVoltage" ] },
             "properties": {
                 "sourceCurrentPeak": {
-                    "description": "Peak source (pull-up) current, in amperes.",
-                    "type": "number",
-                    "minimum": 0
+                    "description": "Peak source (pull-up) current, in amperes. A number (older form) or a minimum / typical / maximum band.",
+                    "$ref": "#/$defs/nonNegativeNumberOrBand"
                 },
                 "sinkCurrentPeak": {
-                    "description": "Peak sink (pull-down) current, in amperes. Kept separate from source because they are usually asymmetric.",
-                    "type": "number",
-                    "minimum": 0
+                    "description": "Peak sink (pull-down) current, in amperes. Kept separate from source because they are usually asymmetric. A number (older form) or a minimum / typical / maximum band.",
+                    "$ref": "#/$defs/nonNegativeNumberOrBand"
                 },
                 "driveVoltage": {
                     "description": "Positive output-side drive-rail range, in volts.",
@@ -2434,39 +2469,32 @@
                     "maximum": 0
                 },
                 "riseTime": {
-                    "description": "10%-90% rise time, in seconds.",
-                    "type": "number",
-                    "minimum": 0
+                    "description": "10%-90% rise time, in seconds. A number (older form) or a minimum / typical / maximum band.",
+                    "$ref": "#/$defs/nonNegativeNumberOrBand"
                 },
                 "fallTime": {
-                    "description": "90%-10% fall time, in seconds.",
-                    "type": "number",
-                    "minimum": 0
+                    "description": "90%-10% fall time, in seconds. A number (older form) or a minimum / typical / maximum band.",
+                    "$ref": "#/$defs/nonNegativeNumberOrBand"
                 },
                 "propagationDelay": {
-                    "description": "Input-to-output propagation delay, in seconds.",
-                    "type": "number",
-                    "minimum": 0
+                    "description": "Input-to-output propagation delay, in seconds. A number (older form) or a minimum / typical / maximum band.",
+                    "$ref": "#/$defs/nonNegativeNumberOrBand"
                 },
                 "propagationDelayMatching": {
-                    "description": "Channel-to-channel propagation-delay matching, in seconds (sizes the minimum usable dead time).",
-                    "type": "number",
-                    "minimum": 0
+                    "description": "Channel-to-channel propagation-delay matching, in seconds (sizes the minimum usable dead time). A number (older form) or a minimum / typical / maximum band.",
+                    "$ref": "#/$defs/nonNegativeNumberOrBand"
                 },
                 "minPulseWidth": {
-                    "description": "Minimum input pulse the driver will pass, in seconds.",
-                    "type": "number",
-                    "minimum": 0
+                    "description": "Minimum input pulse the driver will pass, in seconds. A number (older form) or a minimum / typical / maximum band.",
+                    "$ref": "#/$defs/nonNegativeNumberOrBand"
                 },
                 "inputThresholdHigh": {
-                    "description": "Input-side rising threshold V_IH, in volts: the input level above which the output is driven high. For inputLogic 'vddReferenced' this is the value at inputThresholdSupplyVoltage (a consumer scales it with the actual supply).",
-                    "type": "number",
-                    "minimum": 0
+                    "description": "Input-side rising threshold V_IH, in volts: the input level above which the output is driven high. For inputLogic 'vddReferenced' this is the value at inputThresholdSupplyVoltage (a consumer scales it with the actual supply). A number (older form) or a minimum / typical / maximum band.",
+                    "$ref": "#/$defs/nonNegativeNumberOrBand"
                 },
                 "inputThresholdLow": {
-                    "description": "Input-side falling threshold V_IL, in volts: the input level below which the output is driven low. Same supply reference as inputThresholdHigh.",
-                    "type": "number",
-                    "minimum": 0
+                    "description": "Input-side falling threshold V_IL, in volts: the input level below which the output is driven low. Same supply reference as inputThresholdHigh. A number (older form) or a minimum / typical / maximum band.",
+                    "$ref": "#/$defs/nonNegativeNumberOrBand"
                 },
                 "inputLogic": {
                     "description": "How the input thresholds behave: 'cmos' / 'ttl' = fixed thresholds independent of the supply (as the datasheet states them); 'vddReferenced' = thresholds proportional to the driver supply (the datasheet states them as a fraction of VDD, or at one stated VDD).",
@@ -2539,14 +2567,15 @@
                     ]
                 },
                 "channelConfiguration": {
-                    "description": "Output topology of the driver.",
+                    "description": "Output topology of the driver. singleLow = one channel, low-side: its output is referenced to power ground. singleHigh = one channel, high-side: its output is referenced to a floating return that follows the switch node. dualLow = two low-side channels. dualHigh = two high-side channels. halfBridge = one high-side and one low-side channel, for the two switches of one bridge leg. isolatedSingle = one driver channel behind an isolation barrier, usable on either side of a bridge (onsemi NCD57001F, NCV57001); it is not a claim about where the driver sits in a circuit.",
                     "type": "string",
                     "enum": [
                         "singleLow",
                         "singleHigh",
                         "dualLow",
                         "dualHigh",
-                        "halfBridge"
+                        "halfBridge",
+                        "isolatedSingle"
                     ]
                 },
                 "interlock": {
@@ -2609,6 +2638,71 @@
                 "slewRateProgrammable": {
                     "description": "True if output slew rate is adjustable (GaN smart drivers, RDRV).",
                     "type": "boolean"
+                },
+                "propagationDelayTurnOn": {
+                    "description": "Input-to-output delay of the turn-on edge, in s, on a sheet that prints the two edges apart (FAN8811: 30 / 45 ns on, 28 / 43 ns off). Never next to propagationDelay.",
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance",
+                    "properties": {
+                        "minimum": {
+                            "minimum": 0
+                        },
+                        "nominal": {
+                            "minimum": 0
+                        },
+                        "maximum": {
+                            "minimum": 0
+                        }
+                    }
+                },
+                "propagationDelayTurnOff": {
+                    "description": "Input-to-output delay of the turn-off edge, in s. Never next to propagationDelay.",
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance",
+                    "properties": {
+                        "minimum": {
+                            "minimum": 0
+                        },
+                        "nominal": {
+                            "minimum": 0
+                        },
+                        "maximum": {
+                            "minimum": 0
+                        }
+                    }
+                },
+                "highSideOffsetVoltage": {
+                    "description": "Operating range of the floating return of the high-side driver (HS / VS / SW / bridge pin) against ground, in V; the minimum may be negative (FAN8811: -1 to 80 V; NCP51530: -1 to 700 V).",
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
+                },
+                "highSideOffsetVoltageAbsoluteMax": {
+                    "description": "Absolute-maximum voltage of the floating return against ground, in V (FAN8811: 100 V).",
+                    "type": "number"
+                },
+                "highSideSupplyVoltageAbsoluteMax": {
+                    "description": "Absolute-maximum voltage of the floating supply pin (HB / VB) against ground, in V (FAN8811: 100 V).",
+                    "type": "number"
+                },
+                "switchNodeSlewRateMax": {
+                    "description": "Highest slew rate of the floating return the part is specified for, in V/s (FAN8811 and NCP51530: 50 V/ns = 5e10).",
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                }
+            },
+            "dependentSchemas": {
+                "propagationDelay": {
+                    "not": {
+                        "anyOf": [
+                            {
+                                "required": [
+                                    "propagationDelayTurnOn"
+                                ]
+                            },
+                            {
+                                "required": [
+                                    "propagationDelayTurnOff"
+                                ]
+                            }
+                        ]
+                    }
                 }
             }
         },
@@ -2784,17 +2878,16 @@
             "additionalProperties": false,
             "properties": {
                 "startThreshold": {
-                    "description": "Turn-on (VCC rising) threshold, in volts.",
-                    "type": "number"
+                    "description": "Turn-on (VCC rising) threshold, in volts. A number (older form) or a minimum / typical / maximum band.",
+                    "$ref": "#/$defs/numberOrBand"
                 },
                 "stopThreshold": {
-                    "description": "Turn-off (VCC falling) threshold, in volts.",
-                    "type": "number"
+                    "description": "Turn-off (VCC falling) threshold, in volts. A number (older form) or a minimum / typical / maximum band.",
+                    "$ref": "#/$defs/numberOrBand"
                 },
                 "hysteresisVoltage": {
-                    "description": "startThreshold minus stopThreshold, in V, on a sheet that prints one threshold and the difference (LM5175 BOOT-SW: 2.73 V falling, 0.28 V). Never next to both thresholds.",
-                    "type": "number",
-                    "minimum": 0
+                    "description": "startThreshold minus stopThreshold, in V, on a sheet that prints one threshold and the difference (LM5175 BOOT-SW: 2.73 V falling, 0.28 V). Never next to both thresholds. A number (older form) or a minimum / typical / maximum band.",
+                    "$ref": "#/$defs/nonNegativeNumberOrBand"
                 },
                 "refreshThreshold": {
                     "description": "Side floating only: below this bootstrap voltage the part forces a low-side pulse to recharge the bootstrap capacitor of a held-on high side, in V (LM5175: 4.45 V). Absent = not printed.",
@@ -2996,13 +3089,12 @@
                     "minimum": 0
                 },
                 "shutdownCurrent": {
-                    "description": "Input current with the enable pin de-asserted, in amperes (only for parts with an enable pin — the pin itself is a pins[] row, function 'enable').",
-                    "type": "number",
-                    "minimum": 0
+                    "description": "Input current with the enable pin de-asserted, in amperes (only for parts with an enable pin — the pin itself is a pins[] row, function 'enable'). A number (older form) or a minimum / typical / maximum band.",
+                    "$ref": "#/$defs/nonNegativeNumberOrBand"
                 },
                 "psrr": {
-                    "description": "Power-supply rejection ratio, in dB, specified at psrrFrequency (LT3045 76 dB at 1 MHz; TPS7A47 82 dB at 100 Hz).",
-                    "type": "number"
+                    "description": "Power-supply rejection ratio, in dB, specified at psrrFrequency (LT3045 76 dB at 1 MHz; TPS7A47 82 dB at 100 Hz). A number (older form) or a minimum / typical / maximum band.",
+                    "$ref": "#/$defs/numberOrBand"
                 },
                 "psrrFrequency": {
                     "description": "Frequency at which psrr is specified, in Hz.",
@@ -3010,13 +3102,167 @@
                     "minimum": 0
                 },
                 "outputNoise": {
-                    "description": "Integrated RMS output noise, in volts, over outputNoiseBand (LT3045 0.8e-6 V over 10 Hz..100 kHz).",
-                    "type": "number",
-                    "minimum": 0
+                    "description": "Integrated RMS output noise, in volts, over outputNoiseBand (LT3045 0.8e-6 V over 10 Hz..100 kHz). A number (older form) or a minimum / typical / maximum band.",
+                    "$ref": "#/$defs/nonNegativeNumberOrBand"
                 },
                 "outputNoiseBand": {
                     "description": "Integration band over which outputNoise is specified, in Hz (typically minimum 10, maximum 1e5).",
                     "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
+                },
+                "lineRegulation": {
+                    "description": "Printed line-regulation rows, one per printed condition.",
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                        "$ref": "#/$defs/lineRegulationPoint"
+                    }
+                },
+                "loadRegulation": {
+                    "description": "Printed load-regulation rows, one per printed condition.",
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                        "$ref": "#/$defs/loadRegulationPoint"
+                    }
+                },
+                "outputVoltageLimits": {
+                    "description": "Printed limits of the output voltage of a fixed part, one row per printed condition (KA78L05A: 4.8 / 5.0 / 5.2 V at 25 degC; 4.75 / 5.25 V over line and load). outputVoltage keeps the factory-set value.",
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                        "$ref": "#/$defs/voltageLimitPoint"
+                    }
+                },
+                "relativeOutputNoise": {
+                    "description": "Output noise printed per volt of output, in V rms per V (78L-type sheets: 40 uV/Vo = 4e-5), over outputNoiseBand. outputNoise is the absolute figure.",
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance",
+                    "properties": {
+                        "minimum": {
+                            "minimum": 0
+                        },
+                        "nominal": {
+                            "minimum": 0
+                        },
+                        "maximum": {
+                            "minimum": 0
+                        }
+                    }
+                },
+                "minimumLoadCurrent": {
+                    "description": "Smallest load current at which the part regulates, in A (adjustable three-terminal regulators).",
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance",
+                    "properties": {
+                        "minimum": {
+                            "minimum": 0
+                        },
+                        "nominal": {
+                            "minimum": 0
+                        },
+                        "maximum": {
+                            "minimum": 0
+                        }
+                    }
+                },
+                "adjustPinCurrent": {
+                    "description": "Current out of the adjustment pin of an adjustable part, in A, as a magnitude.",
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance",
+                    "properties": {
+                        "minimum": {
+                            "minimum": 0
+                        },
+                        "nominal": {
+                            "minimum": 0
+                        },
+                        "maximum": {
+                            "minimum": 0
+                        }
+                    }
+                },
+                "inputOutputDifferentialAbsoluteMax": {
+                    "description": "Absolute-maximum input-to-output voltage difference, in V, as a magnitude (LM337: 40 V), on a sheet that rates the difference and not the input.",
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                },
+                "outputs": {
+                    "description": "The outputs of a part with more than one regulator (dual LDOs: NCP151, NCV8152), one entry per output. Used INSTEAD of the per-output fields of this block, which then stay absent; what the outputs share (supply range, quiescent current) stays where it is.",
+                    "type": "array",
+                    "minItems": 2,
+                    "items": {
+                        "$ref": "#/$defs/linearRegulatorOutput"
+                    }
+                }
+            },
+            "dependentSchemas": {
+                "outputs": {
+                    "not": {
+                        "anyOf": [
+                            {
+                                "required": [
+                                    "outputType"
+                                ]
+                            },
+                            {
+                                "required": [
+                                    "outputVoltage"
+                                ]
+                            },
+                            {
+                                "required": [
+                                    "adjustableRange"
+                                ]
+                            },
+                            {
+                                "required": [
+                                    "maxOutputCurrent"
+                                ]
+                            },
+                            {
+                                "required": [
+                                    "dropoutVoltage"
+                                ]
+                            },
+                            {
+                                "required": [
+                                    "dropoutVoltageTestCurrent"
+                                ]
+                            },
+                            {
+                                "required": [
+                                    "psrr"
+                                ]
+                            },
+                            {
+                                "required": [
+                                    "psrrFrequency"
+                                ]
+                            },
+                            {
+                                "required": [
+                                    "outputNoise"
+                                ]
+                            },
+                            {
+                                "required": [
+                                    "outputNoiseBand"
+                                ]
+                            },
+                            {
+                                "required": [
+                                    "lineRegulation"
+                                ]
+                            },
+                            {
+                                "required": [
+                                    "loadRegulation"
+                                ]
+                            },
+                            {
+                                "required": [
+                                    "outputVoltageLimits"
+                                ]
+                            }
+                        ]
+                    }
                 }
             }
         },
@@ -3026,9 +3272,8 @@
             "additionalProperties": false,
             "properties": {
                 "currentLimit": {
-                    "description": "Active current-limit set point, in amperes.",
-                    "type": "number",
-                    "minimum": 0
+                    "description": "Active current-limit set point, in amperes. A number (older form) or a minimum / typical / maximum band.",
+                    "$ref": "#/$defs/nonNegativeNumberOrBand"
                 },
                 "circuitBreakerThreshold": {
                     "description": "Fast circuit-breaker sense-voltage threshold, in volts.",
@@ -3046,7 +3291,7 @@
                     "minimum": 0
                 },
                 "onResistance": {
-                    "description": "Integrated FET on-resistance, in ohms (eFuse).",
+                    "description": "Integrated FET on-resistance, in ohms, as one number without its conditions (older form). A record written from a sheet states onResistancePoints, never both.",
                     "type": "number",
                     "minimum": 0
                 },
@@ -3086,6 +3331,43 @@
                 "currentSenseRatio": {
                     "description": "Ratio of load current to the current a sense output sources (k_ILIS = I_LOAD / I_SENSE, dimensionless; protected high-side switches): typical in nominal, bounds in minimum / maximum. A current-OUTPUT sense pin; a voltage-output monitor is currentMonitorGain (V/A).",
                     "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
+                },
+                "onResistancePoints": {
+                    "description": "Printed on-resistance of the integrated switch, one row per printed condition (input voltage, temperature, load current as drainCurrent): FPF1038 20 / 24 mohm at VIN = 5.5 V, 21 / 25 mohm at 4.5 V.",
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                        "$ref": "#/$defs/onResistancePoint"
+                    }
+                },
+                "continuousCurrent": {
+                    "description": "Rated maximum continuous current through the switch, in A (FPF1038: 3.5 A).",
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                },
+                "currentLimitRange": {
+                    "description": "Range over which the circuit can set the current limit, in A: lowest in minimum, highest in maximum (FPF2165: 0.15 to 1.5 A). currentLimit is the limit of a part that fixes it.",
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance",
+                    "properties": {
+                        "minimum": {
+                            "minimum": 0
+                        },
+                        "nominal": {
+                            "minimum": 0
+                        },
+                        "maximum": {
+                            "minimum": 0
+                        }
+                    }
+                }
+            },
+            "dependentSchemas": {
+                "onResistancePoints": {
+                    "not": {
+                        "required": [
+                            "onResistance"
+                        ]
+                    }
                 }
             }
         },
@@ -3142,12 +3424,12 @@
             "additionalProperties": false,
             "properties": {
                 "entryThreshold": {
-                    "description": "Feedback voltage at which burst mode is entered, in volts.",
-                    "type": "number"
+                    "description": "Feedback voltage at which burst mode is entered, in volts. A number (older form) or a minimum / typical / maximum band.",
+                    "$ref": "#/$defs/numberOrBand"
                 },
                 "exitThreshold": {
-                    "description": "Feedback voltage at which burst mode is exited, in volts.",
-                    "type": "number"
+                    "description": "Feedback voltage at which burst mode is exited, in volts. A number (older form) or a minimum / typical / maximum band.",
+                    "$ref": "#/$defs/numberOrBand"
                 },
                 "programmable": {
                     "description": "True if the burst threshold is externally programmable.",
@@ -3267,6 +3549,10 @@
                             { "contains": { "properties": { "role": { "const": "clamp" } } }, "minContains": 0, "maxContains": 1 }
                         ]
                     }
+                },
+                "ratings": {
+                    "description": "Ratings of the integrated FET, on a part whose record does not list switches[]; a part listing switches[] states them per switch.",
+                    "$ref": "#/$defs/integratedFetRatings"
                 }
             },
             "allOf": [
@@ -3293,6 +3579,14 @@
                 },
                 "drainCurrent": {
                     "description": "Drain current of the row, in A.",
+                    "type": "number"
+                },
+                "inputVoltage": {
+                    "description": "Input voltage of the row, in V, on a part whose sheet states R_ON at an input voltage (load switches: FPF1038 at VIN = 5.5 V and 4.5 V).",
+                    "type": "number"
+                },
+                "ambientTemperature": {
+                    "description": "Ambient temperature of the row, in degrees Celsius, on a sheet that states TA and not TJ.",
                     "type": "number"
                 }
             },
@@ -3369,6 +3663,10 @@
                         "current": { "description": "Leakage current, in A.", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" },
                         "voltage": { "description": "Voltage across the off switch for the printed row, in V.", "type": "number", "exclusiveMinimum": 0 }
                     }
+                },
+                "ratings": {
+                    "description": "Printed ratings of this switch.",
+                    "$ref": "#/$defs/integratedFetRatings"
                 }
             },
             "allOf": [
@@ -3817,7 +4115,82 @@
                 "resetDelay": { "description": "Time the reset stays active after the supply has recovered, in s (Maxim MAX823 reset timeout 140 / 200 / 280 ms).", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" },
                 "monitoredSupplies": { "description": "Number of supplies the part monitors.", "type": "integer", "minimum": 1 },
                 "outputType": { "description": "Reset outputs of the part: active level and output stage, one entry per different output (ADM6321 has two).", "type": "array", "minItems": 1, "uniqueItems": true,
-                                "items": { "type": "string", "enum": [ "activeLowOpenDrain", "activeLowPushPull", "activeHighPushPull" ] } }
+                                "items": { "type": "string", "enum": [ "activeLowOpenDrain", "activeLowPushPull", "activeHighPushPull" ] } },
+                "kind": {
+                    "description": "What the part supervises with. voltageMonitor = releases reset from a supply threshold (threshold, resetDelay); watchdog = expects a periodic pulse; sequencer = enables rails in order; resetTimer = asserts reset after its input has been held for a set time (push-button reset: FT7522, TPS3420), described in resetTimer.",
+                    "type": "string",
+                    "enum": [
+                        "voltageMonitor",
+                        "watchdog",
+                        "sequencer",
+                        "resetTimer"
+                    ]
+                },
+                "thresholdHysteresis": {
+                    "description": "Hysteresis of threshold, in V (KA75330: 30 / 50 / 100 mV).",
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance",
+                    "properties": {
+                        "minimum": {
+                            "minimum": 0
+                        },
+                        "nominal": {
+                            "minimum": 0
+                        },
+                        "maximum": {
+                            "minimum": 0
+                        }
+                    }
+                },
+                "resetTimer": {
+                    "description": "Timing of a reset timer (kind resetTimer).",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "minProperties": 1,
+                    "properties": {
+                        "inputHoldTime": {
+                            "description": "Time the input must stay asserted before the reset output acts, in s (FT7522 tPHL1: 6.0 / 7.5 / 9.0 s).",
+                            "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance",
+                            "properties": {
+                                "minimum": {
+                                    "minimum": 0
+                                },
+                                "nominal": {
+                                    "minimum": 0
+                                },
+                                "maximum": {
+                                    "minimum": 0
+                                }
+                            }
+                        },
+                        "resetPulseWidth": {
+                            "description": "Width of the reset pulse the part then puts out, in s (FT7522 tREC: 320 / 400 / 480 ms). Not resetDelay, which counts from the recovery of a supply.",
+                            "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance",
+                            "properties": {
+                                "minimum": {
+                                    "minimum": 0
+                                },
+                                "nominal": {
+                                    "minimum": 0
+                                },
+                                "maximum": {
+                                    "minimum": 0
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "dependentSchemas": {
+                "resetTimer": {
+                    "required": [
+                        "kind"
+                    ],
+                    "properties": {
+                        "kind": {
+                            "const": "resetTimer"
+                        }
+                    }
+                }
             }
         },
         "protection": {
@@ -3832,25 +4205,23 @@
                     "$ref": "./utils.json#/$defs/controllerProtectionKind"
                 },
                 "threshold": {
-                    "description": "Trip threshold in native units of the monitored quantity (V for voltage-class, A for current-class, degC for temperature, fraction for duty-class).",
-                    "type": "number"
+                    "description": "Trip threshold in native units of the monitored quantity (V for voltage-class, A for current-class, degC for temperature, fraction for duty-class). A number (older form) or a minimum / typical / maximum band.",
+                    "$ref": "#/$defs/numberOrBand"
                 },
                 "hysteresis": {
-                    "description": "Hysteresis, in the same units as threshold.",
-                    "type": "number"
+                    "description": "Hysteresis, in the same units as threshold (a fraction beside relativeThreshold). A number (older form) or a minimum / typical / maximum band.",
+                    "$ref": "#/$defs/numberOrBand"
                 },
                 "mode": {
                     "$ref": "./utils.json#/$defs/protectionMode"
                 },
                 "restartDelay": {
-                    "description": "Auto-restart / hiccup delay before re-engagement, in seconds.",
-                    "type": "number",
-                    "minimum": 0
+                    "description": "Auto-restart / hiccup delay before re-engagement, in seconds. A number (older form) or a minimum / typical / maximum band.",
+                    "$ref": "#/$defs/nonNegativeNumberOrBand"
                 },
                 "responseTime": {
-                    "description": "Trip-to-action response time, in seconds (fast OCP / desat / eFuse, < 100 ns class).",
-                    "type": "number",
-                    "minimum": 0
+                    "description": "Trip-to-action response time, in seconds (fast OCP / desat / eFuse, < 100 ns class). A number (older form) or a minimum / typical / maximum band.",
+                    "$ref": "#/$defs/nonNegativeNumberOrBand"
                 },
                 "rail": {
                     "description": "Which rail/node the event monitors (disambiguates OVP/UVP without doubling the kind enum).",
@@ -3871,10 +4242,62 @@
                         "negativePin": { "description": "As in datasheetInfo.pins[].name.", "type": "string", "minLength": 1 },
                         "threshold": { "description": "Printed trip voltage, in V, signed as V(positivePin) - V(negativePin).", "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance" }
                     }
+                },
+                "relativeThreshold": {
+                    "description": "A trip level the sheet prints as a percentage of one of the part's own voltages and not in volts (FAN2106 over-voltage 110 / 115 / 120 % of VOUT, under-voltage 68 / 73 / 78 %). Used instead of threshold, which stays in volts.",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                        "fraction",
+                        "of"
+                    ],
+                    "properties": {
+                        "fraction": {
+                            "description": "The level as a fraction of the voltage named in `of` (1.15 = 115 %).",
+                            "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance",
+                            "properties": {
+                                "minimum": {
+                                    "exclusiveMinimum": 0
+                                },
+                                "nominal": {
+                                    "exclusiveMinimum": 0
+                                },
+                                "maximum": {
+                                    "exclusiveMinimum": 0
+                                }
+                            }
+                        },
+                        "of": {
+                            "description": "outputVoltage = the regulated output (the set point of the circuit); referenceVoltage = electrical.referenceVoltage, as seen on the feedback pin.",
+                            "type": "string",
+                            "enum": [
+                                "outputVoltage",
+                                "referenceVoltage"
+                            ]
+                        }
+                    }
                 }
             },
             "if": { "required": [ "senseVoltage" ] },
-            "then": { "properties": { "kind": { "enum": [ "ocp", "scp" ] } }, "not": { "required": [ "threshold" ] } }
+            "then": { "properties": { "kind": { "enum": [ "ocp", "scp" ] } }, "not": { "required": [ "threshold" ] } },
+            "dependentSchemas": {
+                "relativeThreshold": {
+                    "not": {
+                        "anyOf": [
+                            {
+                                "required": [
+                                    "threshold"
+                                ]
+                            },
+                            {
+                                "required": [
+                                    "senseVoltage"
+                                ]
+                            }
+                        ]
+                    }
+                }
+            }
         },
         "pin": {
             "description": "One pin of the controller — the shared PEAS pin base (hoisted 2026-08: the former CTAS-local {number, name, function} shape and the controllerPinFunction vocabulary now live in PEAS utils as pin/pinFunction, so a controller's 'ground' is machine-comparable with every other family's). The (pin, name, function) triple is canonical and unique within a part; CTAS additionally requires name (the stencil wires by it).",
@@ -4048,6 +4471,106 @@
                         },
                         "thermalResistanceJunctionCase": {
                             "$ref": "https://psma.com/peas/utils.json#/$defs/datasheetInfoThermalSemiconductor/properties/thermalResistanceJunctionCase"
+                        },
+                        "byPackage": {
+                            "description": "Thermal resistances per package and board condition, for a sheet that prints more than one set (KA78L05A: 225 K/W in SOT-89, 160 K/W in 8-SOIC; FPF1038: 85 K/W and 110 K/W on two boards). thermalResistanceJunctionAmbient / JunctionCase stay the figures of a sheet with one set. A figure printed in a column headed Value or Ratings (no Min / Typ / Max) is the nominal.",
+                            "type": "array",
+                            "minItems": 1,
+                            "items": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": [
+                                    "package"
+                                ],
+                                "anyOf": [
+                                    {
+                                        "required": [
+                                            "junctionToAmbient"
+                                        ]
+                                    },
+                                    {
+                                        "required": [
+                                            "junctionToCase"
+                                        ]
+                                    },
+                                    {
+                                        "required": [
+                                            "junctionToBoard"
+                                        ]
+                                    },
+                                    {
+                                        "required": [
+                                            "junctionToLead"
+                                        ]
+                                    },
+                                    {
+                                        "required": [
+                                            "junctionToTopCharacterization"
+                                        ]
+                                    },
+                                    {
+                                        "required": [
+                                            "junctionToBoardCharacterization"
+                                        ]
+                                    }
+                                ],
+                                "properties": {
+                                    "package": {
+                                        "$ref": "./utils.json#/$defs/packageType"
+                                    },
+                                    "boardLayers": {
+                                        "description": "Test board of the row, by its copper layers: 1s = one signal layer (JEDEC low-K), 2s = two signal layers, 1s2p / 2s2p = one or two signal layers and two planes (JEDEC high-K).",
+                                        "type": "string",
+                                        "enum": [
+                                            "1s",
+                                            "2s",
+                                            "1s2p",
+                                            "2s2p"
+                                        ]
+                                    },
+                                    "testMethod": {
+                                        "description": "How the row was measured, when the sheet prints two methods on one board: stillAir = JEDEC natural convection; coldPlate = board on a cold plate (FPF1038: 85 K/W and 110 K/W on the same 2S2P board).",
+                                        "type": "string",
+                                        "enum": [
+                                            "stillAir",
+                                            "coldPlate"
+                                        ]
+                                    },
+                                    "thermalVias": {
+                                        "description": "True if the row's board has thermal vias under the part, false if the sheet says it has none.",
+                                        "type": "boolean"
+                                    },
+                                    "copperArea": {
+                                        "description": "Copper area of the row's board connected to the part, in m2, when the sheet states it.",
+                                        "type": "number",
+                                        "exclusiveMinimum": 0
+                                    },
+                                    "junctionToAmbient": {
+                                        "description": "Junction-to-ambient thermal resistance, in K/W. Typical in nominal, printed maximum in maximum.",
+                                        "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
+                                    },
+                                    "junctionToCase": {
+                                        "description": "Junction-to-case thermal resistance, in K/W. Typical in nominal, printed maximum in maximum.",
+                                        "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
+                                    },
+                                    "junctionToBoard": {
+                                        "description": "Junction-to-board thermal resistance, in K/W. Typical in nominal, printed maximum in maximum.",
+                                        "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
+                                    },
+                                    "junctionToLead": {
+                                        "description": "Junction-to-lead thermal resistance, in K/W. Typical in nominal, printed maximum in maximum.",
+                                        "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
+                                    },
+                                    "junctionToTopCharacterization": {
+                                        "description": "Junction-to-top characterization parameter psi-JT, in K/W. Typical in nominal, printed maximum in maximum.",
+                                        "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
+                                    },
+                                    "junctionToBoardCharacterization": {
+                                        "description": "Junction-to-board characterization parameter psi-JB, in K/W. Typical in nominal, printed maximum in maximum.",
+                                        "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -4119,6 +4642,418 @@
                     "type": "array",
                     "items": {
                         "$ref": "https://psma.com/peas/utils.json#/$defs/complianceTarget"
+                    }
+                }
+            }
+        },
+        "numberOrBand": {
+            "description": "A printed value with its limits, any sign: the PEAS dimensionWithTolerance of the printed row: the Typ column in nominal, the Min and Max columns in minimum and maximum; a value printed only in the Max column is {\"maximum\": x} alone, never a nominal. A bare number is the older form, kept so that records written before the band stay valid: it does not say which column it came from. A record written from a sheet states the band.",
+            "oneOf": [
+                {
+                    "type": "number"
+                },
+                {
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
+                }
+            ]
+        },
+        "nonNegativeNumberOrBand": {
+            "description": "A printed value with its limits, never negative: the PEAS dimensionWithTolerance of the printed row: the Typ column in nominal, the Min and Max columns in minimum and maximum; a value printed only in the Max column is {\"maximum\": x} alone, never a nominal. A bare number is the older form, kept so that records written before the band stay valid: it does not say which column it came from. A record written from a sheet states the band.",
+            "oneOf": [
+                {
+                    "type": "number",
+                    "minimum": 0
+                },
+                {
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance",
+                    "properties": {
+                        "minimum": {
+                            "minimum": 0
+                        },
+                        "nominal": {
+                            "minimum": 0
+                        },
+                        "maximum": {
+                            "minimum": 0
+                        }
+                    }
+                }
+            ]
+        },
+        "fractionNumberOrBand": {
+            "description": "A printed fraction 0..1 with its limits: the PEAS dimensionWithTolerance of the printed row: the Typ column in nominal, the Min and Max columns in minimum and maximum; a value printed only in the Max column is {\"maximum\": x} alone, never a nominal. A bare number is the older form, kept so that records written before the band stay valid: it does not say which column it came from. A record written from a sheet states the band.",
+            "oneOf": [
+                {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                },
+                {
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance",
+                    "properties": {
+                        "minimum": {
+                            "minimum": 0,
+                            "maximum": 1
+                        },
+                        "nominal": {
+                            "minimum": 0,
+                            "maximum": 1
+                        },
+                        "maximum": {
+                            "minimum": 0,
+                            "maximum": 1
+                        }
+                    }
+                }
+            ]
+        },
+        "regulatorTestConditions": {
+            "description": "The printed test conditions of one regulator row. Each is a PEAS dimensionWithTolerance: a swept range in minimum / maximum (8 V <= VI <= 20 V), one fixed value in nominal (TJ = 25 degC). Only what the row prints.",
+            "type": "object",
+            "additionalProperties": false,
+            "minProperties": 1,
+            "properties": {
+                "inputVoltage": {
+                    "description": "Input (supply) voltage of the row, in V, signed like electrical.supplyVoltage.",
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
+                },
+                "inputOutputDifferential": {
+                    "description": "Input voltage minus output voltage of the row, in V, on a sheet that states the row this way (adjustable regulators: 3 V <= VI - VO <= 40 V).",
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
+                },
+                "outputCurrent": {
+                    "description": "Load current of the row, in A.",
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance",
+                    "properties": {
+                        "minimum": {
+                            "minimum": 0
+                        },
+                        "nominal": {
+                            "minimum": 0
+                        },
+                        "maximum": {
+                            "minimum": 0
+                        }
+                    }
+                },
+                "junctionTemperature": {
+                    "description": "Junction temperature of the row, in degC.",
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
+                },
+                "ambientTemperature": {
+                    "description": "Ambient temperature of the row, in degC.",
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
+                }
+            }
+        },
+        "lineRegulationPoint": {
+            "description": "One printed line-regulation row: exactly one form of the change, and the row's test conditions.",
+            "type": "object",
+            "additionalProperties": false,
+            "oneOf": [
+                {
+                    "required": [
+                        "outputVoltageChange"
+                    ]
+                },
+                {
+                    "required": [
+                        "relativeOutputVoltageChange"
+                    ]
+                },
+                {
+                    "required": [
+                        "outputVoltageChangePerVolt"
+                    ]
+                },
+                {
+                    "required": [
+                        "relativeOutputVoltageChangePerVolt"
+                    ]
+                }
+            ],
+            "properties": {
+                "outputVoltageChange": {
+                    "description": "Change of the output voltage over the row's input-voltage sweep, in V (KA78L05A: 8 / 150 mV). The change is stated as printed: the Typ column in nominal, the Max column in maximum, as a magnitude unless the sheet prints a sign.",
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
+                },
+                "relativeOutputVoltageChange": {
+                    "description": "The same change as a fraction of the output voltage (0.01 = 1 %), on a sheet that prints a percentage.",
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
+                },
+                "outputVoltageChangePerVolt": {
+                    "description": "Change of the output voltage per volt of input change, in V/V.",
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
+                },
+                "relativeOutputVoltageChangePerVolt": {
+                    "description": "Change per volt of input change as a fraction of the output voltage, in 1/V (0.001 = 0.1 %/V).",
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
+                },
+                "conditions": {
+                    "$ref": "#/$defs/regulatorTestConditions"
+                }
+            }
+        },
+        "loadRegulationPoint": {
+            "description": "One printed load-regulation row: exactly one form of the change, and the row's test conditions.",
+            "type": "object",
+            "additionalProperties": false,
+            "oneOf": [
+                {
+                    "required": [
+                        "outputVoltageChange"
+                    ]
+                },
+                {
+                    "required": [
+                        "relativeOutputVoltageChange"
+                    ]
+                },
+                {
+                    "required": [
+                        "outputVoltageChangePerAmpere"
+                    ]
+                },
+                {
+                    "required": [
+                        "relativeOutputVoltageChangePerAmpere"
+                    ]
+                }
+            ],
+            "properties": {
+                "outputVoltageChange": {
+                    "description": "Change of the output voltage over the row's load-current sweep, in V (KA78L05A: 8 / 150 mV). The change is stated as printed: the Typ column in nominal, the Max column in maximum, as a magnitude unless the sheet prints a sign.",
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
+                },
+                "relativeOutputVoltageChange": {
+                    "description": "The same change as a fraction of the output voltage (0.01 = 1 %), on a sheet that prints a percentage.",
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
+                },
+                "outputVoltageChangePerAmpere": {
+                    "description": "Change of the output voltage per ampere of load change, in V/A.",
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
+                },
+                "relativeOutputVoltageChangePerAmpere": {
+                    "description": "Change per ampere of load change as a fraction of the output voltage, in 1/A (0.001 = 0.1 %/A).",
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
+                },
+                "conditions": {
+                    "$ref": "#/$defs/regulatorTestConditions"
+                }
+            }
+        },
+        "voltageLimitPoint": {
+            "description": "One printed accuracy row of an output or reference voltage: exactly one form of the limits, and the conditions the row holds over (a 25 degC row and a full-temperature row are two entries).",
+            "type": "object",
+            "additionalProperties": false,
+            "oneOf": [
+                {
+                    "required": [
+                        "voltage"
+                    ]
+                },
+                {
+                    "required": [
+                        "deviation"
+                    ]
+                },
+                {
+                    "required": [
+                        "relativeDeviation"
+                    ]
+                }
+            ],
+            "properties": {
+                "voltage": {
+                    "description": "The voltage itself with its printed limits, in V, signed like the slot it belongs to (KA78L05A at 25 degC: 4.8 / 5.0 / 5.2 V).",
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
+                },
+                "deviation": {
+                    "description": "Printed limits as a deviation from the nominal voltage, in V (NCP151, outputs of 2 V and below: -0.04 to +0.04).",
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
+                },
+                "relativeDeviation": {
+                    "description": "Printed limits as a fraction of the nominal voltage (NCV8152 above 2 V: -0.028 to +0.028).",
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
+                },
+                "conditions": {
+                    "$ref": "#/$defs/regulatorTestConditions"
+                }
+            }
+        },
+        "referenceOutput": {
+            "description": "A reference voltage the part puts out on a pin for the circuit to use (the VREF pin of a UC384x-type PWM controller: 5 V, loaded by the timing network). Not the internal reference the feedback is compared with, which is electrical.referenceVoltage (2.5 V on the same parts).",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "voltage"
+            ],
+            "properties": {
+                "voltage": {
+                    "description": "Voltage on the reference pin, in V (KA3844B: 4.90 / 5.00 / 5.10 V at 25 degC, 1 mA).",
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
+                },
+                "voltageLimits": {
+                    "description": "Further printed accuracy rows of the reference pin (over line, load and temperature).",
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                        "$ref": "#/$defs/voltageLimitPoint"
+                    }
+                },
+                "lineRegulation": {
+                    "description": "Printed line-regulation rows, one per printed condition.",
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                        "$ref": "#/$defs/lineRegulationPoint"
+                    }
+                },
+                "loadRegulation": {
+                    "description": "Printed load-regulation rows, one per printed condition.",
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                        "$ref": "#/$defs/loadRegulationPoint"
+                    }
+                },
+                "maximumCurrent": {
+                    "description": "Rated current the reference pin can supply, in A.",
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance",
+                    "properties": {
+                        "minimum": {
+                            "minimum": 0
+                        },
+                        "nominal": {
+                            "minimum": 0
+                        },
+                        "maximum": {
+                            "minimum": 0
+                        }
+                    }
+                },
+                "shortCircuitCurrent": {
+                    "description": "Current of the reference pin shorted to ground, in A, as a magnitude (KA3844B: 100 / 180 mA).",
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance",
+                    "properties": {
+                        "minimum": {
+                            "minimum": 0
+                        },
+                        "nominal": {
+                            "minimum": 0
+                        },
+                        "maximum": {
+                            "minimum": 0
+                        }
+                    }
+                }
+            }
+        },
+        "linearRegulatorOutput": {
+            "description": "One output of a multi-output linear regulator: the same fields as the one-output block, per output.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "output"
+            ],
+            "properties": {
+                "output": {
+                    "description": "Number of the output as the sheet numbers it (OUT1 = 1, OUT2 = 2).",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "outputType": {
+                    "$ref": "#/$defs/linearRegulator/properties/outputType"
+                },
+                "outputVoltage": {
+                    "$ref": "#/$defs/linearRegulator/properties/outputVoltage"
+                },
+                "adjustableRange": {
+                    "$ref": "#/$defs/linearRegulator/properties/adjustableRange"
+                },
+                "maxOutputCurrent": {
+                    "$ref": "#/$defs/linearRegulator/properties/maxOutputCurrent"
+                },
+                "dropoutVoltage": {
+                    "$ref": "#/$defs/linearRegulator/properties/dropoutVoltage"
+                },
+                "dropoutVoltageTestCurrent": {
+                    "$ref": "#/$defs/linearRegulator/properties/dropoutVoltageTestCurrent"
+                },
+                "psrr": {
+                    "$ref": "#/$defs/linearRegulator/properties/psrr"
+                },
+                "psrrFrequency": {
+                    "$ref": "#/$defs/linearRegulator/properties/psrrFrequency"
+                },
+                "outputNoise": {
+                    "$ref": "#/$defs/linearRegulator/properties/outputNoise"
+                },
+                "outputNoiseBand": {
+                    "$ref": "#/$defs/linearRegulator/properties/outputNoiseBand"
+                },
+                "lineRegulation": {
+                    "$ref": "#/$defs/linearRegulator/properties/lineRegulation"
+                },
+                "loadRegulation": {
+                    "$ref": "#/$defs/linearRegulator/properties/loadRegulation"
+                },
+                "outputVoltageLimits": {
+                    "$ref": "#/$defs/linearRegulator/properties/outputVoltageLimits"
+                }
+            }
+        },
+        "integratedFetRatings": {
+            "description": "Printed voltage and current ratings of an integrated power FET when no SAS record exists for it. Ratings only: capacitances, charges and switching times belong to a SAS mosfet record.",
+            "type": "object",
+            "additionalProperties": false,
+            "minProperties": 1,
+            "properties": {
+                "drainSourceBreakdownVoltage": {
+                    "description": "Drain-source breakdown voltage BV_DSS, in V: the guaranteed value in minimum (FSQ0365, FSL336LR: 650 V).",
+                    "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance",
+                    "properties": {
+                        "minimum": {
+                            "exclusiveMinimum": 0
+                        },
+                        "nominal": {
+                            "exclusiveMinimum": 0
+                        },
+                        "maximum": {
+                            "exclusiveMinimum": 0
+                        }
+                    }
+                },
+                "drainCurrents": {
+                    "description": "Printed drain-current ratings, one row each.",
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                            "kind",
+                            "current"
+                        ],
+                        "properties": {
+                            "kind": {
+                                "description": "continuous = DC rating; pulsed = peak rating I_DM.",
+                                "type": "string",
+                                "enum": [
+                                    "continuous",
+                                    "pulsed"
+                                ]
+                            },
+                            "current": {
+                                "description": "Rated drain current, in A (FSQ0365 I_DM: 12 A).",
+                                "type": "number",
+                                "exclusiveMinimum": 0
+                            },
+                            "caseTemperature": {
+                                "description": "Case temperature of the row, in degC, when printed.",
+                                "type": "number"
+                            }
+                        }
                     }
                 }
             }

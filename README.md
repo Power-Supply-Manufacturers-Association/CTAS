@@ -62,6 +62,9 @@ examples/
   tlv75733p-ldo.json                 1 A fixed-output LDO (the linearRegulator capability sub-object)
   l7908cv-negative-fixed-regulator.json -8 V fixed negative regulator (signed output voltage)
   adp7182-negative-adjustable-ldo.json -1.22 V to -27 V adjustable negative LDO (signed ranges in numeric order)
+  fan2106-buck-two-input-rails.json  buck regulator with a power input beside VCC, printed bands, trip levels as a fraction of VOUT
+  ncv8152-dual-output-ldo.json       dual-output LDO (linearRegulator.outputs[], line / load regulation rows, thermal.byPackage)
+  fpf1038-load-switch.json           load switch (hotSwap.onResistancePoints[] with conditions, continuousCurrent)
   tps60403-q1-charge-pump-inverter.json 60 mA unregulated inverting charge pump (the chargePump capability sub-object)
   tps23753a-poe-pd-flyback.json      IEEE 802.3at Type 1 PoE PD with an on-die flyback controller (the poePd capability sub-object)
   tps2513-usb-charge-port.json       two-port USB dedicated-charging-port controller (the usbChargePort capability sub-object)

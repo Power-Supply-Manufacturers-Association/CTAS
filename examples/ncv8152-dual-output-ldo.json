@@ -1,0 +1,144 @@
+{
+  "inputs": {
+    "designRequirements": {
+      "name": "1.8 V and 1.5 V rails from a 3.3 V supply",
+      "category": "linearRegulator",
+      "supplyVoltageAvailable": {
+        "minimum": 3.0,
+        "maximum": 3.6,
+        "unit": "V"
+      }
+    }
+  },
+  "controller": {
+    "manufacturerInfo": {
+      "name": "onsemi",
+      "reference": "NCV8152MX180150TCG",
+      "datasheetUrl": "https://www.onsemi.com/download/data-sheet/pdf/ncv8152-d.pdf",
+      "datasheetInfo": {
+        "part": {
+          "partNumber": "NCV8152MX180150TCG",
+          "deviceType": "controller",
+          "case": "XDFN6"
+        },
+        "function": {
+          "category": "linearRegulator",
+          "channelCount": 2
+        },
+        "electrical": {
+          "supplyVoltage": {
+            "minimum": 1.9,
+            "maximum": 5.25
+          },
+          "supplyVoltageAbsoluteMax": 6.0,
+          "linearRegulator": {
+            "outputs": [
+              {
+                "output": 1,
+                "outputType": "fixed",
+                "outputVoltage": 1.8,
+                "maxOutputCurrent": 0.15,
+                "lineRegulation": [
+                  {
+                    "relativeOutputVoltageChangePerVolt": {
+                      "nominal": 0.0002,
+                      "maximum": 0.001
+                    },
+                    "conditions": {
+                      "inputVoltage": {
+                        "minimum": 2.5,
+                        "maximum": 5.0
+                      }
+                    }
+                  }
+                ],
+                "loadRegulation": [
+                  {
+                    "outputVoltageChange": {
+                      "nominal": 0.015,
+                      "maximum": 0.05
+                    },
+                    "conditions": {
+                      "outputCurrent": {
+                        "minimum": 0.001,
+                        "maximum": 0.15
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "output": 2,
+                "outputType": "fixed",
+                "outputVoltage": 1.5,
+                "maxOutputCurrent": 0.15,
+                "lineRegulation": [
+                  {
+                    "relativeOutputVoltageChangePerVolt": {
+                      "nominal": 0.0002,
+                      "maximum": 0.001
+                    },
+                    "conditions": {
+                      "inputVoltage": {
+                        "minimum": 2.5,
+                        "maximum": 5.0
+                      }
+                    }
+                  }
+                ],
+                "loadRegulation": [
+                  {
+                    "outputVoltageChange": {
+                      "nominal": 0.015,
+                      "maximum": 0.05
+                    },
+                    "conditions": {
+                      "outputCurrent": {
+                        "minimum": 0.001,
+                        "maximum": 0.15
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "thermal": {
+          "operatingTemperature": {
+            "minimum": -40.0,
+            "maximum": 125.0
+          },
+          "storageTemperature": {
+            "minimum": -55.0,
+            "maximum": 150.0
+          },
+          "maximumJunctionTemperature": 150.0,
+          "byPackage": [
+            {
+              "package": "XDFN6",
+              "junctionToAmbient": {
+                "nominal": 170.0
+              }
+            }
+          ]
+        },
+        "mechanical": {
+          "packageType": "XDFN6"
+        },
+        "provenance": [
+          {
+            "source": "manufacturerDatasheet",
+            "sourceName": "onsemi ncv8152-d datasheet",
+            "sourceUrl": "https://www.onsemi.com/download/data-sheet/pdf/ncv8152-d.pdf",
+            "retrievedDate": "2026-12-29",
+            "fields": [
+              "manufacturerInfo.datasheetInfo"
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "outputs": []
+}

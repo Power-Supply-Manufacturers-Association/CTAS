@@ -596,24 +596,112 @@ feedback source (external FB divider or internal VSET) and whether the mode may 
 
 Example: `tps62903-smartconfig.json` (all 16 rows of Table 7-1; the design straps 13.7 kΩ = row 6, 1 MHz forced PWM).
 
+## Bands and typed slots for printed limits (2026-12-31)
+
+A datasheet row prints up to three figures (Min, Typ, Max). Until 2026-12-31 most controller slots held one bare number,
+so the other printed figures were lost and nothing said which column the stored number came from. This change affects
+that in two ways. All values are SI.
+
+### 1. Slots that now take a band (33)
+
+Each slot below accepts **either** the older bare number **or** a PEAS `dimensionWithTolerance`
+(`$defs/numberOrBand`, `nonNegativeNumberOrBand`, `fractionNumberOrBand`). In the band the Typ column is `nominal`, the
+Min and Max columns are `minimum` and `maximum`; a value printed only in the Max column is `{"maximum": x}` alone, never
+a nominal. A bare number stays valid and does not say which column it came from; a record written from a sheet states
+the band. The schema does not compare the three figures with each other: a row is stored as printed.
+
+| Block | Slots | Unit | Example from a sheet |
+| --- | --- | --- | --- |
+| `electrical` | `quiescentCurrent`, `startupCurrent` | A | FPF1038 (fpf1038-d p5) I_Q 5.5 / 8.0 µA: `{"nominal": 5.5e-6, "maximum": 8e-6}`; KA3844B (ka3844b-d p5) start-up current 0.45 / 1 mA |
+| `electrical` | `maxDutyCycle` | fraction 0..1 | KA3844B (ka3844b-d p5) D(MAX) 47 / 48 / 50 %: `{"minimum": 0.47, "nominal": 0.48, "maximum": 0.5}` |
+| `electrical` | `minOnTime`, `minOffTime` | s | FAN2106 (fan2106-d p6) minimum on-time 50 / 65 ns: `{"nominal": 5e-8, "maximum": 6.5e-8}` |
+| `electrical.uvlo[]` | `startThreshold`, `stopThreshold`, `hysteresisVoltage` | V | KA3844B (p4) start 14.5 / 16.0 / 17.5 V, stop 8.5 / 10.0 / 11.5 V; FAN2106 rising V_CC 4.1 / 4.3 / 4.5 V |
+| `protections[]` | `threshold`, `hysteresis`, `restartDelay`, `responseTime` | V or A or °C (by `kind`), s | FAN2106 current limit 6 / 8 / 10 A |
+| `electrical.errorAmplifier` | `transconductance`, `openLoopGain`, `gainBandwidth`, `outputSourceCurrent`, `outputSinkCurrent` | S, dB, Hz, A, A | FAN2106 gain-bandwidth 12 / 15 MHz (Min / Typ): `{"minimum": 12e6, "nominal": 15e6}`; sourcing 1.5 / 2.2 mA |
+| `electrical.currentMode` | `maxThresholdVoltage` | V, signed | KA3844B (ka3844b-d p4) maximum input signal 0.9 / 1 / 1.1 V |
+| `electrical.burstMode` | `entryThreshold`, `exitThreshold` | V | FSQ0365 (fsq0365-d p6) V_BURH 0.45 / 0.55 / 0.65 V, V_BURL 0.25 / 0.35 / 0.45 V |
+| `electrical.gateDrive` | `sourceCurrentPeak`, `sinkCurrentPeak`, `riseTime`, `fallTime`, `propagationDelay`, `propagationDelayMatching`, `minPulseWidth`, `inputThresholdHigh`, `inputThresholdLow` | A, A, s, s, s, s, s, V, V | FAN8811 (fan8811-d p6) delay matching 2 / 10 ns: `{"nominal": 2e-9, "maximum": 1e-8}` |
+| `electrical.linearRegulator` | `shutdownCurrent`, `psrr`, `outputNoise` | A, dB, V rms | NCV8152 (ncv8152-d p4) shutdown current 0.1 / 1 µA |
+| `electrical.hotSwap` | `currentLimit` | A | the limit of a part that fixes it; the load switches read on 2026-12-31 all set it with a resistor (see `currentLimitRange`), so no sheet example yet |
+
+`linearRegulator.outputVoltage` stays one signed number (the factory-set value); its printed limits go to
+`outputVoltageLimits[]` below.
+
+### 2. New typed slots
+
+Conditions are typed fields, never text. `$defs/regulatorTestConditions` carries the test conditions of one regulator
+row, each a `dimensionWithTolerance`: `inputVoltage` (V), `inputOutputDifferential` (V), `outputCurrent` (A),
+`junctionTemperature` (°C), `ambientTemperature` (°C). A swept range is `minimum` / `maximum` (8 V ≤ V_I ≤ 20 V), one
+fixed value is `nominal` (T_J = 25 °C). Only what the row prints is stated.
+
+**Regulation and accuracy rows** (arrays, one entry per printed condition row):
+
+- **`$defs/lineRegulationPoint`** — exactly one of `outputVoltageChange` (V), `relativeOutputVoltageChange` (fraction of
+  V_OUT), `outputVoltageChangePerVolt` (V/V), `relativeOutputVoltageChangePerVolt` (1/V), plus `conditions`.
+  KA78L05A (ka78l05ai-d p4): "7 V ≤ V_I ≤ 20 V, 8 / 150 mV" is
+  `{"outputVoltageChange": {"nominal": 0.008, "maximum": 0.15}, "conditions": {"inputVoltage": {"minimum": 7, "maximum": 20}, "junctionTemperature": {"nominal": 25}}}`.
+  LM337 (lm337-d p2): "0.01 / 0.04 %/V" is `{"relativeOutputVoltageChangePerVolt": {"nominal": 1e-4, "maximum": 4e-4}, …}`.
+- **`$defs/loadRegulationPoint`** — exactly one of `outputVoltageChange` (V), `relativeOutputVoltageChange` (fraction),
+  `outputVoltageChangePerAmpere` (V/A), `relativeOutputVoltageChangePerAmpere` (1/A), plus `conditions`.
+  NCV8152 (p4): "I_OUT = 1 mA to 150 mA, 15 / 50 mV".
+- **`$defs/voltageLimitPoint`** — exactly one of `voltage` (V, the absolute limits), `deviation` (V from the set value),
+  `relativeDeviation` (fraction of the set value), plus `conditions`. A 25 °C row and a full-temperature row are two
+  entries. NCV8152 (p4): "V_OUT > 2 V: −2.8 / +2.8 %" is `{"relativeDeviation": {"minimum": -0.028, "maximum": 0.028}, …}`;
+  NCP151 (ncp151-d p3): "V_OUT(NOM) ≤ 2 V: −40 / +40 mV" is `{"deviation": {"minimum": -0.04, "maximum": 0.04}, …}`.
+
+| Slot | What it stores | Unit | Example from a sheet |
+| --- | --- | --- | --- |
+| `electrical.powerInputVoltage` (dWT) | operating range of the POWER input (VIN / PVIN) on a part whose control circuit has its own supply pin; `supplyVoltage` stays the control supply (VCC). Absent on a part with one input pin | V | FAN2106 (fan2106-d p5): V_IN 3 to 24 V beside V_CC 4.5 / 5.0 / 5.5 V |
+| `electrical.powerInputVoltageAbsoluteMax` | absolute maximum of that pin | V | FAN2106: V_IN to PGND 28 V (V_CC: 6 V, in `supplyVoltageAbsoluteMax`) |
+| `electrical.maxOnTime` (dWT) | longest on-time the part allows | s | FSQ0365 (fsq0365-d p7) t_ON.MAX1 10.5 / 12.0 / 13.5 µs; FSQ321 t_ON.MAX2 6.35 / 7.06 / 7.77 µs |
+| `electrical.maxOnTimeProgrammingResistance` | resistor value at which a resistor-programmed `maxOnTime` row is printed | Ω | FAN6961: R_MOT = 24 kΩ |
+| `electrical.referenceOutput` | a reference the part puts OUT on a pin for the circuit to use: `voltage`* (dWT), `voltageLimits[]`, `lineRegulation[]`, `loadRegulation[]`, `maximumCurrent` (dWT), `shortCircuitCurrent` (dWT, magnitude). **Not** `referenceVoltage`, which is the internal reference the feedback is compared with | V, A | KA3844B (ka3844b-d p4): V_REF 4.90 / 5.00 / 5.10 V, line 6 / 20 mV for 12 V ≤ V_CC ≤ 25 V, load 6 / 25 mV for 1 to 20 mA, short circuit 100 / 180 mA. On the same part `referenceVoltage` is 2.5 V |
+| `electrical.referenceVoltageLimits[]` (`voltageLimitPoint`) | limits of `referenceVoltage` per condition row, when the sheet prints more than one; `referenceVoltage` keeps the headline band | V | LM337 (lm337-d p2): −1.287 / −1.250 / −1.213 V at 25 °C, −1.30 / −1.25 / −1.20 V over temperature |
+| `linearRegulator.lineRegulation[]`, `loadRegulation[]` | the rows described above | see above | KA78L05A, LM337, NCV8152 |
+| `linearRegulator.outputVoltageLimits[]` (`voltageLimitPoint`) | printed limits of the output of a fixed part; `outputVoltage` keeps the set value | V or fraction | KA78L05A (p4): 4.8 / 5.0 / 5.2 V at T_J = 25 °C |
+| `linearRegulator.relativeOutputNoise` (dWT) | noise printed per volt of output, over `outputNoiseBand` | V rms per V | 78L-type sheets: 40 µV/V_O = `4e-5` |
+| `linearRegulator.minimumLoadCurrent` (dWT) | smallest load at which the part regulates | A | LM337 (p2): 1.5 / 6.0 mA for \|V_I − V_O\| ≤ 10 V |
+| `linearRegulator.adjustPinCurrent` (dWT) | current of the adjustment pin, as a magnitude | A | LM337 (p2): 65 / 100 µA |
+| `linearRegulator.inputOutputDifferentialAbsoluteMax` | absolute-maximum input-to-output difference, as a magnitude, on a sheet that rates the difference and not the input | V | LM337 (p2): 40 V |
+| `linearRegulator.outputs[]` (`$defs/linearRegulatorOutput`, at least 2) | the outputs of a part with more than one regulator: `output`* (integer, 1-based) and the per-output fields of the one-output block (`outputType`, `outputVoltage`, `adjustableRange`, `maxOutputCurrent`, `dropoutVoltage` + test current, `psrr` + frequency, `outputNoise` + band, `lineRegulation`, `loadRegulation`, `outputVoltageLimits`). Used INSTEAD of those fields of the block (the schema refuses both); what the outputs share stays where it is | per field | NCV8152MX180150TCG (ncv8152-d p16): 1.8 V and 1.5 V, 150 mA each; NCP151 |
+| `gateDrive.propagationDelayTurnOn`, `propagationDelayTurnOff` (dWT) | the two edges, on a sheet that prints them apart. Never next to `propagationDelay` (refused) | s | FAN8811 (fan8811-d p5): 30 / 45 ns on, 28 / 43 ns off; FAN3278 (fan3278-d p6): 45 / 70 ns on, 35 / 60 ns off |
+| `gateDrive.highSideOffsetVoltage` (dWT) | operating range of the floating return (HS / VS / SW pin) against ground; the minimum may be negative | V | FAN8811 (p4): −1 to 80 V; NCP51530 (ncp51530-d p6): −1 to 700 V |
+| `gateDrive.highSideOffsetVoltageAbsoluteMax`, `highSideSupplyVoltageAbsoluteMax` | absolute maximum of the floating return, and of the floating supply pin (HB / VB), against ground | V | FAN8811 (p4): 100 V and 100 V |
+| `gateDrive.switchNodeSlewRateMax` | highest slew rate of the floating return the part is specified for | V/s | FAN8811, NCP51530 (p1): 50 V/ns = `5e10` |
+| `gateDrive.channelConfiguration` value `isolatedSingle` | one driver channel behind an isolation barrier, usable on either side of a bridge. It is not a claim about where the driver sits in a circuit. The other values are unchanged: `singleLow` (one low-side channel, output referenced to power ground), `singleHigh` (one high-side channel, output referenced to a floating return that follows the switch node), `dualLow`, `dualHigh` (two such channels), `halfBridge` (one high-side and one low-side channel for one bridge leg). There is no value for two isolated channels | enum | NCD57001F (ncd57001f-d p1): "high-current single channel IGBT driver with internal galvanic isolation"; NCV57001 (ncv57001-d p1): the same sentence |
+| `hotSwap.onResistancePoints[]` (`$defs/onResistancePoint`, which gains `inputVoltage` V and `ambientTemperature` °C) | printed on-resistance of the integrated switch, one row per printed condition. Never next to `hotSwap.onResistance` (the older single number; refused together) | Ω | FPF1038 (fpf1038-d p5): 20 / 24 mΩ at V_IN = 5.5 V, I_OUT = 1 A; 21 / 25 mΩ at 4.5 V, 25 °C. FPF2165 (fpf2165-d p4): 120 / 160 mΩ at 3.3 V, 200 mA, 25 °C |
+| `hotSwap.continuousCurrent` | rated maximum continuous current through the switch | A | FPF1038 (p4): 3.5 A |
+| `hotSwap.currentLimitRange` (dWT) | range over which the circuit can set the limit; `currentLimit` is the limit of a part that fixes it | A | FPF2165 (p1): 0.15 to 1.5 A |
+| `integratedPowerStage.ratings`, `integratedPowerStage.switches[].ratings` (`$defs/integratedFetRatings`) | printed ratings of an integrated FET that has no SAS record: `drainSourceBreakdownVoltage` (dWT, V), `drainCurrents[]` `{kind*: continuous / pulsed, current*, caseTemperature}`. Ratings only: capacitances, charges and switching times stay in SAS | V, A, °C | FSQ321 (fsq0365-d p6): BV_DSS 650 V minimum; FSL336LR (fsl336lr-d p4): 650 V, I_DM 12 A |
+| `thermal.byPackage[]` | thermal resistances per package and board, for a sheet printing more than one set: `package`* (CTAS `packageType`), `boardLayers` (`1s` / `2s` / `1s2p` / `2s2p`), `testMethod` (`stillAir` / `coldPlate`), `thermalVias` (boolean), `copperArea` (m²), and at least one of `junctionToAmbient`, `junctionToCase`, `junctionToBoard`, `junctionToLead`, `junctionToTopCharacterization`, `junctionToBoardCharacterization` (dWT). A figure from a column headed "Value" or "Ratings" is `nominal` | K/W | FPF1038 (p4): 85 K/W and 110 K/W (cold plate) on a 2S2P board; KA78L05A: 225 K/W in SOT-89, 160 K/W in 8-SOIC; NCV8152 (p3): XDFN6 170 K/W |
+| `supervisor.kind` | `voltageMonitor` / `watchdog` / `sequencer` / `resetTimer` | enum | FT7522 (ft7522-d): `resetTimer` |
+| `supervisor.resetTimer` `{inputHoldTime, resetPulseWidth}` (dWT; only with `kind: resetTimer`) | how long the input must be held before reset is asserted, and the width of the reset pulse. Not `resetDelay`, which counts from the recovery of a supply | s | FT7522 (p5): 6.0 / 7.5 / 9.0 s and 320 / 400 / 480 ms |
+| `supervisor.thresholdHysteresis` (dWT) | hysteresis of `threshold` | V | KA75330: 30 / 50 / 100 mV |
+| `protections[].relativeThreshold` `{fraction* (dWT), of*: outputVoltage / referenceVoltage}` | a trip level printed as a percentage of one of the part's own voltages. Used INSTEAD of `threshold` (volts) and `senseVoltage` (refused together) | fraction | FAN2106 (p6): over-voltage 110 / 115 / 120 % of V_OUT is `{"fraction": {"minimum": 1.1, "nominal": 1.15, "maximum": 1.2}, "of": "outputVoltage"}`; under-voltage 68 / 73 / 78 % |
+| `function.modulation` value `controlledOnTime` | the boundary-mode law of power-factor controllers whose sheets call it controlled on-time: the error voltage sets an on-time that is constant over a line half-cycle. `constantOnTime` stays the ripple-comparator law of DC-DC regulators | enum | FAN6961 (fan6961-d p2), SG6961, FL6961 |
+
+Examples: `fan2106-buck-two-input-rails.json` (two input rails, bands, thresholds as a fraction of V_OUT),
+`ncv8152-dual-output-ldo.json` (`linearRegulator.outputs[]`, regulation rows, `thermal.byPackage`),
+`fpf1038-load-switch.json` (`hotSwap.onResistancePoints[]`, `continuousCurrent`, two thermal rows on one board).
+
 ## Which capability sub-object belongs to which category
 
 | Sub-object (`electrical.*`) | Populated for | Carries (headline) |
 | --- | --- | --- |
 | `output` | converters, except the classes with their own output fields (linearRegulator, chargePump, pmic, motorDriver, voltageReference, shuntRegulator, batteryCharger) | `voltage` (dWT, the lowest and highest settable output; a fixed-output part states `fixedOutput`), `maximumCurrent` (A; only beside `integratedPowerStage`: with external switches it depends on the design) |
 | `batteryCharger` | batteryCharger | `cells` `{minimum, maximum}` in series, `chemistry[]`, `chargeVoltage` (dWT, whole string), `maximumChargeCurrent` (A) |
-| `supervisor` | supervisor | `threshold` (dWT, V falling), `resetDelay` (dWT, s), `monitoredSupplies`, `outputType[]` (activeLowOpenDrain / activeLowPushPull / activeHighPushPull) |
+| `supervisor` | supervisor | `threshold` (dWT, V falling), `resetDelay` (dWT, s), `monitoredSupplies`, `outputType[]` (activeLowOpenDrain / activeLowPushPull / activeHighPushPull); since 2026-12-31: `kind` (voltageMonitor / watchdog / sequencer / resetTimer), `resetTimer` `{inputHoldTime, resetPulseWidth}`, `thresholdHysteresis` (dWT, V) |
 | `controlInput` | every clocked PWM part (PCM, VM, QR, PFC, four-switch) | `{pin*, offset, gain}`: the comparator sees gain × (V(pin) − offset); absent value = not printed (refused by a simulator) |
 | `currentMode` | peak/avg current-mode PWM, PFC | `maxThresholdVoltage` (CS comparator clamp, **signed** — positive for source/series sensing, UC384x 1.0 V; negative for return-path sensing, UCC2806x / ICE3PCS01G −0.2 V) |
 | `errorAmplifier` | all switchers | `type`, `transconductance`/`openLoopGain`, `gainBandwidth`, `secondInstance` (PFC 2nd loop), `outputLevels` {high?, low?} (printed COMP swing / clamp, each `{referencePin, level}`), `disable` `{pin, aboveVoltage}` (the pin level that switches the amplifier off) |
-| `gateDrive` | drivers + switchers with on-die output | source/sink peak, `driveVoltage`, `negativeBiasMin`, prop-delay + matching, `deadTimes[]`, Miller clamp |
+| `gateDrive` | drivers + switchers with on-die output | source/sink peak, `driveVoltage`, `negativeBiasMin`, prop-delay + matching, `deadTimes[]`, Miller clamp; since 2026-12-31: `propagationDelayTurnOn` / `TurnOff`, `highSideOffsetVoltage` (dWT, V) with `highSideOffsetVoltageAbsoluteMax` and `highSideSupplyVoltageAbsoluteMax`, `switchNodeSlewRateMax` (V/s), `channelConfiguration` value `isolatedSingle` (one isolated channel; beside `singleLow` / `singleHigh` / `dualLow` / `dualHigh` / `halfBridge`) |
 | `uvlo[]` | nearly universal | per-rail `startThreshold` / `stopThreshold` / `hysteresisVoltage` (at most two of the three), `side` (array: input + output + floating), `refreshThreshold` (floating only) |
 | `isolation` | isolated gate drivers / opto feedback | the shared **PEAS `isolationRating`** (`https://psma.com/peas/utils.json#/$defs/isolationRating`; CTAS `#/$defs/isolationRating` is a pure `$ref` alias, hoisted 2026-10 with the same key names): `isolationType` (PEAS `isolationClass`: functional / basic / supplementary / double / reinforced — the old `none` is gone, a non-isolated part omits the block), `withstandVoltageRms` (+ `withstandVoltageDuration`), `workingVoltage` (V_IORM pk), `workingVoltageRms` (V_IOWM), `transientVoltage`, `impulseVoltage`, `surgeVoltage`, `cmti`, `barrierCapacitance`, `barrierResistance`, `creepage`, `clearance`, `distanceThroughInsulation`, `comparativeTrackingIndex`, `materialGroup`, `pollutionDegree`, `ratedInsulationVoltage[]`. AAS digital isolators, current sensors and isolated amplifiers / ADCs carry the same block at the same path |
 | `senseAmplifier` | current-sense / isolated amps / iso-modulators | `gain`/`gainOptions`, `cmrr`, `commonModeRange`, `outputFormat` (analog vs bitstream) |
 | `shuntReference` | TL431-class shunt regulators | cathode-current window, `dynamicImpedance` (PEAS `dimensionWithTolerance`, ohm, as printed: typical in `nominal`, a bound in `maximum`; a bare number since 2026-12-05 is refused), `adjustableRange` |
 | `voltageReference` | series/shunt references | `tempco`, `outputNoise`, `longTermDrift`, line/load regulation |
-| `linearRegulator` | series linear (LDO) regulators | `outputType` (fixed/adjustable/pinSelectable), `outputVoltage`/`adjustableRange` (V, **signed**: negative for a negative regulator), `maxOutputCurrent`, `dropoutVoltage` (magnitude, + test current), `shutdownCurrent`, `psrr` (+ frequency), `outputNoise` (+ band) |
-| `hotSwap` | hot-swap / eFuse | `currentLimit`, `circuitBreakerThreshold`, `powerLimit` (SOA), `faultResponse` |
+| `linearRegulator` | series linear (LDO) regulators | `outputType` (fixed/adjustable/pinSelectable), `outputVoltage`/`adjustableRange` (V, **signed**: negative for a negative regulator), `maxOutputCurrent`, `dropoutVoltage` (magnitude, + test current), `shutdownCurrent`, `psrr` (+ frequency), `outputNoise` (+ band); since 2026-12-31: `lineRegulation[]`, `loadRegulation[]`, `outputVoltageLimits[]`, `relativeOutputNoise`, `minimumLoadCurrent`, `adjustPinCurrent`, `inputOutputDifferentialAbsoluteMax`, and `outputs[]` for a part with more than one regulator |
+| `hotSwap` | hot-swap / eFuse / load switch | `currentLimit`, `circuitBreakerThreshold`, `powerLimit` (SOA), `faultResponse`; since 2026-12-31: `onResistancePoints[]` (rows with input voltage, temperature and load current; never next to `onResistance`), `continuousCurrent` (A), `currentLimitRange` (dWT, A) |
 | `syncRectifier` | SR controllers | negative `turnOnThreshold`, `turnOffThreshold` (both PEAS `dimensionWithTolerance`, V; `turnOffThreshold` was a bare number before 2026-12-05), `rearmThreshold` (V), `minimumOnTime`, `minimumOffTime`, `maximumOffBlankingTime`, `turnOnDelay`, `turnOffDelay` (all `dimensionWithTolerance`, s; UCC24612 t_ON(min), t_OFF_ABSMIN, t_OFF_MAX, t_dVGON, t_dVGOFF), `proportionalGateDrive`, `ccmCycleLimit` |
 | `burstMode` | LLC / flyback light-load | entry/exit thresholds, `standbyPower` |
 | `pfc` | PFC controllers | `multiplierInput`, `lineFeedforward`, `frequencyFoldbackFloor`, `valleySwitching` |

@@ -57,7 +57,7 @@
             ]
         },
         "controllerModulation": {
-            "description": "Modulation / control law implemented by the controller. Determines the small-signal plant order for behavioural simulation. `notApplicable` for parts that do not modulate (references, current-sense amps, plain gate drivers, opto feedback). Note: digital-ness is NOT a modulation value — it is implied by datasheetInfo.digitalInterface.digitalControl; a digital controller still names its underlying law (e.g. peakCurrentMode).",
+            "description": "Modulation / control law implemented by the controller. Determines the small-signal plant order for behavioural simulation. `notApplicable` for parts that do not modulate (references, current-sense amps, plain gate drivers, opto feedback). Note: digital-ness is NOT a modulation value — it is implied by datasheetInfo.digitalInterface.digitalControl; a digital controller still names its underlying law (e.g. peakCurrentMode). `controlledOnTime` is the boundary-mode law of power-factor controllers whose sheets call it controlled on-time (FAN6961, SG6961, FL6961): the error voltage sets an on-time that stays constant over a line half-cycle and the switch turns on again when the inductor current reaches zero; `constantOnTime` stays the ripple-comparator law of DC-DC regulators.",
             "type": "string",
             "title": "controllerModulation",
             "enum": [
@@ -67,6 +67,7 @@
                 "hysteretic",
                 "hybridHysteretic",
                 "constantOnTime",
+                "controlledOnTime",
                 "constantOffTime",
                 "chargeMode",
                 "frequencyModulation",
