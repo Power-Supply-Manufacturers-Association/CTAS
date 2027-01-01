@@ -86,6 +86,22 @@ TEST_CASE("ruling 216: a clamp switch (LMG2610 high side) is refused Unsupported
     CHECK(e.missing() == Paths{kSw + "[1].role"});
 }
 
+TEST_CASE("ruling 251: a resonant half-bridge switch is refused Unsupported on its role, never lowered as main or synchronous",
+          "[ctas][ruling251][halfbridge]") {
+    // TEST INPUT: LM5017's two switches with the half-bridge roles in place of main / synchronous, in both orders.
+    for (const bool highFirst : {true, false}) {
+        json d = example("lm5017-cot-integrated-switches.json");
+        json& sws = electrical(d)["integratedPowerStage"]["switches"];
+        REQUIRE(sws.size() == 2);
+        sws[0]["role"] = highFirst ? "halfBridgeHigh" : "halfBridgeLow";
+        sws[1]["role"] = highFirst ? "halfBridgeLow" : "halfBridgeHigh";
+        const auto e = typed_error([&] { CTAS::integrated_switches(d, switches_circuit(2)); });
+        INFO(e.what());
+        CHECK(e.reason() == CtasConversionReason::Unsupported);
+        CHECK(e.missing() == Paths{kSw + "[0].role"});
+    }
+}
+
 TEST_CASE("ruling 216: switches[].inputPin is read into the model; absent, it stays empty", "[ctas][ruling216][clamp]") {
     const json d = example("lmg3624-gan-power-stage.json");
     const auto sws = CTAS::integrated_switches(d, switches_circuit(1));

@@ -488,6 +488,10 @@ def switch_problems(c):
                 problems.append(f"switches[{i}].converterChannel = {ch} outside 1..{channels}")
             per.setdefault(ch, []).append(s_.get("role"))
         for ch, roles in per.items():
+            if "halfBridgeHigh" in roles or "halfBridgeLow" in roles:
+                if sorted(map(str, roles)) != ["halfBridgeHigh", "halfBridgeLow"]:
+                    problems.append(f"channel {ch}: roles {roles} (halfBridgeHigh and halfBridgeLow come as one pair, with no other switch)")
+                continue
             if roles.count("main") != 1:
                 problems.append(f"channel {ch}: {roles.count('main')} main switches (exactly one)")
             if roles.count("synchronous") > 1:
@@ -802,6 +806,8 @@ def main():
     va = {"kind": "valley", "current": {"nominal": 2.5}}
     sws = [{"role": "main", "drainPin": "VIN", "sourcePin": "SW", "onResistancePoints": [rds], "currentLimits": [pk]},
            {"role": "synchronous", "drainPin": "SW", "sourcePin": "PGND", "onResistancePoints": [rds], "currentLimits": [va]}]
+    hbh = {"role": "halfBridgeHigh", "drainPin": "VDL", "sourcePin": "VCTR", "onResistancePoints": [rds]}
+    hbl = {"role": "halfBridgeLow", "drainPin": "VCTR", "sourcePin": "PG", "onResistancePoints": [rds]}
     law = {"form": "inverseInput", "k": 1e-10, "programmingPin": "RON", "inputPin": "VIN"}
     cot_p = {"controlScheme": "constantOnTime", "onTimeLaw": law, "feedbackReference": "internal", "rippleSource": "external"}
     isns = {"switch": "main", "transresistance": 1.05}
@@ -814,6 +820,15 @@ def main():
         ("integratedPowerStage", False, {"switches": [sws[0], sws[1], sws[1]]}),               # two synchronous
         ("integratedPowerStage", True,  {"switches": [{**sws[0], "converterChannel": 1}, {**sws[0], "converterChannel": 2}]}),
         ("integratedPowerStage", False, {"switches": [{**sws[0], "currentLimits": [va]}]}),    # valley on main
+        # 2027-01-01 (Alf ruling 251): the two switches of a resonant half-bridge
+        ("integratedPowerStage", True,  {"switchCount": 2, "switches": [hbh, hbl]}),
+        ("integratedPowerStage", True,  {"switches": [hbl, hbh]}),
+        ("integratedPowerStage", False, {"switches": [hbh]}),                                  # half a pair
+        ("integratedPowerStage", False, {"switches": [hbh, hbh]}),
+        ("integratedPowerStage", False, {"switches": [hbh, sws[1]]}),                          # beside a rectifier
+        ("integratedPowerStage", False, {"switches": [sws[0], hbl]}),                          # beside a main
+        ("integratedPowerStage", False, {"switches": [hbh, hbl, sws[0]]}),
+        ("integratedPowerStage", False, {"switches": [{**hbh, "currentLimits": [va]}, hbl]}),  # peak comparators only
         ("integratedPowerStage", False, {"switches": [sws[0], {**sws[1], "currentLimits": [pk]}]}),  # peak on synchronous
         ("integratedPowerStage", True,  {"switches": [{**sws[0], "semiconductorRef": "X"}]}),  # ref + rows: allowed since Alf ruling 216
         ("integratedPowerStage", False, {"switches": [{**sws[0], "role": "highSide"}]}),

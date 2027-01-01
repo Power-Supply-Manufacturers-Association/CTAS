@@ -208,7 +208,10 @@ pin's `function` is a gate-drive role (`gate`, `pwmOutput`, `gateHighSide`, `gat
   complementary rectifier, `clamp` (Alf ruling 216, 2026-12-22) = the active-clamp switch of an active-clamp flyback or forward
   stage: off while the main switch is on, on (after the dead time) while it is off, returning the leakage and magnetising energy
   through the clamp capacitor, carrying current in both directions (LMG2610 SNOSDE2A p1, p7: high side `DH`→`SW`, 248 mΩ). Its
-  controller-side counterpart is `gateDrive.outputArrangement` `activeClamp` `clampOutput`. `drainPin` / `sourcePin` name
+  controller-side counterpart is `gateDrive.outputArrangement` `activeClamp` `clampOutput`. `halfBridgeHigh` / `halfBridgeLow`
+  (Alf ruling 251, 2027-01-01) = the two switches of a half-bridge driven in turn at about 50 % duty, neither a rectifier (LLC
+  stage: FSFR2100, high side `VDL`→`VCTR`, low side `VCTR`→`PG`); always a pair with no other switch on that channel, and refused by the
+  converter (`Unsupported`, `.role`) until a leaf models the stage. `drainPin` / `sourcePin` name
   `pins[]` (buck HS `VIN`/`SW`, LS `SW`/`PGND`; boost LS `SW`/`GND`, rectifier `VOUT`/`SW`). `inputPin` (ruling 216) is the
   logic input that commands the switch on a `powerStage` part driven by an external controller (LMG2610 low side `INL`, high
   side `INH`, p4; LMG3624 `IN`); it names a pin of the part and is allowed on `powerStage` parts only (`validate.py`); a

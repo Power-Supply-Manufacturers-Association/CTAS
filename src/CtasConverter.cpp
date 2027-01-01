@@ -4842,8 +4842,13 @@ std::vector<IntegratedSwitchModel> integrated_switches(const json& peas, const C
         if (role == "main") { m.role = IntegratedSwitchModel::Role::Main; ++mains; }
         else if (role == "synchronous") { m.role = IntegratedSwitchModel::Role::Synchronous; ++syncs; }
         else if (role == "clamp") m.role = IntegratedSwitchModel::Role::Clamp;
+        // Ruling 251: a resonant half-bridge drives both switches in turn; no leaf models that stage. Refused, typed, never
+        // lowered as a main switch with a rectifier.
+        else if (role == "halfBridgeHigh" || role == "halfBridgeLow")
+            fail(CtasConversionReason::Unsupported, {fp + ".role"},
+                 "a half-bridge switch (role '" + role + "') is not lowered yet");
         else fail(CtasConversionReason::InvalidDatasheetValue, {fp + ".role"},
-                  "switch role '" + role + "' is not main / synchronous / clamp");
+                  "switch role '" + role + "' is not main / synchronous / clamp / halfBridgeHigh / halfBridgeLow");
         // Ruling 216: the clamp role is in the schema; its leaf (the clamp switch on its own input pulse, ending it at its
         // own peak limit) is separate work. Refused, typed, never lowered as a synchronous rectifier.
         if (m.role == IntegratedSwitchModel::Role::Clamp)

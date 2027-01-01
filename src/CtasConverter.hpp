@@ -331,6 +331,7 @@ struct CtasContext {
 struct IntegratedSwitchModel {
     // Clamp (ruling 216: the active-clamp switch of an ACF half bridge, LMG2610 high side) is parsed but not lowered yet:
     // integrated_switches refuses it with Unsupported naming the switch's .role until a clamp leaf exists.
+    // halfBridgeHigh / halfBridgeLow (ruling 251: a resonant half-bridge) have no value here: refused the same way.
     enum class Role { Main, Synchronous, Clamp } role = Role::Main;
     std::string drainPin, sourcePin;
     // The logic input pin that commands this switch on a powerStage part driven by an external controller

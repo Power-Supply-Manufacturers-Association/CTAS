@@ -3536,7 +3536,7 @@
                     }
                 },
                 "switches": {
-                    "description": "Each integrated power switch of a converter IC with its pins, role and limits. switchCount equals the number of items (a validator check: JSON Schema cannot express it). Exactly one main, at most one synchronous and at most one clamp switch per regulation channel: enforced here for a part with no converterChannel on its switches, by the validator for a multi-channel part.",
+                    "description": "Each integrated power switch of a converter IC with its pins, role and limits. switchCount equals the number of items (a validator check: JSON Schema cannot express it). Exactly one main, at most one synchronous and at most one clamp switch per regulation channel, or exactly one halfBridgeHigh and one halfBridgeLow and no other switch: enforced here for a part with no converterChannel on its switches, by the validator for a multi-channel part.",
                     "type": "array",
                     "minItems": 1,
                     "items": {
@@ -3544,11 +3544,22 @@
                     },
                     "if": { "not": { "contains": { "required": [ "converterChannel" ] } } },
                     "then": {
-                        "allOf": [
-                            { "contains": { "properties": { "role": { "const": "main" } } }, "minContains": 1, "maxContains": 1 },
-                            { "contains": { "properties": { "role": { "const": "synchronous" } } }, "minContains": 0, "maxContains": 1 },
-                            { "contains": { "properties": { "role": { "const": "clamp" } } }, "minContains": 0, "maxContains": 1 }
-                        ]
+                        "if": { "contains": { "properties": { "role": { "enum": [ "halfBridgeHigh", "halfBridgeLow" ] } }, "required": [ "role" ] } },
+                        "then": {
+                            "minItems": 2,
+                            "maxItems": 2,
+                            "allOf": [
+                                { "contains": { "properties": { "role": { "const": "halfBridgeHigh" } }, "required": [ "role" ] } },
+                                { "contains": { "properties": { "role": { "const": "halfBridgeLow" } }, "required": [ "role" ] } }
+                            ]
+                        },
+                        "else": {
+                            "allOf": [
+                                { "contains": { "properties": { "role": { "const": "main" } } }, "minContains": 1, "maxContains": 1 },
+                                { "contains": { "properties": { "role": { "const": "synchronous" } } }, "minContains": 0, "maxContains": 1 },
+                                { "contains": { "properties": { "role": { "const": "clamp" } } }, "minContains": 0, "maxContains": 1 }
+                            ]
+                        }
                     }
                 },
                 "ratings": {
@@ -3602,9 +3613,9 @@
             "required": [ "role", "drainPin", "sourcePin" ],
             "properties": {
                 "role": {
-                    "description": "main = the switch the control law turns on (buck high side, boost / flyback low side). synchronous = the complementary rectifier switch. clamp = the active-clamp switch of an active-clamp flyback or forward stage: off while the main switch is on, on (after the dead time) while it is off, returning the leakage and magnetising energy through the clamp capacitor; it carries current in both directions (LMG2610 SNOSDE2A p1, p7: high side DH to SW, 248 mOhm). The controller-side counterpart is gateDrive.outputArrangement activeClamp clampOutput.",
+                    "description": "main = the switch the control law turns on (buck high side, boost / flyback low side). synchronous = the complementary rectifier switch. clamp = the active-clamp switch of an active-clamp flyback or forward stage: off while the main switch is on, on (after the dead time) while it is off, returning the leakage and magnetising energy through the clamp capacitor; it carries current in both directions (LMG2610 SNOSDE2A p1, p7: high side DH to SW, 248 mOhm). The controller-side counterpart is gateDrive.outputArrangement activeClamp clampOutput. halfBridgeHigh / halfBridgeLow = the two switches of a half-bridge whose control law drives both in turn at about 50 % duty, neither being a rectifier (resonant LLC stage: FSFR2100, high side VDL to VCTR, low side VCTR to PG); always used as a pair, never beside main, synchronous or clamp.",
                     "type": "string",
-                    "enum": [ "main", "synchronous", "clamp" ]
+                    "enum": [ "main", "synchronous", "clamp", "halfBridgeHigh", "halfBridgeLow" ]
                 },
                 "inputPin": {
                     "description": "The logic input pin that commands this switch on a powerStage part driven by an external controller, as in datasheetInfo.pins[].name (LMG2610: low side INL, high side INH, SNOSDE2A p4). Absent on a converter IC whose own control law drives the switch. Only on powerStage parts (a validator check).",
@@ -3672,7 +3683,7 @@
             },
             "allOf": [
                 { "dependentRequired": { "semiconductorDie": [ "semiconductorRef" ] } },
-                { "if": { "properties": { "role": { "enum": [ "main", "clamp" ] } } },
+                { "if": { "properties": { "role": { "enum": [ "main", "clamp", "halfBridgeHigh", "halfBridgeLow" ] } } },
                   "then": { "properties": { "currentLimits": { "items": { "properties": { "kind": { "const": "peak" } } } } } },
                   "else": { "properties": { "currentLimits": { "items": { "properties": { "kind": { "enum": [ "valley", "negative", "zeroCross" ] } } } } } } }
             ]
