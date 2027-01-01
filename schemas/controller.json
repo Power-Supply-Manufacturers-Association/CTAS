@@ -1634,6 +1634,11 @@
                 "frequencyJitterSupported": {
                     "description": "True if the controller implements frequency dithering for conducted-EMI reduction.",
                     "type": "boolean"
+                },
+                "regulationSensing": {
+                    "description": "Side of the isolation barrier on which an isolated converter's controller senses the output it regulates. primarySide = from the primary (auxiliary winding or reflected voltage), no optocoupler or secondary-side error amplifier (FSEZ1317: 'Primary-Side-Regulation PWM'). secondarySide = from the output itself, fed back across the barrier. Only when the maker states it; the full control law of a primary-side part, when known, is the control law with controlScheme primarySideRegulated.",
+                    "type": "string",
+                    "enum": [ "primarySide", "secondarySide" ]
                 }
             }
         },
@@ -3425,11 +3430,11 @@
             "additionalProperties": false,
             "properties": {
                 "entryThreshold": {
-                    "description": "Feedback voltage at which burst mode is entered, in volts. A number (older form) or a minimum / typical / maximum band.",
+                    "description": "Feedback voltage at which switching stops as the load falls, in volts: the lower burst threshold (V_BURL), also when the sheet says burst mode is 'entered' below the upper one. A number (older form) or a minimum / typical / maximum band.",
                     "$ref": "#/$defs/numberOrBand"
                 },
                 "exitThreshold": {
-                    "description": "Feedback voltage at which burst mode is exited, in volts. A number (older form) or a minimum / typical / maximum band.",
+                    "description": "Feedback voltage at which switching resumes, in volts: the upper burst threshold (V_BURH). A number (older form) or a minimum / typical / maximum band.",
                     "$ref": "#/$defs/numberOrBand"
                 },
                 "programmable": {

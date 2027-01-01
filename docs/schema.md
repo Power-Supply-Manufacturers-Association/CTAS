@@ -35,7 +35,7 @@ CTAS  (https://psma.com/ctas/CTAS.json)   { inputs, controller, outputs }
 │   │       ├─ part        → datasheetInfoPartBase (incl. aecQualification) + {deviceType, technology}
 │   │       ├─ function*   { category*, intendedTopologies[], modulation, conductionMode, channelCount,
 │   │       │                maxPhaseCount, phaseShedding, currentSharing, syncRectification, isolation,
-│   │       │                frequencyJitterSupported }
+│   │       │                frequencyJitterSupported, regulationSensing }
 │   │       ├─ electrical  { supplyVoltage, supplyVoltageAbsoluteMax, quiescentCurrent, shutdownCurrent, startupCurrent,
 │   │       │                output{}, switchingFrequencyMin/Max, oscillator{}, maxDutyCycle, maxDutyCycleClampType, minOnTime,
 │   │       │                minOffTime, referenceVoltage, referenceTolerance, softStartTime,
@@ -622,7 +622,8 @@ the band. The schema does not compare the three figures with each other: a row i
 | `protections[]` | `threshold`, `hysteresis`, `restartDelay`, `responseTime` | V or A or °C (by `kind`), s | FAN2106 current limit 6 / 8 / 10 A |
 | `electrical.errorAmplifier` | `transconductance`, `openLoopGain`, `gainBandwidth`, `outputSourceCurrent`, `outputSinkCurrent` | S, dB, Hz, A, A | FAN2106 gain-bandwidth 12 / 15 MHz (Min / Typ): `{"minimum": 12e6, "nominal": 15e6}`; sourcing 1.5 / 2.2 mA |
 | `electrical.currentMode` | `maxThresholdVoltage` | V, signed | KA3844B (ka3844b-d p4) maximum input signal 0.9 / 1 / 1.1 V |
-| `electrical.burstMode` | `entryThreshold`, `exitThreshold` | V | FSQ0365 (fsq0365-d p6) V_BURH 0.45 / 0.55 / 0.65 V, V_BURL 0.25 / 0.35 / 0.45 V |
+| `electrical.burstMode` | `entryThreshold`, `exitThreshold` | V | FSQ0365 (fsq0365-d p6) V_BURL 0.25 / 0.35 / 0.45 V = `entryThreshold` (switching stops), V_BURH 0.45 / 0.55 / 0.65 V = `exitThreshold` (switching resumes), whichever of the two the sheet calls "entering burst mode" |
+| `function.regulationSensing` | `primarySide`, `secondarySide` | – | side of the barrier on which an isolated converter senses the output it regulates, when the maker states it; FSEZ1317 (fsez1317-d p1) "Primary-Side-Regulation PWM" = `primarySide` |
 | `electrical.lightLoadMode` | `none`, `skipCycle`, `burstMode`, `frequencyFoldback`, `pulseFrequencyModulation` | – | the name the sheet gives its light-load mode; FAN53611 (fan53611-d p1) "Low Ripple Light-Load PFM Mode" = `pulseFrequencyModulation` |
 | `electrical.gateDrive` | `sourceCurrentPeak`, `sinkCurrentPeak`, `riseTime`, `fallTime`, `propagationDelay`, `propagationDelayMatching`, `minPulseWidth`, `inputThresholdHigh`, `inputThresholdLow` | A, A, s, s, s, s, s, V, V | FAN8811 (fan8811-d p6) delay matching 2 / 10 ns: `{"nominal": 2e-9, "maximum": 1e-8}` |
 | `electrical.linearRegulator` | `shutdownCurrent`, `psrr`, `outputNoise` | A, dB, V rms | NCV8152 (ncv8152-d p4) shutdown current 0.1 / 1 µA |

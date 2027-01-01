@@ -26,7 +26,8 @@
           "category": "pwmController",
           "intendedTopologies": [
             "flybackConverter"
-          ]
+          ],
+          "regulationSensing": "primarySide"
         },
         "electrical": {
           "supplyVoltage": {

@@ -1967,6 +1967,11 @@ def main():
         ("protection", False, {"kind": "ovp", "relativeThreshold": {"fraction": {"nominal": 0}, "of": "outputVoltage"}}),
         ("function", True, {"category": "pfcController", "modulation": "controlledOnTime"}),
         ("function", False, {"category": "pfcController", "modulation": "controlled on-time"}),
+        # 2027-01-01 (Alf ruling 252)
+        ("function", True, {"category": "pwmController", "regulationSensing": "primarySide"}),
+        ("function", True, {"category": "pwmController", "regulationSensing": "secondarySide"}),
+        ("function", False, {"category": "pwmController", "regulationSensing": "primary side"}),
+        ("function", False, {"category": "pwmController", "regulationSensing": True}),
     ]
     for name, ok, inst in cases:
         ref = "https://psma.com/ctas/controller.json" if name == "@root" else C + name
