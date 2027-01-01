@@ -421,6 +421,10 @@ std::optional<double> steady_state_switching_frequency(const nlohmann::json& pea
                                                        double inputVoltage, double outputVoltage);
 
 // The part's internal error amplifier as the lowering models it, from electrical.errorAmplifier.
+// openLoopGain, gainBandwidth, transconductance and the two output currents are number-or-band slots: a bare number, or
+// the printed Min / Typ / Max resolved by PEAS::resolve_dimensional_values (nominal -> (min+max)/2 -> max -> min). An
+// empty band is InvalidDatasheetValue naming the slot. The same holds for electrical.minOnTime / minOffTime, gateDrive
+// inputThresholdHigh / inputThresholdLow / propagationDelay and currentMode.maxThresholdVoltage.
 struct ErrorAmplifierModel {
     enum class Type { Voltage, Transconductance } type = Type::Voltage;
     double openLoopGain = 0.0;      // Voltage: V/V (the record's dB converted: 10^(dB/20))

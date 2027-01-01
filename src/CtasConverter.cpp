@@ -31,6 +31,20 @@ const std::string kArr = kDs + "electrical.gateDrive.outputArrangement";
 
 [[noreturn]] void fail(CtasConversionReason reason, std::vector<std::string> missing, const std::string& message);
 
+// A slot the schema types as "number or band" (controller.json $defs numberOrBand / nonNegativeNumberOrBand /
+// fractionNumberOrBand): a bare number (a record written before the band) or a PEAS dimensionWithTolerance holding the
+// printed Min / Typ / Max. The PEAS resolver alone collapses it: nominal -> (minimum + maximum) / 2 -> maximum -> minimum,
+// and a bare number passes through unchanged. The resolver throws a plain std::runtime_error when the value holds none of
+// the three figures (an empty band); here that becomes the typed refusal InvalidDatasheetValue naming `path`.
+double number_or_band(const json& value, const std::string& path) {
+    try {
+        return PEAS::resolve_dimensional_values(value);
+    } catch (const std::runtime_error&) {
+        fail(CtasConversionReason::InvalidDatasheetValue, {path},
+             path + " states neither a number nor a band with a minimum, a nominal or a maximum");
+    }
+}
+
 // The control law a controller states, and the document path of its block: datasheetInfo.controlLaw for a catalogue part
 // (manufacturerInfo present), the ideal `behavioral` block otherwise.
 struct Law {
@@ -727,6 +741,18 @@ std::optional<ControlInput> printed_control_input(const json& ctrl, const Law& b
 std::string at_control_pin(const ControlInput& c, const std::string& signal) {
     return "(" + num(c.offset) + ")+(" + signal + ")/(" + num(c.gain) + ")";
 }
+// electrical.currentMode.maxThresholdVoltage of a block that states it, V: a number or a band (number_or_band). Reasons,
+// paths and messages are those of law_positive, which read this slot while it was a number only.
+double max_threshold_voltage(const json& cm) {
+    const std::string block = kDs + "electrical.currentMode";
+    const std::string p = block + ".maxThresholdVoltage";
+    const json& v = cm.at("maxThresholdVoltage");
+    if (!v.is_number() && !v.is_object())
+        fail(CtasConversionReason::MissingBehavioralField, {p}, block + " states no maxThresholdVoltage");
+    const double x = number_or_band(v, p);
+    if (!(x > 0.0)) fail(CtasConversionReason::InvalidBehavioralValue, {p}, p + " must be > 0, is " + num(x));
+    return x;
+}
 // The printed cycle-by-cycle limit at the current-sense pin, V (electrical.currentMode.maxThresholdVoltage, referred to the pin:
 // no gain, no slope ramp); nullopt when the record states none, or for an ideal block.
 std::optional<double> pin_current_limit(const json& ctrl, const Law& b) {
@@ -735,7 +761,7 @@ std::optional<double> pin_current_limit(const json& ctrl, const Law& b) {
     if (!ds || !ds->contains("electrical") || !ds->at("electrical").contains("currentMode")) return std::nullopt;
     const json& cm = ds->at("electrical").at("currentMode");
     if (!cm.contains("maxThresholdVoltage")) return std::nullopt;
-    return law_positive(cm, "maxThresholdVoltage", kDs + "electrical.currentMode");
+    return max_threshold_voltage(cm);
 }
 
 // The emulated current sense {pin, internalGain, rampPin} (LM5117 SNVS698F p.15 to p.17), see CtasConverter.hpp.
@@ -757,7 +783,7 @@ EmulatedSense emulated_sense(const json& ctrl, double internalGain, const CtasCo
     if (!el.contains("currentMode") || !el.at("currentMode").contains("maxThresholdVoltage"))
         fail(CtasConversionReason::MissingDatasheetField, {limitPath},
              "the emulated current also ends the cycle at the current limit, which the record does not state");
-    out.limit = internalGain * law_positive(el.at("currentMode"), "maxThresholdVoltage", kDs + "electrical.currentMode");
+    out.limit = internalGain * max_threshold_voltage(el.at("currentMode"));
     const std::string key = "controlLaw.currentSense#rampDischargeResistance";
     const auto r = ctx.vendorModelValues.find(key);
     if (r == ctx.vendorModelValues.end())
@@ -1325,9 +1351,9 @@ json lower_gate_driver(const json& ctrl, const std::string& name) {
         fail(CtasConversionReason::Unsupported, {gdPath + "channelConfiguration"},
              "gate driver '" + name + "' has channelConfiguration '" + channels +
                  "': only single-channel drivers (singleLow / singleHigh) are lowered");
-    const double vih = gd->at("inputThresholdHigh").get<double>();
-    const double vil = gd->at("inputThresholdLow").get<double>();
-    const double tpd = gd->at("propagationDelay").get<double>();
+    const double vih = number_or_band(gd->at("inputThresholdHigh"), gdPath + "inputThresholdHigh");
+    const double vil = number_or_band(gd->at("inputThresholdLow"), gdPath + "inputThresholdLow");
+    const double tpd = number_or_band(gd->at("propagationDelay"), gdPath + "propagationDelay");
     const std::string logic = gd->at("inputLogic").get<std::string>();
     if (vih < vil)
         fail(CtasConversionReason::InvalidDatasheetValue,
@@ -2269,9 +2295,9 @@ ErrorAmplifierModel error_amplifier(const json& peas) {
         fail(CtasConversionReason::Unsupported, {ep + "type"},
              "an error amplifier of type '" + type + "' is not modelled (voltage / transconductance)");
     auto need = [&](const char* k) -> double {
-        if (!ea.contains(k) || !ea.at(k).is_number())
+        if (!ea.contains(k) || !(ea.at(k).is_number() || ea.at(k).is_object()))
             fail(CtasConversionReason::MissingDatasheetField, {ep + k}, std::string("electrical.errorAmplifier states no ") + k);
-        return ea.at(k).get<double>();
+        return number_or_band(ea.at(k), ep + k);
     };
     auto positive = [&](const char* k, double v) {
         if (!(v > 0.0))
@@ -4261,7 +4287,12 @@ FsbbModel parse_fsbb(const json& peas) {
              "internal error amplifier's output the leaf compares)");
     // Current limits (electrical.currentMode).
     const json& cm = block(el, kEl, "currentMode");
-    m.maxThreshold = num_at(cm, kEl + "currentMode.", "maxThresholdVoltage", MD);
+    // maxThresholdVoltage is a number-or-band slot: stated by num_at's rule (absent or null is MissingDatasheetField), then
+    // collapsed by number_or_band, which refuses an empty band with the typed InvalidDatasheetValue.
+    const std::string maxPath = kEl + "currentMode.maxThresholdVoltage";
+    if (!cm.contains("maxThresholdVoltage") || cm.at("maxThresholdVoltage").is_null())
+        fail(MD, {maxPath}, "the record states no " + maxPath);
+    m.maxThreshold = number_or_band(cm.at("maxThresholdVoltage"), maxPath);
     m.valleyLimit = num_at(cm, kEl + "currentMode.", "valleyLimitVoltage", MD);
     // Gate outputs: one gateDrive.outputLevels entry per gateOutputs pin.
     const json& go = block(b, bp, "gateOutputs");
@@ -5428,9 +5459,9 @@ double decay_tau(double t, double w) {
 
 double printed_time(const json& el, const char* k) {
     const std::string p = kDs + "electrical." + k;
-    if (!el.contains(k) || !el.at(k).is_number())
+    if (!el.contains(k) || !(el.at(k).is_number() || el.at(k).is_object()))
         fail(CtasConversionReason::MissingDatasheetField, {p}, std::string("the lowering needs electrical.") + k);
-    const double v = el.at(k).get<double>();
+    const double v = number_or_band(el.at(k), p);
     if (!(v > 0.0)) fail(CtasConversionReason::InvalidDatasheetValue, {p}, p + " must be > 0, is " + num(v));
     return v;
 }
