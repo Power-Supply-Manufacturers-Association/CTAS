@@ -1738,13 +1738,14 @@
                     "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
                 },
                 "lightLoadMode": {
-                    "description": "Light-load efficiency mode.",
+                    "description": "Light-load efficiency mode, by the name the sheet gives it. pulseFrequencyModulation: the sheet says PFM (FAN53611: PFM mode at light load).",
                     "type": "string",
                     "enum": [
                         "none",
                         "skipCycle",
                         "burstMode",
-                        "frequencyFoldback"
+                        "frequencyFoldback",
+                        "pulseFrequencyModulation"
                     ]
                 },
                 "highVoltageStartup": {
