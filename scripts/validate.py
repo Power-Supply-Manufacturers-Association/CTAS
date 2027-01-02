@@ -173,6 +173,25 @@ def pin_problems(c):
     problems += config_problems(c)
     problems += stage_problems(c)
     problems += gaps0101_problems(c)
+    problems += power_up_problems(c)
+    return problems
+
+
+def power_up_problems(c):
+    """vidDac.powerUpVoltages rules the schema cannot express (ruling 265, 2027-01-02). Returns a list of problem strings."""
+    dsi = c.get("manufacturerInfo", {}).get("datasheetInfo", {})
+    dac = dsi.get("digitalInterface", {}).get("vidDac", {})
+    at = dac.get("powerUpVoltages", [])
+    problems = []
+    if len(at) > 1:
+        if any("selectPin" not in e for e in at) or len({e["selectPin"] for e in at}) != 1 or len({e["selectLevel"] for e in at}) != len(at):
+            problems.append("vidDac.powerUpVoltages: two entries are the two levels of one select pin")
+    names = {p.get("name") for p in dsi.get("pins", [])}
+    for e in at:
+        if "selectPin" in e and names and e["selectPin"] not in names:
+            problems.append(f"vidDac.powerUpVoltages selectPin {e['selectPin']!r} is not in pins[]")
+        if not dac.get("rangeMin", e["voltage"]) <= e["voltage"] <= dac.get("rangeMax", e["voltage"]):
+            problems.append(f"vidDac.powerUpVoltages {e['voltage']} V is outside rangeMin..rangeMax")
     return problems
 
 
@@ -2065,6 +2084,8 @@ def main():
     slow_0101, fast_0101 = ({"voltage": {"minimum": lo, "nominal": ty, "maximum": hi}, "slewRate": sr}
                   for lo, ty, hi, sr in ((0.61, 0.65, 0.69, 5e4), (0.64, 0.68, 0.72, 2e5)))                 # TEST INPUTS
     off_0101 = {"stopThreshold": 5.0, "switchingStopThreshold": {"minimum": 6.0, "nominal": 7.0, "maximum": 8.0}}
+    clock_0102 = {"minimum": 1.3e6, "nominal": 1.5e6, "maximum": 1.7e6}                                              # FAN53602
+    start_0102 = [{"voltage": 1.05, "selectPin": "VSEL", "selectLevel": "low"}, {"voltage": 1.20, "selectPin": "VSEL", "selectLevel": "high"}]
     half_0102 = {"programming": "resistorCapacitor", "programmingPin": "RT/CT", "outputFrequencyDivider": 2,
                  "frequencyAccuracy": {"frequency": {"minimum": 47e3, "nominal": 52e3, "maximum": 57e3},
                                        "conditions": {"timingResistance": 10e3, "timingCapacitance": 3.3e-9}}}   # UC3844
@@ -2083,6 +2104,21 @@ def main():
         ("currentMode", False, {"maxThresholdPoints": [slow_0101, {"voltage": {"nominal": 0.68}}]}),             # no slope
         ("currentMode", False, {"maxThresholdPoints": [slow_0101, {**fast_0101, "slewRate": 0}]}),
         ("currentMode", False, {"maxThresholdPoints": [slow_0101, {**fast_0101, "remark": "x"}]}),
+        ("protection", True, {"kind": "ocp", "threshold": bd_f3, "settingResistance": 182e3}),                       # FAN2110
+        ("protection", True, {"kind": "ocp", "threshold": bd_f3, "settingResistance": "open"}),                      # FAN2103
+        ("protection", False, {"kind": "ocp", "threshold": bd_f3, "settingResistance": "RILIM open"}),
+        ("protection", False, {"kind": "ocp", "threshold": bd_f3, "settingResistance": 0}),
+        ("protection", False, {"kind": "ocp", "settingResistance": 182e3}),                                          # of which level
+        ("synchronization", True, {"role": "externalClockIn", "clockFrequency": clock_0102}), ("synchronization", True, {"clockFrequency": clock_0102}),
+        ("synchronization", False, {"role": "masterOnly", "clockFrequency": clock_0102}),
+        ("synchronization", False, {"role": "externalClockIn", "clockFrequency": 1.5e6}),
+        ("synchronization", False, {"role": "externalClockIn", "clockFrequency": {"nominal": 0}}),
+        ("digitalInterface", True, {"kind": "i2c", "vidDac": {"powerUpVoltages": start_0102}}),                      # FAN5365UC00X
+        ("digitalInterface", True, {"kind": "i2c", "vidDac": {"powerUpVoltages": [{"voltage": 1.15}]}}),
+        ("digitalInterface", False, {"kind": "i2c", "vidDac": {"powerUpVoltages": []}}),
+        ("digitalInterface", False, {"kind": "i2c", "vidDac": {"powerUpVoltages": [{"voltage": 1.05, "selectPin": "VSEL"}]}}),   # at which level
+        ("digitalInterface", False, {"kind": "i2c", "vidDac": {"powerUpVoltages": [{"voltage": 1.05, "selectPin": "VSEL", "selectLevel": "VSEL0"}]}}),
+        ("digitalInterface", False, {"kind": "i2c", "vidDac": {"powerUpVoltages": [{"voltage": 1.05, "remark": "x"}]}}),
         ("oscillator", True, half_0102), ("oscillator", True, {**half_0102, "outputFrequencyDivider": 1}),
         ("oscillator", False, {**half_0102, "outputFrequencyDivider": 4}), ("oscillator", False, {**half_0102, "outputFrequencyDivider": 0.5}),
         ("oscillator", False, {"programming": "variable", "outputFrequencyDivider": 2}),                    # no oscillator to divide
@@ -2361,6 +2397,11 @@ def main():
     pin_cases += [(False, mkg(law={**cfl, blk: {**cfl[blk], k: "NOPE"}})) for blk, k in (
         ("cascodeDrive", "sourceDrivePin"), ("cascodeDrive", "gateBiasPin"), ("peakCurrent", "programmingPin"), ("feedback", "pin"), ("valley", "pin"))]
     # Alf ruling 218: configuration pins (config_problems)
+    def vid_part(start):
+        return {"manufacturerInfo": {"datasheetInfo": {
+            "pins": [{"pin": "D1", "name": "VSEL"}, {"pin": "D2", "name": "EN"}],
+            "digitalInterface": {"kind": "i2c", "vidDac": {"rangeMin": 0.6, "rangeMax": 1.39375, "powerUpVoltages": start}}}}}
+
     def sc_pin_case(fn):
         d = json.loads(json.dumps(sc)); fn(d["manufacturerInfo"]["datasheetInfo"]); return d
     def sset(j, **kw):
@@ -2421,6 +2462,12 @@ def main():
         return {"manufacturerInfo": {"datasheetInfo": {"electrical": el, "protections": list(protections)}}}
     pin_cases += [
         (True,  el_part({"uvlo": [off_0101]})), (False, el_part({"uvlo": [{**off_0101, "switchingStopThreshold": {"nominal": 4.0}}]})),
+        (True,  vid_part(start_0102)), (True, vid_part([{"voltage": 1.15}])),
+        (False, vid_part([start_0102[0], {**start_0102[1], "selectLevel": "low"}])),                 # one level twice
+        (False, vid_part([start_0102[0], {"voltage": 1.2}])),
+        (False, vid_part([start_0102[0], {**start_0102[1], "selectPin": "EN"}])),                    # two pins
+        (False, vid_part([{**start_0102[0], "selectPin": "VSET"}])),                                 # no such pin
+        (False, vid_part([{"voltage": 1.6}])),                                                       # outside the DAC range
         (True,  el_part({"currentMode": {"maxThresholdPoints": [slow_0101, fast_0101]}})),
         (False, el_part({"currentMode": {"maxThresholdPoints": [slow_0101, slow_0101]}})),
         (True,  el_part({"gateDrive": {"sinkCurrentPoints": sink_0101}})),
