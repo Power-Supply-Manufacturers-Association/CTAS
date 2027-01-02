@@ -463,6 +463,11 @@ SLUSCA8A, UCC28710 SLUSB86C, UCC28722 SLUSBL7B, UCC28730 SLUSBL5A, UCC28740 SLUS
   Hz·Ω > 0, `f0` Hz signed, for `resistor` parts (also inside a `pinSelection` setting). LM73605-Q1 SNVSB12B p20 Eq. 13
   R_T[kΩ] = 1 / (f_SW[kHz] × 2.675e-5 − 0.0007) → k = 3.738e10, f0 = +26.17e3 (at 115 kΩ f = 351 kHz; Table 8-1 prints 350). A
   simulator refuses when f ≤ 0.
+- `electrical.oscillator.outputFrequencyDivider` (1 | 2, 2027-01-02 ruling), optional: oscillator cycles per output cycle as the
+  sheet states it. With 2 the frequencies of the block are the printed oscillator frequency and f_SW is half of it (UC3844:
+  47 / 52 / 57 kHz printed, output at 26 kHz). Absent = not stated, the frequencies are f_SW. Not allowed on `resistorPair`
+  and `variable`. The converter refuses 2 (`Unsupported`) until it is lowered. A sheet that gives an oscillator frequency and
+  only hints at the half rate (a 50 % duty-cycle limit) states neither: leave the frequency out.
 - `electrical.oscillator.frequencyAccuracy` `{frequency*, conditions*}` (2026-12-12 ruling), optional, only for a part programmed
   by R and / or C (the schema refuses it on `fixed` and `variable`): the electrical-characteristics row that prints f_SW at a
   stated timing component. `frequency` is the row's printed minimum / typical / maximum as a `dimensionWithTolerance` in Hz (an

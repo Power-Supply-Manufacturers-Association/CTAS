@@ -2065,6 +2065,9 @@ def main():
     slow_0101, fast_0101 = ({"voltage": {"minimum": lo, "nominal": ty, "maximum": hi}, "slewRate": sr}
                   for lo, ty, hi, sr in ((0.61, 0.65, 0.69, 5e4), (0.64, 0.68, 0.72, 2e5)))                 # TEST INPUTS
     off_0101 = {"stopThreshold": 5.0, "switchingStopThreshold": {"minimum": 6.0, "nominal": 7.0, "maximum": 8.0}}
+    half_0102 = {"programming": "resistorCapacitor", "programmingPin": "RT/CT", "outputFrequencyDivider": 2,
+                 "frequencyAccuracy": {"frequency": {"minimum": 47e3, "nominal": 52e3, "maximum": 57e3},
+                                       "conditions": {"timingResistance": 10e3, "timingCapacitance": 3.3e-9}}}   # UC3844
     sink_0101 = [{"current": {"nominal": 0.7}, "outputVoltage": 2}, {"current": {"nominal": 1.2}, "outputVoltage": 10}]   # TEST INPUTS
     two_0101 = lambda **kw: {"outputs": [{"output": 1, "currentLimit": {"minimum": 0.55, "nominal": 0.85}, **kw}, {"output": 2}]}
     cases += [
@@ -2080,6 +2083,9 @@ def main():
         ("currentMode", False, {"maxThresholdPoints": [slow_0101, {"voltage": {"nominal": 0.68}}]}),             # no slope
         ("currentMode", False, {"maxThresholdPoints": [slow_0101, {**fast_0101, "slewRate": 0}]}),
         ("currentMode", False, {"maxThresholdPoints": [slow_0101, {**fast_0101, "remark": "x"}]}),
+        ("oscillator", True, half_0102), ("oscillator", True, {**half_0102, "outputFrequencyDivider": 1}),
+        ("oscillator", False, {**half_0102, "outputFrequencyDivider": 4}), ("oscillator", False, {**half_0102, "outputFrequencyDivider": 0.5}),
+        ("oscillator", False, {"programming": "variable", "outputFrequencyDivider": 2}),                    # no oscillator to divide
         ("gateDrive", True, {"sinkCurrentPoints": sink_0101}), ("gateDrive", False, {"sinkCurrentPoints": sink_0101[:1]}),
         ("gateDrive", False, {"sinkCurrentPoints": sink_0101, "sinkCurrentPeak": 1.2}),                     # two homes
         ("gateDrive", False, {"sinkCurrentPoints": [sink_0101[0], {"current": {"nominal": 1.2}}]}),         # no voltage

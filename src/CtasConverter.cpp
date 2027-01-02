@@ -2089,6 +2089,9 @@ std::optional<ClockFrequency> oscillator_clock(const json& peas, const CtasConte
     const std::string path = kDs + "electrical.oscillator";
     json selected;   // oscillator.pinSelection: the selected setting's law
     const json* oscp = &ds->at("electrical").at("oscillator");
+    if (oscp->contains("outputFrequencyDivider") && oscp->at("outputFrequencyDivider") != 1)
+        fail(CtasConversionReason::Unsupported, {path + ".outputFrequencyDivider"},
+             "an output that switches at a fraction of the oscillator frequency is not lowered");
     if (oscp->contains("pinSelection")) {
         if (ctx.synchronizedFrequency)
             fail(CtasConversionReason::Unsupported, {path + ".pinSelection", "context.synchronizedFrequency"},

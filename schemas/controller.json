@@ -2247,6 +2247,11 @@
                     "description": "The datasheet's f_SW vs programming-component curve or table: xData = R_T in ohm (or C_T in farad), yData = f_SW in Hz. For 'resistorCapacitor' the fixed partner value goes in conditions (e.g. {\"timingCapacitance\": 1e-9}).",
                     "$ref": "https://psma.com/peas/utils.json#/$defs/curve"
                 },
+                "outputFrequencyDivider": {
+                    "description": "Oscillator cycles per output cycle, as the sheet states it: 2 = the output switches at half the oscillator frequency (UC3844 p3: 'The output switches at one-half the oscillator frequency'), 1 = the sheet states that they are equal. With 2, every frequency of this block (fixedFrequency, frequencyCurve, frequencyEquation, frequencyAccuracy) is the printed OSCILLATOR frequency, and f_SW is that value divided by 2. Absent = not stated: the frequencies are f_SW. Never inferred from a duty-cycle limit.",
+                    "type": "integer",
+                    "enum": [ 1, 2 ]
+                },
                 "programmingPin": {
                     "description": "Datasheet name of the pin the programming component connects to (as in pins[].name, e.g. 'RT', 'RT/CT').",
                     "type": "string",
@@ -2320,6 +2325,11 @@
             },
             "required": [ "programming" ],
             "allOf": [
+                {
+                    "description": "A divider needs an oscillator.",
+                    "if": { "required": [ "outputFrequencyDivider" ] },
+                    "then": { "properties": { "programming": { "enum": [ "fixed", "resistor", "capacitor", "resistorCapacitor" ] } } }
+                },
                 {
                     "if": { "properties": { "programming": { "const": "fixed" } }, "not": { "required": [ "pinSelection" ] } },
                     "then": { "required": [ "fixedFrequency" ], "not": { "anyOf": [ { "required": [ "frequencyCurve" ] }, { "required": [ "frequencyAccuracy" ] } ] } }

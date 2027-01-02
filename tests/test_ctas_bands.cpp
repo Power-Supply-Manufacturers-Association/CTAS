@@ -320,3 +320,23 @@ TEST_CASE("an inverse control pin, a switching-stop level and a sense limit per 
     refused(with_points(lm5117()), lm5117_circuit(), kElectrical + "currentMode.maxThresholdPoints");    // emulated sense
     refused(with_points(part), lm5175_circuit(), kElectrical + "currentMode.maxThresholdPoints");        // four-switch
 }
+
+TEST_CASE("oscillator.outputFrequencyDivider: 1 changes nothing, 2 is refused (the clock would run at twice f_SW)",
+          "[ctas][ruling263][refusal]") {
+    const json part = lm3478_part_form();
+    const CTAS::CtasContext ctx = circuit(40e3, 0.05);
+    json d = part;
+    electrical(d)["oscillator"]["outputFrequencyDivider"] = 1;
+    const auto clock = CTAS::oscillator_clock(part, ctx);
+    REQUIRE(clock);
+    REQUIRE(CTAS::oscillator_clock(d, ctx));
+    CHECK(CTAS::oscillator_clock(d, ctx)->frequency == clock->frequency);
+    electrical(d)["oscillator"]["outputFrequencyDivider"] = 2;
+    try {
+        CTAS::oscillator_clock(d, ctx);
+        FAIL_CHECK("accepted");
+    } catch (const CtasConversionError& e) {
+        CHECK(e.reason() == CtasConversionReason::Unsupported);
+        CHECK(e.missing() == Paths{"manufacturerInfo.datasheetInfo.electrical.oscillator.outputFrequencyDivider"});
+    }
+}
